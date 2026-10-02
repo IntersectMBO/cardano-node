@@ -15,6 +15,7 @@
 module Cardano.Unlog.LogObject
   ( HostLogs (..)
   , TraceFreqs
+  , certifyingTraceFreqKey
   , hlRawLogObjects
   , hlTraceFreqs
   , RunLogs (..)
@@ -54,6 +55,15 @@ import           Data.Vector (Vector)
 type Text       = ShortText
 
 type TraceFreqs = ML.Map Text Int
+
+-- | The 'TraceFreqs' key of @Forge.Loop.ForgedCertifyingBlock@, the trace that
+--   says a block certifies its predecessor's endorser block. A key is the bare
+--   namespace (see "Cardano.Unlog.BackendDB"'s @prepareFile@). Every decoded
+--   log line is counted there whether or not an interpreter exists for it, so
+--   this says whether the LOGS carried the trace, independently of whether
+--   this locli knew how to read it.
+certifyingTraceFreqKey :: Text
+certifyingTraceFreqKey = "Forge.Loop.ForgedCertifyingBlock"
 
 
 -- | Us of the a TextRef replaces commonly expected string parses with references
@@ -211,6 +221,23 @@ interpreters = Map.fromList
             <*> v .: "block"
             <*> v .: "blockPrev"
 
+  -- Leios, in the order an endorser block lives through. "rbHash" is the
+  -- ANNOUNCING block in the first two; consensus binds the second one as
+  -- `announcingRbHash` and renders it "Leios cert assembled for RB <hash>".
+  , (,) "Consensus.LeiosKernel.BlockAnnounced" $
+    \v -> LOBlockAnnouncesOwnEb
+            <$> v .: "rbHash"
+
+  , (,) "Consensus.LeiosKernel.Certified" $
+    \v -> LOOwnEbHasQuorum
+            <$> v .: "rbHash"
+
+  -- The CERTIFYING block, "block" as in "Forge.Loop.ForgedBlock". Its derived
+  -- "Consensus.LeiosKernel.BlockCertified" drops the block hash, so not that.
+  , (,) "Forge.Loop.ForgedCertifyingBlock" $
+    \v -> LOBlockCertifiesPredecessorEb
+            <$> v .: "block"
+
   -- Receipt:
   , (,) "ChainSync.Client.DownloadedHeader" $
     \v -> LOChainSyncClientSeenHeader
@@ -334,8 +361,6 @@ interpreters = Map.fromList
    hashFromPoint :: LText.Text -> Hash
    hashFromPoint = Hash . fromText . LText.take 64
 
-
-
 logObjectStreamInterpreterKeys :: [Text]
 logObjectStreamInterpreterKeys = Map.keys interpreters
 
@@ -370,6 +395,30 @@ data LOBody
     , loBlockNo          :: !BlockNo
     , loBlock            :: !Hash
     , loPrev             :: !Hash
+    }
+  -- Leios, in the order an endorser block lives through: block N announces it,
+  -- the cluster votes until a certificate assembles, and block N + 1 certifies
+  -- it. The two forger traces fire in the same instant as, and just AFTER,
+  -- that forger's own 'LOBlockForged'.
+  --
+  -- | This block announces a freshly made endorser block. Every forger with
+  --   anything in its mempool does, including one that is also certifying.
+  | LOBlockAnnouncesOwnEb
+    { loBlock            :: !Hash
+    }
+  -- | A certificate was assembled for the endorser block THIS block announced,
+  --   which means the votes passed the threshold. NOT emitted by that block's
+  --   forger: every node that gathers the quorum emits it, so it can land in a
+  --   log where the block is only observed. Says the quorum formed, not that
+  --   the successor went on to certify it.
+  | LOOwnEbHasQuorum
+    { loBlock            :: !Hash
+    }
+  -- | This block certifies the endorser block its PREDECESSOR announced, by
+  --   carrying the certificate for it, which is why it carries no transactions
+  --   of its own. Only the direct successor of an announcing block can.
+  | LOBlockCertifiesPredecessorEb
+    { loBlock            :: !Hash
     }
   -- Receipt:
   | LOChainSyncClientSeenHeader

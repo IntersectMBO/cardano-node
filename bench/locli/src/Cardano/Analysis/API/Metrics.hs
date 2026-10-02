@@ -214,7 +214,7 @@ propSubsetFn = \case
 
 bpFieldsControl, bpFieldsForger, bpFieldsPeers, bpFieldsEndToEnd, bpFieldsEndToEndBrief :: [FieldName]
 bpFieldsControl =
-  [ "cdfBlocksPerHost", "cdfBlocksFilteredRatio", "cdfBlocksChainedRatio", "cdfSlotBattle", "cdfHeightBattle", "cdfBlockSize" ]
+  [ "cdfBlocksPerHost", "cdfBlocksFilteredRatio", "cdfBlocksChainedRatio", "cdfSlotBattle", "cdfHeightBattle", "cdfBlockSize", "cdfBlockCertifiesPredecessorEb" ]
 bpFieldsForger =
   [ "cdfForgerStart", "cdfForgerBlkCtx", "cdfForgerLgrState", "cdfForgerLgrView", "cdfForgerLead", "cdfForgerTicked", "cdfForgerMemSnap", "cdfForgerForge", "cdfForgerAnnounce", "cdfForgerSend", "cdfForgerAdoption", "cdfForgerAnnounceCum" ]
 bpFieldsPeers =
@@ -345,6 +345,11 @@ instance CDFFields BlockProp p where
    <> fBoth "cdfBlockSize"  "Size" "bytes" W9 B   P0 Lin Free (DInt cdfBlockSize)
       "Block size"
       "Block size, in bytes"
+
+   <> fBoth "cdfBlockCertifiesPredecessorEb"  "Cert" "EB" W4 Rto P0 Lin Free
+      (DInt cdfBlockCertifiesPredecessorEb)
+      "Blocks certifying the predecessor's EB"
+      "For a given block, 1 if it certifies the endorser block its PREDECESSOR announced (Leios), 0 if not.  Such a block carries no transactions of its own, so the average of this over the chain is the share of blocks whose payload is an endorser block's"
    where r = nChunksEachOf (length adoptionCentiles) 5
              ",-- Slot-rel. dt to adoption centile: -."
          checkCentile i centi (centi', d) =
