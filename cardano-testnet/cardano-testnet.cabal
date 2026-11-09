@@ -82,7 +82,7 @@ library
                       , network
                       , optparse-applicative-fork
                       , parsec
-                      , ouroboros-network:{api, framework, ouroboros-network} ^>= 2.1
+                      , ouroboros-network:{api, framework, ouroboros-network, protocols} ^>= 2.1
                       , cardano-diffusion:{api, cardano-diffusion} ^>= 1.4
                       , prettyprinter
                       , process
