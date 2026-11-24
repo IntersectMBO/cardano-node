@@ -3,6 +3,7 @@
 ## Unreleased
 
 * New CLI command `list-interpreted-namespaces`: print the namespaces locli interprets, one per line.
+* New CLI command `prepare-db-from-lines`: build a host's SQLite DB from log lines on stdin, usually only those of the interpreted namespaces (e.g. from Parquet via `bench-parquet lines`), with the counts per namespace and the first / last timestamp given as a host summary (`bench-parquet host-summary`). The DB equals one built by `prepare-db` from the host's stdout, except that text lines leave no error rows.
 
 ## 3.0 -- Nov 2026
 
