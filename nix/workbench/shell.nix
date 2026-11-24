@@ -84,6 +84,7 @@ with pkgs.lib;
   nativeBuildInputs =
      (with pkgs; [
        cairo
+       duckdb
        dyff
        git
        graphviz
