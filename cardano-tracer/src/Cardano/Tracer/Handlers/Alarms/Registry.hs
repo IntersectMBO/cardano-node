@@ -26,7 +26,8 @@ module Cardano.Tracer.Handlers.Alarms.Registry
 import           Cardano.Logging.Types (TraceObject)
 import           Cardano.Timeseries.AsText (asText)
 import           Cardano.Timeseries.Component (TimeseriesHandle, execute)
-import           Cardano.Tracer.Configuration (AlarmsConfig (..), AlarmsRetentionConfig (..))
+import           Cardano.Tracer.Configuration (AlarmsConfig (..), AlarmsLimitsConfig (..),
+                   AlarmsRetentionConfig (..))
 import           Cardano.Tracer.Handlers.Alarms.Auth
 import           Cardano.Tracer.Handlers.Alarms.Consumers
 import           Cardano.Tracer.Handlers.Alarms.Store
@@ -47,24 +48,35 @@ import           Data.Maybe (fromMaybe, isJust, mapMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import           Data.Time.Clock (UTCTime, getCurrentTime)
+import           Data.Word (Word64)
 import           Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 
 data AlarmRegistry = AlarmRegistry
-  { arStore               :: !AlarmStoreHandle
-  , arConsumers           :: ![AlarmConsumer]         -- ^ static, fixed at startup
-  , arTraceRules          :: ![TraceAlarmRule]
-  , arTimeseriesRules     :: ![TimeseriesAlarmRule]
-  , arTimeseriesStatePath :: !(Maybe FilePath)
-  , arStateLock           :: !(MVar ())
+  { arStore                        :: !AlarmStoreHandle
+  , arConsumers                    :: ![AlarmConsumer]         -- ^ static, fixed at startup
+  , arTraceRules                   :: ![TraceAlarmRule]
+  , arTimeseriesRules              :: ![TimeseriesAlarmRule]
+  , arTimeseriesStatePath          :: !(Maybe FilePath)
+  , arTimeseriesQueryTimeoutMicros :: !Int
+    -- ^ Hard cap (microseconds) on a single timeseries query evaluation.
+    --   A query that overruns is cancelled; the rule's series state is
+    --   left untouched so the next tick retries. Doc § Producers —
+    --   Timeseries rules ("limits on query execution time").
+  , arStateLock                    :: !(MVar ())
     -- ^ Serialises 'saveTimeseriesState': every rule's thread saves the
     --   state of all rules, through the same temporary file.
-  , arAuth                :: !AuthTables
-  , arTracer              :: !(Trace IO TracerTrace)
+  , arAuth                         :: !AuthTables
+  , arTracer                       :: !(Trace IO TracerTrace)
   }
+
+-- | Default timeseries-query timeout when no 'alcTimeseriesQueryTimeoutSecs'
+--   is configured. 10 s matches the chosen operator-facing default.
+defaultTimeseriesQueryTimeoutSecs :: Word64
+defaultTimeseriesQueryTimeoutSecs = 10
 
 newAlarmRegistry :: Trace IO TracerTrace -> AlarmsConfig -> IO AlarmRegistry
 newAlarmRegistry tracer AlarmsConfig
-  { alRetention, alConsumers, alAuthentication
+  { alRetention, alConsumers, alAuthentication, alLimits
   , alTraceRules, alTimeseriesRules, alTimeseriesStatePath
   } = do
   store     <- newAlarmStore (fromMaybe emptyRetention alRetention)
@@ -75,15 +87,19 @@ newAlarmRegistry tracer AlarmsConfig
     persisted <- loadTimeseriesState path
     seedRuleStates persisted tsRules
   stateLock <- newMVar ()
+  let qTimeoutSecs =
+        fromMaybe defaultTimeseriesQueryTimeoutSecs
+          (alLimits >>= alcTimeseriesQueryTimeoutSecs)
   pure AlarmRegistry
-    { arStore               = store
-    , arConsumers           = consumers
-    , arTraceRules          = maybe [] (map traceRuleFromConfig) alTraceRules
-    , arTimeseriesRules     = tsRules
-    , arTimeseriesStatePath = alTimeseriesStatePath
-    , arStateLock           = stateLock
-    , arAuth                = authT
-    , arTracer              = tracer
+    { arStore                        = store
+    , arConsumers                    = consumers
+    , arTraceRules                   = maybe [] (map traceRuleFromConfig) alTraceRules
+    , arTimeseriesRules              = tsRules
+    , arTimeseriesStatePath          = alTimeseriesStatePath
+    , arTimeseriesQueryTimeoutMicros = fromIntegral qTimeoutSecs * 1_000_000
+    , arStateLock                    = stateLock
+    , arAuth                         = authT
+    , arTracer                       = tracer
     }
  where
   emptyRetention = AlarmsRetentionConfig Nothing Nothing
