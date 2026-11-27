@@ -20,7 +20,7 @@ import           Network.HTTP.Client (Manager, Request (..), RequestBody (..),
 import           Network.HTTP.Types (hAuthorization, hContentType, statusCode)
 import           System.Exit (ExitCode (..), exitFailure, exitWith)
 import           System.FilePath ((</>))
-import           System.IO (IOMode (..), hClose, openFile)
+import           System.IO (IOMode (..), withFile)
 import           System.IO.Temp (withSystemTempDirectory)
 import           System.Process (StdStream (..), createProcess, proc, std_err,
                      std_out, terminateProcess, waitForProcess)
@@ -63,7 +63,7 @@ tracerYaml sock logs pTok rTok = unlines
 
 withTracer :: FilePath -> FilePath -> IO a -> IO a
 withTracer cfg logp act =
-  bracket (openFile logp WriteMode) hClose $ \logh ->
+  withFile logp WriteMode $ \logh ->
     bracket
       (createProcess (proc "cardano-tracer" ["--config", cfg])
          { std_out = UseHandle logh, std_err = UseHandle logh })
@@ -71,7 +71,7 @@ withTracer cfg logp act =
          terminateProcess ph
          _ <- waitForProcess ph
          return ())
-      (\_ -> act)
+      (const act)
 
 waitReady :: String -> IO ()
 waitReady url = do
