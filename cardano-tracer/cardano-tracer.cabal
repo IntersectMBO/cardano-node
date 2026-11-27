@@ -15,8 +15,7 @@ license-files:          LICENSE
 build-type:             Simple
 extra-doc-files:        README.md
                         CHANGELOG.md
-data-files:             test/alarms-smoke.sh
-                        configuration/alarms-example.json
+data-files:             configuration/alarms-example.json
 
 flag systemd
   description:          Enable systemd support.
@@ -409,16 +408,18 @@ test-suite cardano-tracer-alarms-smoke
   hs-source-dirs:       test
   main-is:              alarms-smoke.hs
 
-  other-modules:        Paths_cardano_tracer
-  autogen-modules:      Paths_cardano_tracer
-
   build-tool-depends:   cardano-tracer:cardano-tracer
 
   if os(windows)
     buildable:          False
 
   build-depends:        base
+                      , bytestring
+                      , filepath
+                      , http-client
+                      , http-types
                       , process
+                      , temporary
 
 benchmark cardano-tracer-bench
   import:               project-config
