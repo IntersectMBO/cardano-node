@@ -323,8 +323,12 @@ data AlarmsRetentionConfig = AlarmsRetentionConfig
 instance FromJSON AlarmsRetentionConfig where
   parseJSON = genericParseJSON strictAlarmOptions
 
-newtype AlarmsLimitsConfig = AlarmsLimitsConfig
-  { alcMaxEventBytes :: Maybe Word64
+-- | Operator-facing limits for the alarm subsystem. 'alcTimeseriesQueryTimeoutSecs'
+--   bounds how long any one timeseries rule's query may run before the
+--   evaluator cancels it (default: 10 s). Doc § Producers — Timeseries rules.
+data AlarmsLimitsConfig = AlarmsLimitsConfig
+  { alcMaxEventBytes                 :: Maybe Word64
+  , alcTimeseriesQueryTimeoutSecs    :: Maybe Word64
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass ToJSON

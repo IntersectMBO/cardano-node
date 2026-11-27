@@ -855,7 +855,7 @@ propUnknownKeysRejected = once $ conjoin
   , strictRoundTrip "reader"              sampleReader
   , strictRoundTrip "authentication"      sampleAuth
   , strictRoundTrip "retention"           (AlarmsRetentionConfig (Just 600) (Just 1000))
-  , strictRoundTrip "limits"              (AlarmsLimitsConfig (Just 4096))
+  , strictRoundTrip "limits"              (AlarmsLimitsConfig (Just 4096) Nothing)
   , strictRoundTrip "log consumer"        sampleLogConsumer
   , strictRoundTrip "webhook consumer"    sampleWebhookConsumer
   , strictRoundTrip "pagerduty consumer"  samplePagerDutyConsumer
@@ -977,7 +977,7 @@ sampleAlarmsConfig = AlarmsConfig
   { alEndpoint            = Endpoint "127.0.0.1" 3210 (Just False)
   , alAllowInsecure       = Just True
   , alRetention           = Just (AlarmsRetentionConfig (Just 600) (Just 1000))
-  , alLimits              = Just (AlarmsLimitsConfig (Just 4096))
+  , alLimits              = Just (AlarmsLimitsConfig (Just 4096) Nothing)
   , alAuthentication      = sampleAuth
   , alConsumers           = [sampleLogConsumer, sampleWebhookConsumer, samplePagerDutyConsumer]
   , alTraceRules          = Just [sampleTraceRule]
