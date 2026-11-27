@@ -1,6 +1,6 @@
 let chainDensityLow = 42 in
-100 * quantile_by ("environment")
+100 * quantile_by ("node_name")
    0.2
-   (20 * (cardano_node_metrics_density_real now) {"environment" != "preview"})
+   (20 * (density_real now) {"node_name" != "preview"})
 <
 chainDensityLow
