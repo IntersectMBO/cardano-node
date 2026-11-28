@@ -35,6 +35,7 @@ import           Ouroboros.Consensus.Tracing.Render (renderHeaderHash)
 
 import           Data.Aeson (Value (String), (.=))
 import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.Key as Key
 import           Data.Proxy (Proxy (..))
 import qualified Data.Text as Text
 import           Data.Time (DiffTime, NominalDiffTime)
@@ -56,6 +57,7 @@ data LeiosKernelEvent
   | LeiosDbWriterQueueFull String
   | LeiosDbWriteAbandoned String
   | LeiosDbStatsEvent LeiosDbStats
+  | LeiosFetchTimings LeiosPoint String [(String, DiffTime)]
 
 -- | A forged endorser block is also announced by the ranking block forged with
 -- it.
@@ -91,6 +93,7 @@ leiosKernelFromFetchClient = \case
   TraceLeiosFetchClientBlockArrived _peer point bytes -> [LeiosFetchBodyArrival point bytes]
   TraceLeiosFetchClientTxsArrived _peer point bytes -> [LeiosFetchTxsArrival point bytes]
   TraceLeiosFetchClientBlockTxSources point sources summary -> [LeiosBodyHits point sources summary]
+  TraceLeiosFetchClientTimings point what marks -> [LeiosFetchTimings point what marks]
 
 leiosKernelFromDb :: TraceLeiosDb -> [LeiosKernelEvent]
 leiosKernelFromDb = \case
@@ -173,6 +176,13 @@ instance LogFormatting LeiosKernelEvent where
       mconcat ["kind" .= String "LeiosDbWriterQueueFull", "job" .= job]
     LeiosDbWriteAbandoned job ->
       mconcat ["kind" .= String "LeiosDbWriteAbandoned", "job" .= job]
+    LeiosFetchTimings point what marks ->
+      mconcat
+        [ "kind" .= String "LeiosFetchTimings"
+        , pointFields point
+        , "what" .= what
+        , "millis" .= Aeson.object [Key.fromString l .= (realToFrac d * 1000 :: Double) | (l, d) <- marks]
+        ]
     LeiosDbStatsEvent LeiosDbStats{volatileEbs, immutableEbs, walBytes} ->
       mconcat
         [ "kind" .= String "LeiosDbStats"
@@ -224,6 +234,7 @@ instance MetaTrace LeiosKernelEvent where
     LeiosDbWriterQueueFull{} -> Namespace [] ["Db", "WriterQueueFull"]
     LeiosDbWriteAbandoned{} -> Namespace [] ["Db", "WriteAbandoned"]
     LeiosDbStatsEvent{} -> Namespace [] ["Db"]
+    LeiosFetchTimings{} -> Namespace [] ["FetchTimings"]
 
   severityFor (Namespace _ ["FetchBodyArrival"]) _ = Just Debug
   severityFor (Namespace _ ["FetchTxsArrival"]) _ = Just Debug
@@ -236,5 +247,5 @@ instance MetaTrace LeiosKernelEvent where
     map (Namespace [])
       [ ["BlockForged"], ["BlockAnnounced"], ["BlockCertified"], ["BlockAcquired"]
       , ["BlockTxsAcquired"], ["EbValidated"], ["Voted"], ["NotVoted"], ["Certified"]
-      , ["FetchBodyArrival"], ["FetchTxsArrival"], ["BodyHits"], ["Db"]
+      , ["FetchTimings"], ["FetchBodyArrival"], ["FetchTxsArrival"], ["BodyHits"], ["Db"]
       , ["Db", "WriteJobDone"], ["Db", "WriterQueueFull"], ["Db", "WriteAbandoned"] ]
