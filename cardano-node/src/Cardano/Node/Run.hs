@@ -413,6 +413,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
               , mempoolTimeoutHard     = ncMempoolTimeoutHard nc
               , mempoolTimeoutCapacity = ncMempoolTimeoutCapacity nc
               }
+          , rnPreparedForgingLeadSlots = ncPreparedForgingLeadSlots nc
           , rnNodeKernelHook = \registry nodeKernel -> do
               -- set the initial block forging
               blockForging <- mkBlockForging (Consensus.kesAgentTracer $ consensusTracers tracers)
