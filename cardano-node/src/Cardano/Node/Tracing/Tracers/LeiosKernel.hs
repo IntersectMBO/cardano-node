@@ -14,6 +14,7 @@ module Cardano.Node.Tracing.Tracers.LeiosKernel
   , leiosKernelFromVoteState
   , leiosKernelFromFetchClient
   , leiosKernelFromDb
+  , leiosKernelFromAdaptiveEb
   ) where
 
 import           Cardano.Crypto.Hash (hashToStringAsHex)
@@ -21,6 +22,7 @@ import           Cardano.Crypto.Leios (LeiosSeatId (..))
 import           Cardano.Logging
 import           Ouroboros.Consensus.Block (ConvertRawHash, HeaderHash, SlotNo (..), realPointSlot)
 import           Ouroboros.Consensus.Block.SupportsLeios (ValidationSummary (..))
+import           Ouroboros.Consensus.Leios.AdaptiveEndorsements (TraceLeiosAdaptiveEb (..))
 import           Ouroboros.Consensus.Leios.Types (EndorserBlock, EndorserBlockHash, LeiosPoint (..),
                    LeiosVote (..), RankingBlockHash (..), encodeEndorserBlockSize,
                    endorserBlockHash, endorserBlockReferences)
@@ -47,9 +49,10 @@ data LeiosKernelEvent
   | LeiosBlockAcquired LeiosPoint (Maybe NominalDiffTime)
   | LeiosBlockTxsAcquired LeiosPoint (Maybe NominalDiffTime)
   | LeiosEbValidated LeiosPoint Int Int
-  | LeiosVoted LeiosVote
+  | LeiosVoted LeiosPoint LeiosVote
   | LeiosNotVoted LeiosPoint Text.Text
-  | LeiosCertified RankingBlockHash
+  | LeiosCertified SlotNo RankingBlockHash
+  | LeiosAdaptiveEb TraceLeiosAdaptiveEb
   | LeiosFetchBodyArrival LeiosPoint FetchArrivalBytes
   | LeiosFetchTxsArrival LeiosPoint FetchArrivalBytes
   | LeiosBodyHits LeiosPoint LeiosBlockTxSources (Maybe LeiosTxCacheInsertBodySummary)
@@ -78,13 +81,16 @@ leiosKernelFromVoting :: TraceLeiosVoting -> [LeiosKernelEvent]
 leiosKernelFromVoting = \case
   TraceLeiosEbValidated point (MkValidationSummary reapplied applied) ->
     [LeiosEbValidated point reapplied applied]
-  TraceLeiosVoted vote -> [LeiosVoted vote]
+  TraceLeiosVoted point vote -> [LeiosVoted point vote]
   TraceLeiosNotVoted point reason -> [LeiosNotVoted point (Text.pack (show reason))]
 
 leiosKernelFromVoteState :: TraceLeiosVoteState -> [LeiosKernelEvent]
 leiosKernelFromVoteState = \case
-  TraceLeiosCertified rbHash _ -> [LeiosCertified rbHash]
+  TraceLeiosCertified slot rbHash _ -> [LeiosCertified slot rbHash]
   _ -> []
+
+leiosKernelFromAdaptiveEb :: TraceLeiosAdaptiveEb -> [LeiosKernelEvent]
+leiosKernelFromAdaptiveEb ev = [LeiosAdaptiveEb ev]
 
 leiosKernelFromFetchClient :: TraceLeiosFetchClientEvent peer -> [LeiosKernelEvent]
 leiosKernelFromFetchClient = \case
@@ -141,9 +147,10 @@ instance LogFormatting LeiosKernelEvent where
         , "reapplied" .= reapplied
         , "applied" .= applied
         ]
-    LeiosVoted MkLeiosVote{voteAnnouncingRbHash, voteSeatId} ->
+    LeiosVoted point MkLeiosVote{voteAnnouncingRbHash, voteSeatId} ->
       mconcat
         [ "kind" .= String "LeiosVoted"
+        , pointFields point
         , "vote" .= Aeson.object
             [ "rbHash" .= rbHex voteAnnouncingRbHash
             , "voterId" .= leiosSeatIndex voteSeatId
@@ -151,8 +158,16 @@ instance LogFormatting LeiosKernelEvent where
         ]
     LeiosNotVoted point reason ->
       mconcat ["kind" .= String "LeiosNotVoted", pointFields point, "reason" .= reason]
-    LeiosCertified rbHash ->
-      mconcat ["kind" .= String "LeiosCertified", "rbHash" .= rbHex rbHash]
+    LeiosCertified (SlotNo ebSlot) rbHash ->
+      mconcat ["kind" .= String "LeiosCertified", "ebSlot" .= ebSlot, "rbHash" .= rbHex rbHash]
+    LeiosAdaptiveEb TraceLeiosAdaptiveEb{aebPoint, aebCertifiable, aebQuorumReached, aebCapacityScale} ->
+      mconcat
+        [ "kind" .= String "LeiosAdaptiveEb"
+        , pointFields aebPoint
+        , "missedQuorum" .= (aebCertifiable && not aebQuorumReached)
+        , "certifiable" .= aebCertifiable
+        , "ebCapacityScale" .= aebCapacityScale
+        ]
     LeiosFetchBodyArrival point bytes ->
       mconcat ["kind" .= String "LeiosFetchBodyArrival", pointFields point, arrivalFields bytes]
     LeiosFetchTxsArrival point bytes ->
@@ -227,6 +242,7 @@ instance MetaTrace LeiosKernelEvent where
     LeiosVoted{} -> Namespace [] ["Voted"]
     LeiosNotVoted{} -> Namespace [] ["NotVoted"]
     LeiosCertified{} -> Namespace [] ["Certified"]
+    LeiosAdaptiveEb{} -> Namespace [] ["AdaptiveEb"]
     LeiosFetchBodyArrival{} -> Namespace [] ["FetchBodyArrival"]
     LeiosFetchTxsArrival{} -> Namespace [] ["FetchTxsArrival"]
     LeiosBodyHits{} -> Namespace [] ["BodyHits"]
@@ -239,6 +255,7 @@ instance MetaTrace LeiosKernelEvent where
   severityFor (Namespace _ ["FetchBodyArrival"]) _ = Just Debug
   severityFor (Namespace _ ["FetchTxsArrival"]) _ = Just Debug
   severityFor (Namespace _ ["Db", "WriteJobDone"]) _ = Just Debug
+  severityFor (Namespace _ ["FetchTimings"]) _ = Just Debug
   severityFor _ _ = Just Info
 
   documentFor _ = Just "A Leios event, logged as the Leios prototype logs it."
@@ -247,5 +264,6 @@ instance MetaTrace LeiosKernelEvent where
     map (Namespace [])
       [ ["BlockForged"], ["BlockAnnounced"], ["BlockCertified"], ["BlockAcquired"]
       , ["BlockTxsAcquired"], ["EbValidated"], ["Voted"], ["NotVoted"], ["Certified"]
+      , ["AdaptiveEb"]
       , ["FetchTimings"], ["FetchBodyArrival"], ["FetchTxsArrival"], ["BodyHits"], ["Db"]
       , ["Db", "WriteJobDone"], ["Db", "WriterQueueFull"], ["Db", "WriteAbandoned"] ]
