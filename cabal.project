@@ -152,3 +152,107 @@ if impl(ghc >= 9.14)
 -- IMPORTANT
 -- Do NOT add more source-repository-package stanzas here unless they are strictly
 -- temporary! Please read the section in CONTRIBUTING about updating dependencies.
+
+-- For networks with the Leios prototype (branches leios-main-compat):
+-- ouroboros-consensus main with the CertRB adoption, the LeiosFetch logic and
+-- the prototype's wire and certificate formats.
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-base
+  tag: c1e1ed8d7ae39c111c73fc5f59ac37ce5933b83c
+  --sha256: sha256-UawlVBgCkU8H6o1k8BHj6pRkZjbHsdVEVIBW0ZFpWkc=
+  subdir:
+    cardano-base
+    cardano-binary
+    cardano-crypto-class
+    cardano-crypto-leios
+    cardano-crypto-praos
+    cardano-slotting
+    cardano-strict-containers
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-keys
+  tag: a549816eca553796229df017980ea945cfda3d29
+  --sha256: sha256-UFi8gv6+WtpjeAUaY+dkOiAWUeQTjT9XqpFhQjq9FFA=
+  subdir:
+    cardano-keys
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-ledger
+  tag: 2db0397616435f9d91462243b5fc52424fdf50db
+  --sha256: sha256-e7wUScSCM4LlWugyVhVtVSaC1Y0Wk3mD9ihV2BD5PjU=
+  subdir:
+    libs/cardano-data
+    libs/cardano-ledger-api
+    libs/small-steps
+    libs/cardano-ledger-binary
+    libs/cardano-ledger-core
+    libs/cardano-protocol
+    libs/cardano-protocol-tpraos
+    eras/byron/chain/executable-spec
+    eras/byron/ledger/executable-spec
+    eras/byron/ledger/impl
+    eras/byron/crypto
+    eras/shelley/impl
+    eras/shelley/test-suite
+    eras/mary/impl
+    eras/allegra/impl
+    eras/alonzo/impl
+    eras/babbage/impl
+    eras/conway/impl
+    eras/dijkstra/impl
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-consensus
+  tag: e22007791db81d97296717c2ca8d66bccecf9f09
+  --sha256: sha256-eUbf4MEwkDPtaL6FkYyMgQnzXIqx+N+VB9FuGtUllBs=
+
+-- ouroboros-network karknu/leios.main: the egress scheduler and the bounded
+-- tx-submission sweep, with version 16 read as the Leios testnet reads it
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-network
+  tag: a89cba684889a27c04f352c135a9f3932d075244
+  --sha256: sha256-iX3v/Sxq0nikFlv9K+jS4uNGrO/9YurVIToNOKXJbH4=
+  subdir:
+    network-mux
+    ouroboros-network
+    cardano-diffusion
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-api
+  tag: da46f523a65e461a11d753bed43748ef577cc5d1
+  --sha256: sha256-z0NiKgoAa94FSwfekAGdr/cwR6zfwMreeeBNIgUWIb0=
+  subdir:
+    cardano-api
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-cli
+  tag: 87fc150fe443250fb9ef6d1ebbf84bb6d40205cf
+  --sha256: sha256-JbapqTqtfoOzQq0gIFWGeyi2SO9ex0LwkL97KhVGxsE=
+  subdir:
+    cardano-cli
+
+allow-newer:
+    , cardano-config:cardano-ledger-alonzo
+    , cardano-config:cardano-ledger-conway
+    , cardano-config:cardano-ledger-core
+    , cardano-config:cardano-ledger-dijkstra
+    , cardano-config:cardano-ledger-shelley
+
+allow-older: *:ouroboros-consensus
+
+allow-newer: cardano-keys:cardano-ledger-core
+
+-- cardano-api and cardano-cli bound the ledger below master.
+allow-newer:
+    , cardano-api:*
+    , cardano-cli:*
+    , cardano-rpc:*
+    , cardano-node:*
+    , cardano-config:*
