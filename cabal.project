@@ -48,9 +48,6 @@ packages:
   bench/trace-schemas/scripts/schema-gen
   trace-forward
 
--- Needed when cross compiling
-extra-packages: dmq-node
-
 program-options
   ghc-options: -Werror
 
