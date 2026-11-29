@@ -94,6 +94,7 @@ import           Ouroboros.Network.ConnectionHandler (ConnectionHandlerTrace (..
 import           Ouroboros.Network.ConnectionId (ConnectionId)
 import qualified Ouroboros.Network.ConnectionManager.Core as ConnectionManager
 import qualified Ouroboros.Network.ConnectionManager.Types as ConnectionManager
+import           Ouroboros.Network.Diffusion.PoolRelays (TracePoolRelays)
 import           Ouroboros.Network.Diffusion.Types (DiffusionTracer)
 import           Ouroboros.Network.Driver.Simple (TraceSendRecv)
 import qualified Ouroboros.Network.Driver.Stateful as Stateful (TraceSendRecv)
@@ -738,6 +739,13 @@ docTracersFirstPhase condConfigFileName = do
     dtLocalMuxTrDoc <- documentTracer (dtLocalMuxTr ::
       Logging.Trace IO (Mux.WithBearer (ConnectionId LocalAddress) Mux.Trace))
 
+    dtPoolRelaysTr   <-  mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Net", "Peers", "PoolRelays"]
+    configureTracers configReflection trConfig [dtPoolRelaysTr]
+    dtPoolRelaysTrDoc <- documentTracer (dtPoolRelaysTr ::
+      Logging.Trace IO TracePoolRelays)
+
     dtDiffusionInitializationTr   <-  mkCardanoTracer
                 trBase trForward mbTrEKG
                 ["Startup", "DiffusionInit"]
@@ -954,6 +962,7 @@ docTracersFirstPhase condConfigFileName = do
             <> dtMuxTrDoc
             <> dtMuxCountersTrDoc
             <> dtLocalMuxTrDoc
+            <> dtPoolRelaysTrDoc
             <> dtDiffusionInitializationTrDoc
             <> dtLedgerPeersTrDoc
 -- DiffusionTracersExtra P2P
