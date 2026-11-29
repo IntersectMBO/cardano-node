@@ -45,7 +45,7 @@ import           Cardano.Node.Tracing.NodeStartupInfo ()
 import qualified Cardano.Node.Tracing.StateRep as SR
 import           Cardano.Node.Tracing.Tracers.ForgingStats (ForgingStats)
 import           Cardano.Node.Tracing.Tracers.LedgerMetrics (LedgerMetrics)
-import           Cardano.Node.Tracing.Tracers.LeiosKernel (LeiosKernelEvent)
+import           Cardano.Node.Tracing.Tracers.LeiosKernel (LeiosKernelEvent, LeiosPeerEvent)
 import           Cardano.Node.Tracing.Tracers.NodeToClient ()
 import           Cardano.Node.Tracing.Tracers.NodeToNode ()
 import           Cardano.Node.Tracing.Tracers.NodeVersion (NodeVersionTrace)
@@ -545,6 +545,13 @@ docTracersFirstPhase condConfigFileName = do
     leiosKernelTrDoc <- documentTracer (leiosKernelTr ::
       Logging.Trace IO LeiosKernelEvent)
 
+    leiosPeerTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Consensus", "LeiosPeer"]
+    configureTracers configReflection trConfig [leiosPeerTr]
+    leiosPeerTrDoc <- documentTracer (leiosPeerTr ::
+      Logging.Trace IO (BlockFetch.TraceLabelPeer peer LeiosPeerEvent))
+
     leiosFetchTr <- mkCardanoTracer
                 trBase trForward mbTrEKG
                 ["LeiosFetch", "Remote"]
@@ -917,6 +924,7 @@ docTracersFirstPhase condConfigFileName = do
             <> leiosNotifyTrDoc
             <> leiosFetchTrDoc
             <> leiosKernelTrDoc
+            <> leiosPeerTrDoc
 -- NodeToClient
             <> keepAliveClientTrDoc
             <> chainSyncTrDoc

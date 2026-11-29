@@ -34,7 +34,7 @@ import           Cardano.Node.Tracing.DefaultTraceConfig (defaultCardanoConfig)
 import           Cardano.Node.Tracing.Documentation (docTracersFirstPhase)
 import qualified Cardano.Node.Tracing.StateRep as SR
 import           Cardano.Node.Tracing.Tracers.LedgerMetrics (LedgerMetrics)
-import           Cardano.Node.Tracing.Tracers.LeiosKernel (LeiosKernelEvent)
+import           Cardano.Node.Tracing.Tracers.LeiosKernel (LeiosKernelEvent, LeiosPeerEvent)
 import           Cardano.Node.Tracing.Tracers.NodeToClient ()
 import           Cardano.Node.Tracing.Tracers.NodeToNode ()
 import           Cardano.Node.Tracing.Tracers.NodeVersion (NodeVersionTrace)
@@ -246,6 +246,8 @@ getAllNamespaces =
                           (TraceSendRecv (LeiosNotify LeiosPoint (Header blk) LeiosVote)))])
         leiosKernelNS = map (nsGetTuple . nsReplacePrefix ["Consensus", "LeiosKernel"])
                         (allNamespaces :: [Namespace LeiosKernelEvent])
+        leiosPeerNS = map (nsGetTuple . nsReplacePrefix ["Consensus", "LeiosPeer"])
+                        (allNamespaces :: [Namespace LeiosPeerEvent])
         leiosFetchNS = map (nsGetTuple . nsReplacePrefix ["LeiosFetch", "Remote"])
                         (allNamespaces :: [Namespace (BlockFetch.TraceLabelPeer peer
                           (TraceSendRecv (LeiosFetch LeiosPoint (Serialised EndorserBlock) LeiosTx)))])
@@ -513,6 +515,7 @@ getAllNamespaces =
             <> leiosNotifyNS
             <> leiosFetchNS
             <> leiosKernelNS
+            <> leiosPeerNS
 -- NodeToClient
             <> keepAliveClientNS
             <> chainSyncNS
