@@ -15,6 +15,9 @@ module Cardano.Node.Tracing.Tracers.LeiosKernel
   , leiosKernelFromFetchClient
   , leiosKernelFromDb
   , leiosKernelFromAdaptiveEb
+  , LeiosPeerEvent (..)
+  , leiosPeerFromNotifyClient
+  , leiosPeerFromFetchServer
   ) where
 
 import           Cardano.Crypto.Hash (hashToStringAsHex)
@@ -30,7 +33,8 @@ import           Ouroboros.Consensus.Leios.VoteState (TraceLeiosVoteState (..))
 import           Ouroboros.Consensus.Leios.Voting (TraceLeiosVoting (..))
 import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Trace (FetchArrivalBytes (..),
                    LeiosBlockTxSources (..), LeiosTxCacheInsertBodySummary (..),
-                   TraceLeiosFetchClientEvent (..))
+                   TraceLeiosFetchClientEvent (..), TraceLeiosFetchServerEvent (..))
+import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Trace (TraceLeiosNotifyClientEvent (..))
 import           Ouroboros.Consensus.Node.Tracers (TraceForgeEvent (..))
 import           Ouroboros.Consensus.Storage.LeiosDB.Trace (LeiosDbStats (..), TraceLeiosDb (..))
 import           Ouroboros.Consensus.Tracing.Render (renderHeaderHash)
@@ -53,6 +57,9 @@ data LeiosKernelEvent
   | LeiosNotVoted LeiosPoint Text.Text
   | LeiosCertified SlotNo RankingBlockHash
   | LeiosAdaptiveEb TraceLeiosAdaptiveEb
+  | LeiosVoteAwaitingWindow LeiosVote NominalDiffTime
+  | LeiosAggregationFailed RankingBlockHash Text.Text
+  | LeiosQuorumMissed RankingBlockHash Rational
   | LeiosFetchBodyArrival LeiosPoint FetchArrivalBytes
   | LeiosFetchTxsArrival LeiosPoint FetchArrivalBytes
   | LeiosBodyHits LeiosPoint LeiosBlockTxSources (Maybe LeiosTxCacheInsertBodySummary)
@@ -87,6 +94,9 @@ leiosKernelFromVoting = \case
 leiosKernelFromVoteState :: TraceLeiosVoteState -> [LeiosKernelEvent]
 leiosKernelFromVoteState = \case
   TraceLeiosCertified slot rbHash _ -> [LeiosCertified slot rbHash]
+  TraceLeiosVoteAwaitingWindow vote early -> [LeiosVoteAwaitingWindow vote early]
+  TraceLeiosAggregationFailed rbHash err -> [LeiosAggregationFailed rbHash (Text.pack (show err))]
+  TraceLeiosQuorumMissed rbHash weight -> [LeiosQuorumMissed rbHash weight]
   _ -> []
 
 leiosKernelFromAdaptiveEb :: TraceLeiosAdaptiveEb -> [LeiosKernelEvent]
@@ -147,19 +157,30 @@ instance LogFormatting LeiosKernelEvent where
         , "reapplied" .= reapplied
         , "applied" .= applied
         ]
-    LeiosVoted point MkLeiosVote{voteAnnouncingRbHash, voteSeatId} ->
+    LeiosVoted point MkLeiosVote{voteAnnouncingRbHash, voteSeatId, voteSignature} ->
       mconcat
         [ "kind" .= String "LeiosVoted"
         , pointFields point
-        , "vote" .= Aeson.object
-            [ "rbHash" .= rbHex voteAnnouncingRbHash
-            , "voterId" .= leiosSeatIndex voteSeatId
-            ]
+        , "vote" .= voteObject (MkLeiosVote voteAnnouncingRbHash voteSeatId voteSignature)
         ]
     LeiosNotVoted point reason ->
       mconcat ["kind" .= String "LeiosNotVoted", pointFields point, "reason" .= reason]
     LeiosCertified (SlotNo ebSlot) rbHash ->
       mconcat ["kind" .= String "LeiosCertified", "ebSlot" .= ebSlot, "rbHash" .= rbHex rbHash]
+    LeiosVoteAwaitingWindow vote early ->
+      mconcat
+        [ "kind" .= String "LeiosVoteAwaitingWindow"
+        , "vote" .= voteObject vote
+        , "earlySeconds" .= (realToFrac early :: Double)
+        ]
+    LeiosAggregationFailed rbHash err ->
+      mconcat ["kind" .= String "LeiosAggregationFailed", "rbHash" .= rbHex rbHash, "error" .= err]
+    LeiosQuorumMissed rbHash weight ->
+      mconcat
+        [ "kind" .= String "LeiosQuorumMissed"
+        , "rbHash" .= rbHex rbHash
+        , "tally" .= (fromRational weight :: Double)
+        ]
     LeiosAdaptiveEb TraceLeiosAdaptiveEb{aebPoint, aebCertifiable, aebQuorumReached, aebCapacityScale} ->
       mconcat
         [ "kind" .= String "LeiosAdaptiveEb"
@@ -243,6 +264,9 @@ instance MetaTrace LeiosKernelEvent where
     LeiosNotVoted{} -> Namespace [] ["NotVoted"]
     LeiosCertified{} -> Namespace [] ["Certified"]
     LeiosAdaptiveEb{} -> Namespace [] ["AdaptiveEb"]
+    LeiosVoteAwaitingWindow{} -> Namespace [] ["VoteAwaitingWindow"]
+    LeiosAggregationFailed{} -> Namespace [] ["AggregationFailed"]
+    LeiosQuorumMissed{} -> Namespace [] ["QuorumMissed"]
     LeiosFetchBodyArrival{} -> Namespace [] ["FetchBodyArrival"]
     LeiosFetchTxsArrival{} -> Namespace [] ["FetchTxsArrival"]
     LeiosBodyHits{} -> Namespace [] ["BodyHits"]
@@ -256,6 +280,8 @@ instance MetaTrace LeiosKernelEvent where
   severityFor (Namespace _ ["FetchTxsArrival"]) _ = Just Debug
   severityFor (Namespace _ ["Db", "WriteJobDone"]) _ = Just Debug
   severityFor (Namespace _ ["FetchTimings"]) _ = Just Debug
+  severityFor (Namespace _ ["VoteAwaitingWindow"]) _ = Just Debug
+  severityFor (Namespace _ ["AggregationFailed"]) _ = Just Warning
   severityFor _ _ = Just Info
 
   documentFor _ = Just "A Leios event, logged as the Leios prototype logs it."
@@ -264,6 +290,94 @@ instance MetaTrace LeiosKernelEvent where
     map (Namespace [])
       [ ["BlockForged"], ["BlockAnnounced"], ["BlockCertified"], ["BlockAcquired"]
       , ["BlockTxsAcquired"], ["EbValidated"], ["Voted"], ["NotVoted"], ["Certified"]
-      , ["AdaptiveEb"]
+      , ["AdaptiveEb"], ["VoteAwaitingWindow"], ["AggregationFailed"], ["QuorumMissed"]
       , ["FetchTimings"], ["FetchBodyArrival"], ["FetchTxsArrival"], ["BodyHits"], ["Db"]
       , ["Db", "WriteJobDone"], ["Db", "WriterQueueFull"], ["Db", "WriteAbandoned"] ]
+
+-- | A vote, as the prototype logs it.
+voteObject :: LeiosVote -> Value
+voteObject MkLeiosVote{voteAnnouncingRbHash, voteSeatId} =
+  Aeson.object
+    [ "rbHash" .= String (Text.pack (hashToStringAsHex (unRankingBlockHash voteAnnouncingRbHash)))
+    , "voterId" .= leiosSeatIndex voteSeatId
+    ]
+
+-- | A Leios event concerning one peer, logged with that peer under
+-- Consensus.LeiosPeer: votes it sent us, and what we serve it.
+data LeiosPeerEvent
+  = LeiosPeerVoteAcquired LeiosVote
+  | LeiosPeerVoteTooLate LeiosVote
+  | LeiosPeerBlockRequested LeiosPoint
+  | LeiosPeerBlockServed LeiosPoint Int
+  | LeiosPeerBlockTxsRequested LeiosPoint Int
+  | LeiosPeerBlockTxsServed LeiosPoint Int Int
+  | LeiosPeerInvalidRequest Text.Text
+  | LeiosPeerDbFailure (Maybe LeiosPoint) Text.Text
+
+leiosPeerFromNotifyClient :: TraceLeiosNotifyClientEvent -> [LeiosPeerEvent]
+leiosPeerFromNotifyClient = \case
+  TraceLeiosNotifyClientVoteAdded vote -> [LeiosPeerVoteAcquired vote]
+  TraceLeiosNotifyClientVoteArrivedTooLate vote -> [LeiosPeerVoteTooLate vote]
+
+leiosPeerFromFetchServer :: TraceLeiosFetchServerEvent -> [LeiosPeerEvent]
+leiosPeerFromFetchServer = \case
+  TraceLeiosFetchServerBlockRequested point -> [LeiosPeerBlockRequested point]
+  TraceLeiosFetchServerBlockServed point bytes -> [LeiosPeerBlockServed point bytes]
+  TraceLeiosFetchServerTxsRequested point n -> [LeiosPeerBlockTxsRequested point n]
+  TraceLeiosFetchServerTxsServed point n bytes -> [LeiosPeerBlockTxsServed point n bytes]
+  TraceLeiosFetchServerInvalidRequest exn -> [LeiosPeerInvalidRequest (Text.pack (show exn))]
+  TraceLeiosFetchServerBlockDbFailure point exn -> [LeiosPeerDbFailure (Just point) (Text.pack (show exn))]
+  TraceLeiosFetchServerTxsDbFailure point _ exn -> [LeiosPeerDbFailure (Just point) (Text.pack (show exn))]
+  TraceLeiosFetchServerOpenReaderDbFailure exn -> [LeiosPeerDbFailure Nothing (Text.pack (show exn))]
+
+instance LogFormatting LeiosPeerEvent where
+  forMachine _dtal = \case
+    LeiosPeerVoteAcquired vote ->
+      mconcat ["kind" .= String "LeiosVoteAcquired", "vote" .= voteObject vote]
+    LeiosPeerVoteTooLate vote ->
+      mconcat ["kind" .= String "LeiosVoteTooLate", "vote" .= voteObject vote]
+    LeiosPeerBlockRequested point ->
+      mconcat ["kind" .= String "LeiosBlockRequested", peerPointFields point]
+    LeiosPeerBlockServed point bytes ->
+      mconcat ["kind" .= String "LeiosBlockServed", peerPointFields point, "ebBytesSize" .= bytes]
+    LeiosPeerBlockTxsRequested point n ->
+      mconcat ["kind" .= String "LeiosBlockTxsRequested", peerPointFields point, "numTxs" .= n]
+    LeiosPeerBlockTxsServed point n bytes ->
+      mconcat
+        [ "kind" .= String "LeiosBlockTxsServed"
+        , peerPointFields point
+        , "numTxs" .= n
+        , "txsBytesSize" .= bytes
+        ]
+    LeiosPeerInvalidRequest err ->
+      mconcat ["kind" .= String "LeiosInvalidRequest", "error" .= err]
+    LeiosPeerDbFailure mPoint err ->
+      mconcat ["kind" .= String "LeiosDbFailure", foldMap peerPointFields mPoint, "error" .= err]
+   where
+    peerPointFields (MkLeiosPoint (SlotNo ebSlot) ebHash) =
+      mconcat ["ebHash" .= String (Text.pack (hashToStringAsHex ebHash)), "ebSlot" .= ebSlot]
+
+instance MetaTrace LeiosPeerEvent where
+  namespaceFor = \case
+    LeiosPeerVoteAcquired{} -> Namespace [] ["VoteAcquired"]
+    LeiosPeerVoteTooLate{} -> Namespace [] ["VoteTooLate"]
+    LeiosPeerBlockRequested{} -> Namespace [] ["BlockRequested"]
+    LeiosPeerBlockServed{} -> Namespace [] ["BlockServed"]
+    LeiosPeerBlockTxsRequested{} -> Namespace [] ["BlockTxsRequested"]
+    LeiosPeerBlockTxsServed{} -> Namespace [] ["BlockTxsServed"]
+    LeiosPeerInvalidRequest{} -> Namespace [] ["InvalidRequest"]
+    LeiosPeerDbFailure{} -> Namespace [] ["DbFailure"]
+
+  severityFor (Namespace _ ["VoteAcquired"]) _ = Just Debug
+  severityFor (Namespace _ ["BlockRequested"]) _ = Just Debug
+  severityFor (Namespace _ ["BlockTxsRequested"]) _ = Just Debug
+  severityFor (Namespace _ ["InvalidRequest"]) _ = Just Warning
+  severityFor (Namespace _ ["DbFailure"]) _ = Just Warning
+  severityFor _ _ = Just Info
+
+  documentFor _ = Just "A Leios event concerning one peer: a vote it sent, or what the node serves it."
+
+  allNamespaces =
+    map (Namespace [])
+      [ ["VoteAcquired"], ["VoteTooLate"], ["BlockRequested"], ["BlockServed"]
+      , ["BlockTxsRequested"], ["BlockTxsServed"], ["InvalidRequest"], ["DbFailure"] ]

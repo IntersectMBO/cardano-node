@@ -33,6 +33,7 @@ import           Cardano.Node.Tracing.Tracers.ForgingStats (ForgingStateVar, cal
 import           Cardano.Node.Tracing.Tracers.LedgerMetrics ()
 import           Cardano.Node.Tracing.Tracers.LeiosKernel (leiosKernelFromDb,
                    leiosKernelFromFetchClient, leiosKernelFromAdaptiveEb, leiosKernelFromForge, leiosKernelFromVoteState,
+                   leiosPeerFromFetchServer, leiosPeerFromNotifyClient,
                    leiosKernelFromVoting)
 import           Cardano.Node.Tracing.Tracers.NodeToClient ()
 import           Cardano.Node.Tracing.Tracers.NodeToNode ()
@@ -41,11 +42,7 @@ import           Cardano.Node.Tracing.Tracers.Rpc ()
 import           Cardano.Node.Tracing.Tracers.Shutdown ()
 import           Cardano.Node.Tracing.Tracers.Startup ()
 import           Ouroboros.Consensus.Ledger.Inspect (LedgerEvent)
-import           Ouroboros.Consensus.Leios.Types (LeiosVote (..))
-import           Ouroboros.Consensus.Leios.VoteState (TraceLeiosVoteState (..))
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client (TraceChainSyncClientEvent)
-import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Trace
-                   (TraceLeiosNotifyClientEvent (..))
 import qualified Ouroboros.Consensus.Network.NodeToClient as NodeToClient
 import qualified Ouroboros.Consensus.Network.NodeToClient as NtC
 import qualified Ouroboros.Consensus.Network.NodeToNode as NodeToNode
@@ -63,13 +60,11 @@ import qualified Ouroboros.Network.Diffusion as Diffusion
 
 import           Codec.CBOR.Read (DeserialiseFailure)
 import           Control.Monad (unless)
-import           Control.Tracer (nullTracer)
 import           Data.Aeson (ToJSON (..))
 import           Data.Proxy (Proxy (..))
 import           Network.Mux.Trace (TraceLabelPeer (..))
 import qualified Network.Mux.Trace as Mux
 import           Network.Mux.Tracing ()
-import           System.IO (hPutStrLn, stderr)
 
 -- | Construct tracers for all system components.
 --
@@ -310,6 +305,11 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
                 ["Consensus", "LeiosKernel"]
     configureTracers configReflection trConfig [leiosKernelTr]
 
+    !leiosPeerTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Consensus", "LeiosPeer"]
+    configureTracers configReflection trConfig [leiosPeerTr]
+
     !forgeStatsTr <- mkCardanoTracer'
                 trBase trForward mbTrEKG
                 ["Forge", "Stats"]
@@ -463,13 +463,14 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
           traceWith perasCertInclusionTr
       , Consensus.perasVoteForgingTracer = mkTracer $
           traceWith perasVoteForgingTr
-      , Consensus.leiosFetchServerTracer = nullTracer
+      , Consensus.leiosFetchServerTracer = mkTracer $ \(TraceLabelPeer peer ev) ->
+          mapM_ (traceWith leiosPeerTr . TraceLabelPeer peer) (leiosPeerFromFetchServer ev)
       , Consensus.leiosDbTracer = mkTracer $
           mapM_ (traceWith leiosKernelTr) . leiosKernelFromDb
-      , Consensus.leiosNotifyClientTracer = mkTracer traceLeiosNotifyClientToStderr
-      , Consensus.leiosVoteStateTracer = mkTracer $ \ev -> do
-          traceLeiosVoteStateToStderr ev
-          mapM_ (traceWith leiosKernelTr) (leiosKernelFromVoteState ev)
+      , Consensus.leiosNotifyClientTracer = mkTracer $ \(TraceLabelPeer peer ev) ->
+          mapM_ (traceWith leiosPeerTr . TraceLabelPeer peer) (leiosPeerFromNotifyClient ev)
+      , Consensus.leiosVoteStateTracer = mkTracer $
+          mapM_ (traceWith leiosKernelTr) . leiosKernelFromVoteState
       , Consensus.leiosVotingTracer = mkTracer $
           mapM_ (traceWith leiosKernelTr) . leiosKernelFromVoting
       , Consensus.leiosAdaptiveEbTracer = mkTracer $
@@ -477,32 +478,6 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
       , Consensus.leiosFetchClientTracer = mkTracer $
           mapM_ (traceWith leiosKernelTr) . leiosKernelFromFetchClient
       }
-
--- | Until the vote state is traced properly (ouroboros-consensus#2447), the
--- certificates and missed quorums go to stderr, for the acceptance demo.
-traceLeiosVoteStateToStderr :: TraceLeiosVoteState -> IO ()
-traceLeiosVoteStateToStderr = \case
-  TraceLeiosVoteAdding{} -> pure ()
-  TraceLeiosVoteAwaitingWindow vote early ->
-    hPutStrLn stderr ("TraceLeiosVoteAwaitingWindow " <> showVote vote <> " " <> show early)
-  TraceLeiosVoteValidated{} -> pure ()
-  TraceLeiosCertified _slot rbHash _cert -> hPutStrLn stderr ("TraceLeiosCertified " <> show rbHash)
-  ev@TraceLeiosAggregationFailed{} -> hPutStrLn stderr (show ev)
-  ev@TraceLeiosQuorumMissed{} -> hPutStrLn stderr (show ev)
-
--- | The votes the node adds, and those it has too late, go to stderr too, for
--- the acceptance demo.
-traceLeiosNotifyClientToStderr ::
-  Show peer => TraceLabelPeer peer TraceLeiosNotifyClientEvent -> IO ()
-traceLeiosNotifyClientToStderr (TraceLabelPeer peer ev) = case ev of
-  TraceLeiosNotifyClientVoteAdded vote ->
-    hPutStrLn stderr ("TraceLeiosNotifyClientVoteAdded " <> showVote vote <> " from " <> show peer)
-  TraceLeiosNotifyClientVoteArrivedTooLate vote ->
-    hPutStrLn stderr ("TraceLeiosNotifyClientVoteArrivedTooLate " <> showVote vote <> " from " <> show peer)
-
-showVote :: LeiosVote -> String
-showVote MkLeiosVote{voteAnnouncingRbHash, voteSeatId} =
-  show voteAnnouncingRbHash <> " seat " <> show voteSeatId
 
 mkNodeToClientTracers :: forall blk.
      Consensus.RunNode blk
