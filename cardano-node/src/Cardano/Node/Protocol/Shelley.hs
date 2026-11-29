@@ -45,7 +45,9 @@ import           Ouroboros.Consensus.Shelley.Node (Nonce (..), ProtocolParamsShe
 import           Control.Exception (IOException)
 import           Control.Monad
 import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.Types as AesonTypes
 import qualified Data.ByteString as BS
+import           Data.Foldable (toList)
 import qualified Data.Text as T
 import           System.Directory (getFileSize)
 import           System.FilePath (takeDirectory)
@@ -179,10 +181,14 @@ readLeaderCredentialsSingleton
 readLeaderCredentialsSingleton
   ProtocolFilepaths { shelleyCertFile = Just opCertFile,
                       shelleyVRFFile = Just vrfFile,
+                      shelleyBLSFile = mBlsFile,
                       shelleyKESSource = Just kesSource
                     } = do
     vrfSKey <-
       firstExceptT FileError (newExceptT $ readFileTextEnvelope (File vrfFile))
+    -- The BLS (Leios) keys are optional: only block producers participating in
+    -- Leios supply any alongside their VRF/KES/opcert credentials.
+    blsSKeys <- maybe (pure []) readBlsSigningKeys mBlsFile
 
     (credentialsSource, vkey) <- case kesSource of
       KESKeyFilePath kesFile -> do
@@ -197,7 +203,7 @@ readLeaderCredentialsSingleton
         OperationalCertificate _ vkey <- firstExceptT FileError $ newExceptT $ readFileTextEnvelope $ File opCertFile
         pure (PraosCredentialsAgent socketFile, vkey)
 
-    return [mkPraosLeaderCredentials credentialsSource vkey vrfSKey]
+    return [mkPraosLeaderCredentials credentialsSource vkey vrfSKey blsSKeys]
 
 -- But not OK to supply some of the files without the others.
 readLeaderCredentialsSingleton ProtocolFilepaths {shelleyCertFile = Nothing} =
@@ -231,6 +237,7 @@ data ShelleyCredentials
     { scCert :: (TextEnvelope, FilePath)
     , scVrf  :: (TextEnvelope, FilePath)
     , scKes  :: (TextEnvelope, FilePath)
+    , scBls  :: [(TextEnvelope, FilePath)]
     }
 
 readLeaderCredentialsBulk
@@ -242,12 +249,29 @@ readLeaderCredentialsBulk ProtocolFilepaths { shelleyBulkCredsFile = mfp } =
    parseShelleyCredentials
      :: ShelleyCredentials
      -> ExceptT PraosLeaderCredentialsError IO (ShelleyLeaderCredentials StandardCrypto)
-   parseShelleyCredentials ShelleyCredentials { scCert, scVrf, scKes } = do
+   parseShelleyCredentials ShelleyCredentials { scCert, scVrf, scKes, scBls } = do
      OperationalCertificate opCert vkey <- parseEnvelope scCert
      KesSigningKey kesKey <- parseEnvelope scKes
      let credentialsSource = PraosCredentialsUnsound opCert kesKey
      vrfSKey <- parseEnvelope scVrf
-     pure $ mkPraosLeaderCredentials credentialsSource vkey vrfSKey
+     blsKeys <- traverse parseEnvelope scBls
+     pure $ mkPraosLeaderCredentials credentialsSource vkey vrfSKey blsKeys
+
+   parseBulkEntry
+     :: Aeson.Value
+     -> AesonTypes.Parser (TextEnvelope, TextEnvelope, TextEnvelope, [TextEnvelope])
+   parseBulkEntry = Aeson.withArray "bulk credential entry" $ \entry ->
+     case toList entry of
+       [cert, vrf, kes] ->
+         (,,,) <$> Aeson.parseJSON cert <*> Aeson.parseJSON vrf
+               <*> Aeson.parseJSON kes <*> pure []
+       [cert, vrf, kes, bls] ->
+         (,,,) <$> Aeson.parseJSON cert <*> Aeson.parseJSON vrf
+               <*> Aeson.parseJSON kes <*> case bls of
+                 Aeson.Null -> pure []
+                 Aeson.Array _ -> Aeson.parseJSON bls
+                 _ -> (:[]) <$> Aeson.parseJSON bls
+       _ -> fail "Expected a bulk credential entry with 3 or 4 elements"
 
    readBulkFile
      :: Maybe FilePath
@@ -256,27 +280,34 @@ readLeaderCredentialsBulk ProtocolFilepaths { shelleyBulkCredsFile = mfp } =
    readBulkFile (Just fp) = do
      content <- handleIOExceptT (CredentialsReadError fp) $
                   BS.readFile fp
+     values <- firstExceptT (EnvelopeParseError fp) $ hoistEither
+                 (Aeson.eitherDecodeStrict' content :: Either String [Aeson.Value])
      envelopes <- firstExceptT (EnvelopeParseError fp) $ hoistEither $
-                    Aeson.eitherDecodeStrict' content
+                    AesonTypes.parseEither (traverse parseBulkEntry) values
      pure $ uncurry mkCredentials <$> zip [0..] envelopes
     where
-      mkCredentials :: Int -> (TextEnvelope, TextEnvelope, TextEnvelope)
+      mkCredentials :: Int -> (TextEnvelope, TextEnvelope, TextEnvelope, [TextEnvelope])
                     -> ShelleyCredentials
-      mkCredentials ix (teCert, teVrf, teKes) =
+      mkCredentials ix (teCert, teVrf, teKes, teBls) =
        let loc ty = fp <> "." <> show ix <> ty
        in ShelleyCredentials (teCert, loc "cert")
                              (teVrf,  loc "vrf")
                              (teKes,  loc "kes")
+                             [(te, loc ("bls." <> show keyIndex))
+                             | (keyIndex, te) <- zip [0 :: Int ..] teBls]
 
 mkPraosLeaderCredentials ::
      PraosCredentialsSource StandardCrypto
   -> VerificationKey StakePoolKey
   -> SigningKey VrfKey
+  -> [SigningKey BlsKey]
+  -- ^ The Leios voting keys, none if the pool does not vote.
   -> ShelleyLeaderCredentials StandardCrypto
 mkPraosLeaderCredentials
     credentialsSource
     (StakePoolVerificationKey vkey)
-    (VrfSigningKey vrfKey) =
+    (VrfSigningKey vrfKey)
+    blsKeys =
     ShelleyLeaderCredentials
     { shelleyLeaderCredentialsCanBeLeader =
         PraosCanBeLeader {
@@ -284,8 +315,25 @@ mkPraosLeaderCredentials
           praosCanBeLeaderColdVerKey = coerceKeyRole vkey,
           praosCanBeLeaderSignKeyVRF = vrfKey
         },
-      shelleyLeaderCredentialsLabel = "Shelley"
+      shelleyLeaderCredentialsLabel = "Shelley",
+      shelleyLeaderCredentialsBLSKeys = (\(BlsSigningKey k) -> k) <$> blsKeys
     }
+
+-- | Read the BLS (Leios) signing keys from a file holding either a single text
+-- envelope or a JSON array of them. A pair of keys keeps a rotated key voting
+-- across the epoch boundary; a larger bundle casts one vote per committee seat
+-- held.
+readBlsSigningKeys ::
+     FilePath
+  -> ExceptT PraosLeaderCredentialsError IO [SigningKey BlsKey]
+readBlsSigningKeys fp = do
+  content <- handleIOExceptT (CredentialsReadError fp) $ BS.readFile fp
+  envelopes <-
+    firstExceptT (EnvelopeParseError fp) . hoistEither $
+      case Aeson.eitherDecodeStrict' content of
+        Right tes -> Right tes
+        Left _ -> (:[]) <$> Aeson.eitherDecodeStrict' content
+  traverse (\te -> parseEnvelope (te, fp)) envelopes
 
 parseEnvelope ::
      HasTextEnvelope a
