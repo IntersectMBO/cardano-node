@@ -32,7 +32,7 @@ import qualified Cardano.Node.Tracing.StateRep as SR
 import           Cardano.Node.Tracing.Tracers.ForgingStats (ForgingStateVar, calcForgeStats)
 import           Cardano.Node.Tracing.Tracers.LedgerMetrics ()
 import           Cardano.Node.Tracing.Tracers.LeiosKernel (leiosKernelFromDb,
-                   leiosKernelFromFetchClient, leiosKernelFromForge, leiosKernelFromVoteState,
+                   leiosKernelFromFetchClient, leiosKernelFromAdaptiveEb, leiosKernelFromForge, leiosKernelFromVoteState,
                    leiosKernelFromVoting)
 import           Cardano.Node.Tracing.Tracers.NodeToClient ()
 import           Cardano.Node.Tracing.Tracers.NodeToNode ()
@@ -472,6 +472,8 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
           mapM_ (traceWith leiosKernelTr) (leiosKernelFromVoteState ev)
       , Consensus.leiosVotingTracer = mkTracer $
           mapM_ (traceWith leiosKernelTr) . leiosKernelFromVoting
+      , Consensus.leiosAdaptiveEbTracer = mkTracer $
+          mapM_ (traceWith leiosKernelTr) . leiosKernelFromAdaptiveEb
       , Consensus.leiosFetchClientTracer = mkTracer $
           mapM_ (traceWith leiosKernelTr) . leiosKernelFromFetchClient
       }
@@ -484,7 +486,7 @@ traceLeiosVoteStateToStderr = \case
   TraceLeiosVoteAwaitingWindow vote early ->
     hPutStrLn stderr ("TraceLeiosVoteAwaitingWindow " <> showVote vote <> " " <> show early)
   TraceLeiosVoteValidated{} -> pure ()
-  TraceLeiosCertified rbHash _cert -> hPutStrLn stderr ("TraceLeiosCertified " <> show rbHash)
+  TraceLeiosCertified _slot rbHash _cert -> hPutStrLn stderr ("TraceLeiosCertified " <> show rbHash)
   ev@TraceLeiosAggregationFailed{} -> hPutStrLn stderr (show ev)
   ev@TraceLeiosQuorumMissed{} -> hPutStrLn stderr (show ev)
 
