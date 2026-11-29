@@ -33,6 +33,7 @@ import           Cardano.Node.Configuration.CardanoConfigResolve
                    (CrossCheck (..), ResolvedNodeConfiguration (..),
                    buildNodeConfiguration)
 import           Cardano.Node.Configuration.LedgerDB
+import           Cardano.Node.Configuration.Leios (LeiosAdaptiveEndorsements (..))
 import           Cardano.Node.Configuration.NodeAddress
 import           Cardano.Node.Configuration.POM (NodeConfiguration (..),
                    PartialNodeConfiguration (..), TimeoutOverride (..),
@@ -530,6 +531,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
             , srnQueryBatchSize               = queryBatchSize
             , srnLedgerDbBackendArgs          = selectorToArgs ldbBackend (nonImmutableDbPath dbPath)
             , srnLeiosAnnouncementAgeLimits   = Nothing
+            , srnLeiosAdaptiveEb              = ncLeiosAdaptiveEndorsements nc >>= unLeiosAdaptiveEndorsements
             }
  where
   shelleyGenesisFile :: Api.ShelleyGenesisFile In

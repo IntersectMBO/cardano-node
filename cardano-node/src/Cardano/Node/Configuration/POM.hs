@@ -34,6 +34,7 @@ import           Cardano.Network.ConsensusMode (ConsensusMode (..), defaultConse
 import qualified Cardano.Network.Diffusion.Configuration as Cardano
 import           Cardano.Network.PeerSelection (NumberOfBigLedgerPeers (..))
 import           Cardano.Node.Configuration.LedgerDB
+import           Cardano.Node.Configuration.Leios (LeiosAdaptiveEndorsements)
 import           Cardano.Node.Configuration.NodeAddress (NodeHostIPAddress (..))
 import           Cardano.Node.Configuration.Socket (SocketConfig (..))
 import           Cardano.Node.Handlers.Shutdown
@@ -175,6 +176,10 @@ data NodeConfiguration
          -- the block.
        , ncPreparedForgingLeadSlots :: Word
 
+         -- | Experimental: scale the endorser blocks this node forges down
+         -- after announcements miss their quorum.
+       , ncLeiosAdaptiveEndorsements :: !(Maybe LeiosAdaptiveEndorsements)
+
          -- | Node AcceptedConnectionsLimit
        , ncAcceptedConnectionsLimit :: !AcceptedConnectionsLimit
 
@@ -280,6 +285,7 @@ data PartialNodeConfiguration
        , pncMempoolTimeoutHard :: !(Last DiffTime)
        , pncMempoolTimeoutCapacity :: !(Last DiffTime)
        , pncPreparedForgingLeadSlots :: !(Last Word)
+       , pncLeiosAdaptiveEndorsements :: !(Last LeiosAdaptiveEndorsements)
 
          -- AcceptedConnectionsLimit
        , pncAcceptedConnectionsLimit :: !(Last AcceptedConnectionsLimit)
@@ -414,6 +420,7 @@ instance FromJSON PartialNodeConfiguration where
       pncMempoolTimeoutHard <- Last <$> v .:? "MempoolTimeoutHard"
       pncMempoolTimeoutCapacity <- Last <$> v .:? "MempoolTimeoutCapacity"
       pncPreparedForgingLeadSlots <- Last <$> v .:? "PreparedForgingLeadSlots"
+      pncLeiosAdaptiveEndorsements <- Last <$> v .:? "LeiosAdaptiveEndorsements"
 
       -- Peer Sharing
       pncPeerSharing <- Last <$> v .:? "PeerSharing"
@@ -457,6 +464,7 @@ instance FromJSON PartialNodeConfiguration where
            , pncMempoolTimeoutHard
            , pncMempoolTimeoutCapacity
            , pncPreparedForgingLeadSlots
+           , pncLeiosAdaptiveEndorsements
            , pncEgressPollInterval
            , pncEgressBudgetMbps
            , pncAcceptedConnectionsLimit
@@ -826,6 +834,7 @@ defaultPartialNodeConfiguration =
     , pncMempoolTimeoutHard       = mempty
     , pncMempoolTimeoutCapacity   = mempty
     , pncPreparedForgingLeadSlots        = mempty
+    , pncLeiosAdaptiveEndorsements = mempty
 
     -- these targets are set properly in makeNodeConfiguration below
     , pncDeadlineTargetOfRootPeers                 = mempty
@@ -965,6 +974,7 @@ makeNodeConfiguration pnc = do
       (Nothing, Nothing, Nothing) -> pure (1, 1.5, 5)
       _ -> Left "Mempool timeouts must be either all set or all unset"
   let ncPreparedForgingLeadSlots = fromMaybe 1 $ getLast $ pncPreparedForgingLeadSlots pnc
+      ncLeiosAdaptiveEndorsements = getLast $ pncLeiosAdaptiveEndorsements pnc
 
   let ncPeerSharing =
         case pncPeerSharing pnc of
@@ -1043,6 +1053,7 @@ makeNodeConfiguration pnc = do
              , ncMempoolTimeoutHard
              , ncMempoolTimeoutCapacity
              , ncPreparedForgingLeadSlots
+             , ncLeiosAdaptiveEndorsements
              , ncEgressPollInterval
              , ncEgressBudgetMbps
              , ncAcceptedConnectionsLimit
