@@ -1,6 +1,6 @@
 # PagerDuty sync for `cardano-tracer` alarms
 
-Status: proposal
+Status: implemented (see [Implementation](#implementation))
 
 Builds on: [alarm-system-concept.md](alarm-system-concept.md)
 
@@ -295,8 +295,8 @@ at it through `url`. It checks:
 - the body fields from the mapping above.
 
 A second case answers `429` first and `202` on the retry. The test suite needs
-`wai`, `warp`, `http-types` and `http-client` as additional build
-dependencies; the library already depends on all four.
+`wai`, `warp` and `http-types` as additional build dependencies; the library
+already depends on all three.
 
 ### Live check against PagerDuty
 
@@ -330,18 +330,22 @@ This one is manual. It never runs in CI.
    - one notification;
    - the incident resolved after the script finishes.
 
-## Implementation sketch
+## Implementation
 
 | Module | Change |
 | --- | --- |
 | `Cardano.Tracer.Configuration` | constructor `AlarmsConsumerPagerDuty` (name, enabled, filter, `routingKeyFile`, `url`, queue capacity, backoff); a `"pagerduty"` branch in the consumer parser; a `ToJSON` case without the key; the name in `wellFormed`'s duplicate-name check |
-| `Cardano.Tracer.Handlers.Alarms.PagerDuty` (new, pure) | `pagerDutyEvent :: Text -> AlarmEvent -> Aeson.Value`, `dedupKey :: AlarmEvent -> Text`, `pagerDutySeverity :: SeverityS -> Text` |
-| `Cardano.Tracer.Handlers.Alarms.Consumers` | constructor `ConsumerPagerDuty`; cases in `consumerFromConfig` and `dispatch`; the worker and `attempt` take URL, headers and a body renderer; `classify` accepts any 2xx and is exported for tests |
+| `Cardano.Tracer.Handlers.Alarms.PagerDuty` (new, pure) | `pagerDutyEvent :: Text -> AlarmEvent -> Aeson.Value`, `dedupKey :: AlarmEvent -> Text`, `pagerDutySeverity :: SeverityS -> Text`, `defaultPagerDutyUrl` |
+| `Cardano.Tracer.Handlers.Alarms.Consumers` | `ConsumerWebhook` became `ConsumerHttp`, shared by `webhook` and `pagerduty`; an `HttpTarget` (URL, headers, body renderer) parameterises the worker and `attempt`; `classify` accepts any 2xx; `Outcome` and `classify` are exported for tests |
 | `Cardano.Tracer.Handlers.Alarms.Auth` | export `readTokenFile` |
-| `test/alarms-smoke.sh` | the optional PagerDuty step |
+| `test/Cardano/Tracer/Test/Alarms/Tests.hs` | group `pagerduty`: the unit tests above |
+| `test/Cardano/Tracer/Test/Alarms/PagerDutyTests.hs` (new) | the fake Events API tests |
+| `test/alarms-smoke.sh` | the optional PagerDuty step; `PAGERDUTY_URL` overrides the endpoint |
 
-Estimated size: about 200 lines of library code, plus the tests. No new library
-dependency.
+Size: the existing library modules grow by about 75 lines, most of it the shared
+HTTP worker in `Consumers`; the new module has 100 lines; the tests add about
+350 lines. No new library dependency; the test
+suite gained `http-types`, `wai` and `warp`, which the library already uses.
 
 ## Possible future work
 
