@@ -63,8 +63,11 @@ import           Control.Monad
 import           Control.Monad.Trans.RWS.Strict (ask)
 import qualified Data.ByteString as BS (hPut)
 import           Data.ByteString.Lazy.Char8 as BSL (writeFile)
+import qualified Data.List.Extra as List (chunksOf)
 import           Data.Ratio ((%))
 import qualified Data.Text as Text (unpack)
+import           Data.Type.Equality (TestEquality (..), (:~:) (..))
+import           Lens.Micro ((^.))
 import           System.IO (IOMode(..), withFile)
 
 import           Streaming
@@ -376,6 +379,65 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
           dumpBudgetSummaryIfExisting
 
       return $ Streaming.effect (Streaming.yield <$> generate)
+
+    NestedNtoM walletName payMode inputs outputs metadataSize collateralWallet subTxShape@SubTxShape{..} ->
+      case testEquality (shelleyBasedEra @era) ShelleyBasedEraDijkstra of
+        Nothing -> throwE $ UserError $
+          "NestedNtoM: sub-transactions need the Dijkstra era, not " ++ show (cardanoEra @era)
+        Just Refl -> do
+          wallet <- getEnvWallets walletName
+          collaterals <- selectCollateralFunds collateralWallet
+          (destination, addressOut) <- interpretPayMode payMode
+          traceDebug $ "NestedNtoM output address : " ++ addressOut ++ ", " ++ show subTxShape
+          let
+            fundCount = inputs + subTxCount * subTxInputs
+            txGenerator = genNestedTx ledgerParameters collaterals fee (fromTxMetadataInEra $ toMetadata @era metadataSize)
+            -- The top-level transaction spends the first @inputs@ funds into
+            -- @outputs@ outputs, after the fee, and each sub-transaction the
+            -- next @subTxInputs@ into @subTxOutputs@, with no fee. The outputs
+            -- are paid to the destination in that order.
+            build funds =
+              let
+                (topFunds, subTxFunds) = second (List.chunksOf subTxInputs) $ splitAt inputs funds
+                topValues = Utils.inputsToOutputsWithFee fee outputs $ map getFundCoin topFunds
+                subTxValues = map (Utils.inputsToOutputsWithFee 0 subTxOutputs . map getFundCoin) subTxFunds
+                txOutputs = payTo destination $ topValues ++ concat subTxValues
+                (topOutputs, subTxOutputLists) = second (List.chunksOf subTxOutputs) $ splitAt outputs txOutputs
+              in nestedTx txOutputTxOut txGenerator (topFunds, topOutputs) (zip subTxFunds subTxOutputLists)
+            generate = runExceptT $ do
+              inFunds <- ExceptT $ walletSource wallet fundCount
+              (tx, created) <- hoistEither $ build inFunds
+              liftIO $ mapM_ (uncurry storeOutputs) created
+              return tx
+
+          -- A transaction with many sub-transactions easily outgrows maxTxSize or the
+          -- configured fee; check a preview and warn, as the nodes would reject every transaction.
+          fundPreview <- liftIO $ walletPreview wallet fundCount
+          if length fundPreview < fundCount
+            then traceDebug $ "NestedNtoM: not enough funds for a Tx preview: " ++ show (length fundPreview)
+            else case build fundPreview of
+              Left err -> traceDebug $ "NestedNtoM: error creating Tx preview: " ++ show err
+              Right (tx, _) -> do
+                let
+                  txSize = txSizeInBytes tx
+                  maxTxSize = fromIntegral $ ledgerParameters ^. Ledger.ppMaxTxSizeL
+                  txFeeEstimate = estimateTxFee ledgerParameters tx (txKeyWitnesses tx)
+                traceDebug $ "Projected Tx size in bytes: " ++ show txSize
+                traceDebug $ "Projected Tx fee in Coin: " ++ show txFeeEstimate
+                when (txSize > maxTxSize) $ traceWarning $
+                  "NestedNtoM: a transaction would be " ++ show txSize ++ " bytes, above maxTxSize "
+                    ++ show maxTxSize ++ "; the nodes will reject the transactions (use fewer or smaller sub-transactions)"
+                when (txFeeEstimate > fee) $ traceWarning $
+                  "NestedNtoM: a transaction needs a fee of at least " ++ show txFeeEstimate
+                    ++ ", above the configured " ++ show fee ++ "; the nodes will reject the transactions"
+                summary_ <- getEnvSummary
+                forM_ summary_ $ \summary -> do
+                  let summary' = summary { projectedTxSize = Just txSize, projectedTxFee = Just txFeeEstimate }
+                  setEnvSummary summary'
+                  traceBenchTxSubmit TraceBenchPlutusBudgetSummary summary'
+                dumpBudgetSummaryIfExisting
+
+          return $ Streaming.effect (Streaming.yield <$> generate)
 
     Sequence l -> do
       gList <- forM l $ \g -> evalGenerator g txParams era

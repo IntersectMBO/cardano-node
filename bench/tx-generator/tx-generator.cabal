@@ -270,10 +270,12 @@ test-suite tx-generator-test
                       , aeson
                       , bytestring
                       , cardano-api
+                      , cardano-ledger-api
                       , cardano-ledger-conway
                       , cardano-ledger-core
                       , cardano-ledger-dijkstra
                       , cardano-node
+                      , containers
                       , directory
                       , extra
                       , filepath
@@ -283,9 +285,11 @@ test-suite tx-generator-test
                       , tasty-hunit
                       , tasty-quickcheck
                       , temporary
+                      , text
                       , tx-generator
 
-  other-modules:        ReferenceScriptTest
+  other-modules:        NestedTxTest
+                        ReferenceScriptTest
                         TestnetDiscoveryTest
 
   ghc-options:          -Weverything

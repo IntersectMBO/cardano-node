@@ -10,6 +10,7 @@ import           Prelude
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
+import           NestedTxTest (nestedTxTests)
 import           ReferenceScriptTest (referenceScriptTests)
 import           TestnetDiscoveryTest (testnetDiscoveryTests)
 
@@ -20,6 +21,7 @@ tests :: TestTree
 tests =  testGroup "cardano-tx-generator"
   [
     sizedMetadata
+  , nestedTxTests
   , referenceScriptTests
   , testnetDiscoveryTests
   ]
