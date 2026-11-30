@@ -125,6 +125,7 @@ data TxGenPlutusType
   | LimitTxPerBlock_4                           -- ^ Generate Txs for a Plutus loop script, choosing settings to best fit 4 Txs into block budget
   | BenchCustomCall                             -- ^ Built-in script for benchmarking various complexity of data passed via Plutus API
   | CustomScript
+  | FixedLoop                                   -- ^ Generate Txs for a Plutus loop script, with the loop count the redeemer gives, at the execution units of one run
   deriving (Show, Eq, Enum, Generic, FromJSON, ToJSON)
 
 data TxGenPlutusParams

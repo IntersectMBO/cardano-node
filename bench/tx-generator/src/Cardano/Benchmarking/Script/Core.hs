@@ -519,6 +519,19 @@ makePlutusContext ScriptSpec{..} = do
             ]
       return (sData, redeemer, units)
 
+    MeasuredScript redeemerFile txInputs -> do
+      redeemer <- liftIOSafe $ readScriptData redeemerFile
+      let
+        -- As for 'AutoScript': the loop scripts do not use the datum.
+        sData = unsafeHashableScriptData $ ScriptDataNumber 0
+        within budget used = executionSteps used <= executionSteps budget && executionMemory used <= executionMemory budget
+      units <- preExecuteScriptAction protocolParameters script (getScriptData sData) (getScriptData redeemer)
+      let txUnits = ExecutionUnits (executionSteps units * fromIntegral txInputs) (executionMemory units * fromIntegral txInputs)
+      unless (within perTxBudget txUnits) $ liftTxGenError $ TxGenError $ concat
+        [ "MeasuredScript: ", show txInputs, " runs of ", show scriptSpecFile, " take ", show txUnits
+        , ", above the budget per transaction ", show perTxBudget ]
+      return (sData, redeemer, units)
+
     AutoScript redeemerFile txInputs -> do
       redeemer <- liftIOSafe $ readScriptData redeemerFile
       let
