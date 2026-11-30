@@ -16,7 +16,8 @@ import qualified Cardano.Api.Experimental as Exp
 import qualified Cardano.Api.Experimental.Tx as Exp
 
 import qualified Cardano.Ledger.Coin as L
-import qualified Cardano.Ledger.Core as L (PParams, bodyTxL)
+import qualified Cardano.Ledger.Core as L (PParams, addrTxWitsL, bodyTxL, witsTxL)
+import           Cardano.Ledger.Tools (estimateMinFeeTx)
 import           Cardano.TxGenerator.Fund
 import           Cardano.TxGenerator.Types
 import           Cardano.TxGenerator.Utils (txIdFromSignedTx)
@@ -25,7 +26,8 @@ import           Data.Bifunctor (first)
 import qualified Data.ByteString as BS (length)
 import           Data.Function ((&))
 import           Data.Maybe (mapMaybe)
-import           Lens.Micro ((^.))
+import qualified Data.Set as Set
+import           Lens.Micro ((.~), (^.))
 
 
 -- | 'genTx' builds and signs a transaction with
@@ -60,6 +62,25 @@ genTx ledgerParameters (collateralIns, collFunds) fee metadata inFunds outputs =
     Right (tx, txIdFromSignedTx tx)
  where
   sbe = shelleyBasedEra @era
+
+-- | 'estimateTxFee' estimates the minimum fee of a transaction, counting
+-- @keyWitnesses@ key witnesses instead of the ones it already carries, so that
+-- a signed transaction preview is estimated like its unsigned counterpart.
+estimateTxFee :: forall era. IsShelleyBasedEra era
+  => L.PParams (ShelleyLedgerEra era)
+  -> Exp.SignedTx era
+  -> Word
+  -> L.Coin
+estimateTxFee ledgerParameters (Exp.SignedTx ledgerTx) keyWitnesses =
+  shelleyBasedEraConstraints (shelleyBasedEra @era) $
+    estimateMinFeeTx ledgerParameters (ledgerTx & L.witsTxL . L.addrTxWitsL .~ mempty)
+      (fromIntegral keyWitnesses) 0 0
+
+-- | The number of key witnesses a signed transaction carries: one for each
+-- key among the funds it spends and its collateral, a key used twice once.
+txKeyWitnesses :: forall era. IsShelleyBasedEra era => Exp.SignedTx era -> Word
+txKeyWitnesses (Exp.SignedTx ledgerTx) = shelleyBasedEraConstraints (shelleyBasedEra @era) $
+  fromIntegral $ Set.size $ ledgerTx ^. L.witsTxL . L.addrTxWitsL
 
 txSizeInBytes :: forall era. IsShelleyBasedEra era =>
      Exp.SignedTx era

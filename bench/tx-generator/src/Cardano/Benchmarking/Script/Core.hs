@@ -361,16 +361,16 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
         Right (tx, _) -> do
           let
             txSize = txSizeInBytes tx
-            txFeeEstimate = case toLedgerPParams shelleyBasedEra protocolParameters of
-              Left{}              -> Nothing
-              Right ledgerPParams -> Just $
-                evaluateTransactionFee shelleyBasedEra ledgerPParams (getTxBody tx) (fromIntegral $ inputs + 1) 0 0    -- 1 key witness per tx input + 1 collateral
+            txFeeEstimate = estimateTxFee ledgerParameters tx (txKeyWitnesses tx)
           traceDebug $ "Projected Tx size in bytes: " ++ show txSize
           traceDebug $ "Projected Tx fee in Coin: " ++ show txFeeEstimate
-          -- TODO: possibly emit a warning when (Just txFeeEstimate) is lower than specified by config in TxGenTxParams.txFee
+          -- A fee below the estimate would get every transaction rejected.
+          when (txFeeEstimate > fee) $ traceWarning $
+            "NtoM: a transaction needs a fee of at least " ++ show txFeeEstimate
+              ++ ", above the configured " ++ show fee ++ "; the nodes will reject the transactions"
           summary_ <- getEnvSummary
           forM_ summary_ $ \summary -> do
-            let summary' = summary { projectedTxSize = Just txSize, projectedTxFee = txFeeEstimate }
+            let summary' = summary { projectedTxSize = Just txSize, projectedTxFee = Just txFeeEstimate }
             setEnvSummary summary'
             traceBenchTxSubmit TraceBenchPlutusBudgetSummary summary'
           dumpBudgetSummaryIfExisting
