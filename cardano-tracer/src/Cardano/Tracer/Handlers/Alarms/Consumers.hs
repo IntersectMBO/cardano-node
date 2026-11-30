@@ -6,28 +6,36 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
--- 'Consumer' is a sum type whose two constructors define disjoint record fields
--- (cl* for 'ConsumerLog', cw* for 'ConsumerWebhook'). Every use is via
+-- 'AlarmConsumer' is a sum type whose two constructors define disjoint record
+-- fields (cl* for 'ConsumerLog', ch* for 'ConsumerHttp'). Every use is via
 -- 'RecordWildCards'\/'NamedFieldPuns' pattern binding, never as a selector.
 {-# OPTIONS_GHC -Wno-partial-fields #-}
 
 -- | Statically configured alarm dispatch targets. Two variants:
 --
 --   * 'ConsumerLog' — synchronous meta-trace with the alarm payload.
---   * 'ConsumerWebhook' — enqueues onto a bounded 'TBQueue'; a worker
---     thread POSTs each event to the configured URL with exponential
---     backoff on transient failures (5xx and network errors) and
---     drop-on-permanent-failure (4xx other than 429). Never blocks the
---     caller: when the queue is full, the submission is dropped and
---     logged to stderr, matching the concept doc's requirement that a
---     slow destination must not block ingestion.
+--   * 'ConsumerHttp' — the @webhook@ and @pagerduty@ consumer types. Enqueues
+--     onto a bounded 'TBQueue'; a worker thread POSTs each event with
+--     exponential backoff on transient failures (429, 5xx and network
+--     errors) and drop-on-permanent-failure (other 4xx). The two types
+--     differ only in the request: @webhook@ posts the 'AlarmEvent' itself,
+--     @pagerduty@ a PagerDuty Events API v2 event built by
+--     "Cardano.Tracer.Handlers.Alarms.PagerDuty". Never blocks the caller:
+--     when the queue is full, the submission is dropped and logged to
+--     stderr, matching the concept doc's requirement that a slow destination
+--     must not block ingestion.
 module Cardano.Tracer.Handlers.Alarms.Consumers
   ( AlarmConsumer (..)
   , consumerFromConfig
   , dispatch
+    -- * Exposed for tests
+  , Outcome (..)
+  , classify
   ) where
 
-import           Cardano.Tracer.Configuration (AlarmsConsumerConfig (..))
+import           Cardano.Tracer.Configuration (AlarmFilterConfig, AlarmsConsumerConfig (..))
+import           Cardano.Tracer.Handlers.Alarms.Auth (readTokenFile)
+import           Cardano.Tracer.Handlers.Alarms.PagerDuty (defaultPagerDutyUrl, pagerDutyEvent)
 import           Cardano.Tracer.Handlers.Alarms.Types
 import           Cardano.Tracer.MetaTrace (TracerTrace (..), Trace, traceWith)
 
@@ -37,9 +45,10 @@ import           Control.Concurrent.STM (atomically)
 import           Control.Concurrent.STM.TBQueue (TBQueue, isFullTBQueue, newTBQueueIO, readTBQueue,
                    writeTBQueue)
 import           Control.Exception (SomeException, try)
-import           Control.Monad (forever)
+import           Control.Monad (forever, when)
 import           Data.Aeson (encode)
 import qualified Data.ByteString.Char8 as BSC
+import qualified Data.ByteString.Lazy as LBS
 import           Data.Maybe (fromMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -48,7 +57,7 @@ import           Network.HTTP.Client (HttpException, Manager, RequestBody (..),
                    defaultManagerSettings, httpLbs, method, newManager, parseRequest, requestBody,
                    requestHeaders, responseStatus)
 import           Network.HTTP.Client.TLS (tlsManagerSettings)
-import           Network.HTTP.Types (Status (..))
+import           Network.HTTP.Types (Header, Status (..))
 import           System.IO (stderr)
 
 data AlarmConsumer
@@ -57,17 +66,19 @@ data AlarmConsumer
       , clEnabled :: !Bool
       , clFilter  :: !AlarmFilter
       }
-  | ConsumerWebhook
-      { cwName    :: !Text
-      , cwEnabled :: !Bool
-      , cwFilter  :: !AlarmFilter
-      , cwQueue   :: !(TBQueue AlarmEvent)
-      , cwWorker  :: !(Async ())
+  | ConsumerHttp
+      { chKind    :: !Text                -- ^ @webhook@ or @pagerduty@, for log lines
+      , chName    :: !Text
+      , chEnabled :: !Bool
+      , chFilter  :: !AlarmFilter
+      , chQueue   :: !(TBQueue AlarmEvent)
+      , chWorker  :: !(Async ())
       }
 
--- | Translate a config entry into a runtime consumer. For @webhook@,
---   allocates the bounded queue, spawns the delivery worker, and
---   'link's it to the caller so a worker crash surfaces.
+-- | Translate a config entry into a runtime consumer. For the HTTP types,
+--   allocates the bounded queue, spawns the delivery worker, and 'link's it
+--   to the caller so a worker crash surfaces. A @pagerduty@ consumer reads
+--   its routing key here, once; an empty key file stops startup.
 consumerFromConfig :: AlarmsConsumerConfig -> IO AlarmConsumer
 consumerFromConfig = \case
   AlarmsConsumerLog{aclName, aclEnabled, aclFilter} -> pure ConsumerLog
@@ -75,39 +86,64 @@ consumerFromConfig = \case
     , clEnabled = aclEnabled
     , clFilter  = maybe emptyAlarmFilter filterFromConfig aclFilter
     }
-  AlarmsConsumerWebhook{acwName, acwEnabled, acwFilter, acwUrl, acwBearerToken, acwQueueCap, acwMaxBackoff} -> do
-    let cap        = fromIntegral (max 1 (fromMaybe 1000 acwQueueCap))
-        maxBackoff = max 1 (fromMaybe 60 acwMaxBackoff)
-    queue   <- newTBQueueIO cap
-    manager <- if "https://" `Text.isPrefixOf` acwUrl
-                 then newManager tlsManagerSettings
-                 else newManager defaultManagerSettings
-    worker  <- async (runWebhookWorker acwName acwUrl acwBearerToken maxBackoff manager queue)
-    link worker
-    pure ConsumerWebhook
-      { cwName    = acwName
-      , cwEnabled = acwEnabled
-      , cwFilter  = maybe emptyAlarmFilter filterFromConfig acwFilter
-      , cwQueue   = queue
-      , cwWorker  = worker
+  AlarmsConsumerWebhook{..} ->
+    httpConsumer acwEnabled acwFilter acwQueueCap (fromMaybe 60 acwMaxBackoff) HttpTarget
+      { htKind    = "webhook"
+      , htName    = acwName
+      , htUrl     = acwUrl
+      , htHeaders = jsonHeader : bearerHeader acwBearerToken
+      , htBody    = encode
       }
+  AlarmsConsumerPagerDuty{..} -> do
+    routingKey <- readTokenFile acpRoutingKeyFile
+    when (Text.null routingKey) $
+      ioError . userError $ "alarm consumer " <> Text.unpack acpName
+                         <> ": routing key file is empty: " <> acpRoutingKeyFile
+    httpConsumer acpEnabled acpFilter acpQueueCap (fromMaybe 300 acpMaxBackoff) HttpTarget
+      { htKind    = "pagerduty"
+      , htName    = acpName
+      , htUrl     = fromMaybe defaultPagerDutyUrl acpUrl
+      , htHeaders = [jsonHeader]              -- PagerDuty authenticates by routing_key
+      , htBody    = encode . pagerDutyEvent routingKey
+      }
+ where
+  jsonHeader = ("Content-Type", "application/json")
+  bearerHeader = maybe [] \t -> [("Authorization", "Bearer " <> BSC.pack (Text.unpack t))]
+
+httpConsumer
+  :: Bool -> Maybe AlarmFilterConfig -> Maybe Int -> Int -> HttpTarget -> IO AlarmConsumer
+httpConsumer enabled mFilter mQueueCap maxBackoff target = do
+  queue   <- newTBQueueIO (fromIntegral (max 1 (fromMaybe 1000 mQueueCap)))
+  manager <- if "https://" `Text.isPrefixOf` htUrl target
+               then newManager tlsManagerSettings
+               else newManager defaultManagerSettings
+  worker  <- async (runHttpWorker target (max 1 maxBackoff) manager queue)
+  link worker
+  pure ConsumerHttp
+    { chKind    = htKind target
+    , chName    = htName target
+    , chEnabled = enabled
+    , chFilter  = maybe emptyAlarmFilter filterFromConfig mFilter
+    , chQueue   = queue
+    , chWorker  = worker
+    }
 
 dispatch :: Trace IO TracerTrace -> AlarmConsumer -> AlarmEvent -> IO ()
 dispatch tracer consumer ev = case consumer of
   ConsumerLog{clName, clEnabled, clFilter}
     | clEnabled && matchesFilter clFilter ev -> traced clName
     | otherwise                              -> pure ()
-  ConsumerWebhook{cwName, cwEnabled, cwFilter, cwQueue}
-    | cwEnabled && matchesFilter cwFilter ev -> do
+  ConsumerHttp{chKind, chName, chEnabled, chFilter, chQueue}
+    | chEnabled && matchesFilter chFilter ev -> do
         enqueued <- atomically $ do
-          full <- isFullTBQueue cwQueue
+          full <- isFullTBQueue chQueue
           if full then pure False
-                  else writeTBQueue cwQueue ev >> pure True
+                  else writeTBQueue chQueue ev >> pure True
         if enqueued
-          then traced cwName
+          then traced chName
           else logLocal
-                 ("webhook queue full [" <> cwName <> "]; dropped eventId "
-                                          <> eventId ev)
+                 (chKind <> " queue full [" <> chName <> "]; dropped eventId "
+                                                <> eventId ev)
     | otherwise -> pure ()
  where
   traced :: Text -> IO ()
@@ -121,56 +157,64 @@ dispatch tracer consumer ev = case consumer of
       }
 
 --------------------------------------------------------------------------------
--- Webhook worker
+-- HTTP worker
 --------------------------------------------------------------------------------
 
-runWebhookWorker :: Text -> Text -> Maybe Text -> Int -> Manager -> TBQueue AlarmEvent -> IO ()
-runWebhookWorker name url mBearer maxBackoff manager queue = forever $ do
-  ev <- atomically (readTBQueue queue)
-  deliverWithRetry name url mBearer maxBackoff manager ev 1
+-- | Where and how an HTTP consumer posts an event.
+data HttpTarget = HttpTarget
+  { htKind    :: !Text
+  , htName    :: !Text
+  , htUrl     :: !Text
+  , htHeaders :: ![Header]
+  , htBody    :: !(AlarmEvent -> LBS.ByteString)
+  }
 
-deliverWithRetry :: Text -> Text -> Maybe Text -> Int -> Manager -> AlarmEvent -> Int -> IO ()
-deliverWithRetry name url mBearer maxBackoff manager ev backoff = do
-  outcome <- attempt url mBearer manager ev
+runHttpWorker :: HttpTarget -> Int -> Manager -> TBQueue AlarmEvent -> IO ()
+runHttpWorker target maxBackoff manager queue = forever $ do
+  ev <- atomically (readTBQueue queue)
+  deliverWithRetry target maxBackoff manager ev 1
+
+deliverWithRetry :: HttpTarget -> Int -> Manager -> AlarmEvent -> Int -> IO ()
+deliverWithRetry target@HttpTarget{htKind, htName} maxBackoff manager ev backoff = do
+  outcome <- attempt target manager ev
   case outcome of
     Delivered -> pure ()
     PermanentFailure reason -> logLocal
-      ("webhook [" <> name <> "] dropped " <> eventId ev
-                    <> " (permanent: " <> reason <> ")")
+      (htKind <> " [" <> htName <> "] dropped " <> eventId ev
+                       <> " (permanent: " <> reason <> ")")
     Transient reason -> do
-      logLocal ("webhook [" <> name <> "] retrying " <> eventId ev
-                            <> " in " <> tshow backoff <> "s (" <> reason <> ")")
+      logLocal (htKind <> " [" <> htName <> "] retrying " <> eventId ev
+                               <> " in " <> tshow backoff <> "s (" <> reason <> ")")
       threadDelay (backoff * 1_000_000)
-      deliverWithRetry name url mBearer maxBackoff manager ev (min maxBackoff (backoff * 2))
+      deliverWithRetry target maxBackoff manager ev (min maxBackoff (backoff * 2))
 
 data Outcome = Delivered | PermanentFailure !Text | Transient !Text
+  deriving stock (Eq, Show)
 
-attempt :: Text -> Maybe Text -> Manager -> AlarmEvent -> IO Outcome
-attempt url mBearer manager ev = do
-  reqR <- try @SomeException (parseRequest (Text.unpack url))
+attempt :: HttpTarget -> Manager -> AlarmEvent -> IO Outcome
+attempt HttpTarget{htUrl, htHeaders, htBody} manager ev = do
+  reqR <- try @SomeException (parseRequest (Text.unpack htUrl))
   case reqR of
     Left e -> pure (PermanentFailure ("cannot parse URL: " <> tshow e))
     Right base -> do
       let req = base
             { method         = "POST"
-            , requestBody    = RequestBodyLBS (encode ev)
-            , requestHeaders = ("Content-Type", "application/json") : bearerHdr mBearer
+            , requestBody    = RequestBodyLBS (htBody ev)
+            , requestHeaders = htHeaders
             }
       respR <- try @HttpException (httpLbs req manager)
       case respR of
         Left  e    -> pure (Transient ("network error: " <> tshow e))
         Right resp -> pure (classify (statusCode (responseStatus resp)))
- where
-  bearerHdr Nothing  = []
-  bearerHdr (Just t) = [("Authorization", "Bearer " <> BSC.pack (Text.unpack t))]
 
+-- | Any 2xx is success; PagerDuty, for one, answers @202 Accepted@.
 classify :: Int -> Outcome
 classify code
-  | code == 200 || code == 201 = Delivered
-  | code == 429                = Transient "429 rate-limited"
-  | code >= 500 && code < 600  = Transient ("server " <> tshow code)
-  | code >= 400 && code < 500  = PermanentFailure ("client " <> tshow code)
-  | otherwise                  = Transient ("unexpected " <> tshow code)
+  | code >= 200 && code < 300 = Delivered
+  | code == 429               = Transient "429 rate-limited"
+  | code >= 500 && code < 600 = Transient ("server " <> tshow code)
+  | code >= 400 && code < 500 = PermanentFailure ("client " <> tshow code)
+  | otherwise                 = Transient ("unexpected " <> tshow code)
 
 --------------------------------------------------------------------------------
 -- Local logging (never re-enters the alarm pipeline)

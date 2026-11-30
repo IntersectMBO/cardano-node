@@ -12,6 +12,15 @@ url=http://127.0.0.1:3210/alarms/v1/events
 printf '%s' "$prod" > "$work/p.token"
 printf '%s' "$rdr"  > "$work/r.token"
 
+# Optional live check against PagerDuty (docs/alarm-pagerduty-sync.md): set
+# PAGERDUTY_ROUTING_KEY_FILE to a file holding a test service's Events API v2
+# integration key. Never set in CI.
+pd_url=${PAGERDUTY_URL:-https://events.pagerduty.com/v2/enqueue}
+pd_consumer=
+if [[ -n ${PAGERDUTY_ROUTING_KEY_FILE:-} ]]; then
+  pd_consumer=", {type: pagerduty, name: pd, routingKeyFile: \"$PAGERDUTY_ROUTING_KEY_FILE\", url: \"$pd_url\"}"
+fi
+
 cat > "$work/tracer.yaml" <<EOF
 networkMagic: 42
 network: {tag: AcceptAt, contents: "$work/forwarder.sock"}
@@ -22,7 +31,7 @@ alarms:
   alAuthentication:
     aacProducers: [{pcName: p, pcTokenFile: "$work/p.token", pcSource: hermod-recon}]
     aacReaders:   [{rcName: r, rcTokenFile: "$work/r.token", rcAllowHistory: true}]
-  alConsumers: [{type: log, name: audit-log, enabled: true}]
+  alConsumers: [{type: log, name: audit-log, enabled: true}$pd_consumer]
   alTraceRules: [{ruleId: error-traces, threshold: error, suppressForSecs: 60}]
 EOF
 
@@ -53,5 +62,22 @@ check 401 "$url"
 check 401 -H "Authorization: Bearer wrong" "$url"
 check 401 -H "$ar" -H "$ct" -d "$body" "$url"
 check 400 -H "$ap" -H "$ct" -d '{no' "$url"
+
+if [[ -n $pd_consumer ]]; then
+  # A second occurrence of rule "cg": a new event, so it is dispatched again,
+  # with the same dedup key as the first. PagerDuty must merge the two.
+  body2='{"sourceEventId":"s2","raisedAt":"2026-08-11T12:00:01Z","ruleId":"cg","severity":"warning","summary":"hi"}'
+  check 201 -H "$ap" -H "$ct" -d "$body2" "$url"
+  sleep 5
+  if grep -E '^pagerduty \[pd\] (retrying|dropped)' "$work/tracer.log"; then
+    echo "PagerDuty delivery failed"; exit 1
+  fi
+  dedup="hermod-recon/cg//"
+  # Resolve the incident again; the key goes to curl on stdin, not argv.
+  printf '{"routing_key":"%s","event_action":"resolve","dedup_key":"%s"}' \
+    "$(tr -d '[:space:]' < "$PAGERDUTY_ROUTING_KEY_FILE")" "$dedup" \
+    | check 202 -H "$ct" -d @- "$pd_url"
+  echo "PagerDuty: the incident for dedup key $dedup shows two triggers and a resolve"
+fi
 
 echo OK

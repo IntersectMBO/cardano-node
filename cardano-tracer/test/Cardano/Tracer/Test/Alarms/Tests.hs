@@ -3,6 +3,7 @@
 {-# LANGUAGE NumericUnderscores #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | Real property tests for the alarm subsystem. Each property targets a
 -- concrete promise from @cardano-tracer/docs/alarm-system-concept.md@:
@@ -19,14 +20,20 @@ import           Cardano.Logging (DetailLevel (..), SeverityF (..), SeverityS (.
 import           Cardano.Tracer.Configuration
 import           Cardano.Tracer.Handlers.Alarms.Auth (ProducerCredential (..), loadCredentials,
                    lookupProducer, openProducer)
+import           Cardano.Tracer.Handlers.Alarms.Consumers (Outcome (..), classify, consumerFromConfig)
+import           Cardano.Tracer.Handlers.Alarms.PagerDuty (dedupKey, pagerDutyEvent,
+                   pagerDutySeverity)
 import           Cardano.Tracer.Handlers.Alarms.Registry
 import           Cardano.Tracer.Handlers.Alarms.Store
 import           Cardano.Tracer.Handlers.Alarms.Types
 import           Cardano.Tracer.MetaTrace (TraceBundle (..), mkTraceBundle)
 
 import           Control.Concurrent.Async (forConcurrently)
-import           Control.Exception (bracket)
+import           Control.Exception (IOException, bracket, try)
 import           Data.Aeson (decode, encode)
+import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.KeyMap as KeyMap
+import           Data.Either (isLeft)
 import qualified Data.List as List
 import           Data.List.NonEmpty (NonEmpty (..))
 import           Data.Map.Strict (Map)
@@ -40,7 +47,7 @@ import           System.Directory (getTemporaryDirectory, removeFile)
 import           System.IO (hClose, openTempFile)
 
 import           Test.Tasty
-import           Test.Tasty.QuickCheck hiding (labels)
+import           Test.Tasty.QuickCheck hiding (classify, labels)
 
 --------------------------------------------------------------------------------
 -- Test suite
@@ -80,6 +87,17 @@ tests = testGroup "Test.Alarms"
       , testProperty "wellFormed accepts a single open producer with allowInsecure" propOpenProducerAllowedWhenWellFormed
       , testProperty "wellFormed rejects more than one open producer"      propRejectsMultipleOpenProducers
       , testProperty "wellFormed rejects an open producer without allowInsecure" propRejectsOpenProducerWithoutAllowInsecure
+      ]
+  , testGroup "pagerduty"
+      [ testProperty "severity maps onto PagerDuty's four levels"    propPdSeverityTable
+      , testProperty "dedup key ignores per-occurrence fields"       propDedupKeyStable
+      , testProperty "dedup key separates rules and label values"    propDedupKeyDistinguishes
+      , testProperty "dedup key fits 255 chars and stays distinct"   propDedupKeyBounded
+      , testProperty "event is a trigger with the mapped fields"     propPdEventShape
+      , testProperty "classify accepts any 2xx"                      propClassify
+      , testProperty "consumer config parses and round-trips"        propPdConsumerConfig
+      , testProperty "empty routing key file stops startup"          propPdEmptyKeyRejected
+      , testProperty "duplicate name across consumer types rejected" propPdDuplicateName
       ]
   ]
 
@@ -594,3 +612,140 @@ propRejectsOpenProducerWithoutAllowInsecure =
         { alAllowInsecure  = allowInsecure
         , alAuthentication = AlarmsAuthConfig [openProducerConfig name] []
         }
+
+--------------------------------------------------------------------------------
+-- PagerDuty consumer properties (docs/alarm-pagerduty-sync.md)
+--------------------------------------------------------------------------------
+
+propPdSeverityTable :: Property
+propPdSeverityTable = once $
+  map pagerDutySeverity [minBound .. maxBound]
+    === ["info", "info", "info", "warning", "error", "critical", "critical", "critical"]
+
+-- | Repeats of one condition must share the key, so they are merged into the
+--   open PagerDuty alert: the per-occurrence fields do not enter it.
+propDedupKeyStable :: Property
+propDedupKeyStable =
+  forAll genEvent \ev ->
+  forAll genShortText \eid ->
+  forAll genShortText \sid ->
+  forAll genUTC \raised ->
+  forAll genUTC \received ->
+    dedupKey ev === dedupKey ev { eventId       = eid
+                                , sourceEventId = sid
+                                , raisedAt      = raised
+                                , receivedAt    = received
+                                }
+
+propDedupKeyDistinguishes :: Property
+propDedupKeyDistinguishes =
+  forAll genEvent \ev ->
+  forAll (genRule `suchThat` (/= ruleId ev)) \otherRule ->
+  forAll genShortText \v ->
+    let withNode n = ev { labels = Map.insert "node" n (labels ev) }
+    in conjoin
+         [ counterexample "different ruleId"
+             (dedupKey ev =/= dedupKey ev { ruleId = otherRule })
+         , counterexample "different label value"
+             (dedupKey (withNode v) =/= dedupKey (withNode (v <> "x")))
+         ]
+
+-- | The label @zz@ sorts last, so for long values the two keys differ only
+--   beyond the 238 characters that are kept verbatim: the hash must tell them
+--   apart.
+propDedupKeyBounded :: Property
+propDedupKeyBounded =
+  forAll genEvent \ev -> forAll (chooseInt (0, 600)) \n ->
+    let keyWithTail t = dedupKey ev { labels = Map.insert "zz" (Text.replicate n "v" <> t) (labels ev) }
+        ka = keyWithTail "a"
+        kb = keyWithTail "b"
+    in conjoin
+         [ counterexample (show ka) (Text.length ka <= 255)
+         , counterexample "keys differing only at the end must stay distinct" (ka =/= kb)
+         , counterexample "a short key must be used as is" (n > 50 || not ("#" `Text.isInfixOf` ka))
+         ]
+
+propPdEventShape :: Property
+propPdEventShape = forAll genEvent \ev0 -> forAll (chooseInt (0, 2000)) \n ->
+  let ev = ev0 { summary = Text.replicate n "s"
+               , details = Just (Aeson.String "secret evidence")
+               }
+      v  = pagerDutyEvent "the-key" ev
+  in conjoin
+       [ jsonAt ["routing_key"] v           === Just (Aeson.String "the-key")
+       , jsonAt ["event_action"] v          === Just (Aeson.String "trigger")
+       , jsonAt ["dedup_key"] v             === Just (Aeson.String (dedupKey ev))
+       , jsonAt ["payload", "severity"] v   === Just (Aeson.String (pagerDutySeverity (severity ev)))
+       , jsonAt ["payload", "class"] v      === Just (Aeson.String (unRuleId (ruleId ev)))
+       , jsonAt ["payload", "component"] v  === Just (Aeson.String (unAlarmSource (source ev)))
+       , jsonAt ["payload", "summary"] v    === Just (Aeson.String (Text.take 1024 (summary ev)))
+       , counterexample "details must not be sent"
+           (not ("secret evidence" `Text.isInfixOf` Text.pack (show v)))
+       ]
+
+propClassify :: Property
+propClassify = once $ conjoin
+  [ classify 200 === Delivered
+  , classify 202 === Delivered
+  , classify 204 === Delivered
+  , classify 400 === PermanentFailure "client 400"
+  , classify 429 === Transient "429 rate-limited"
+  , classify 503 === Transient "server 503"
+  ]
+
+propPdConsumerConfig :: Property
+propPdConsumerConfig = once $ conjoin
+  [ counterexample "minimal entry with defaults" $
+      decode "{\"type\":\"pagerduty\",\"name\":\"oncall\",\"routingKeyFile\":\"/run/key\"}"
+        === Just minimal
+  , counterexample "routingKeyFile is required" $
+      (decode "{\"type\":\"pagerduty\",\"name\":\"oncall\"}" :: Maybe AlarmsConsumerConfig)
+        === Nothing
+  , counterexample "ToJSON round-trips" $
+      decode (encode full) === Just full
+  ]
+ where
+  minimal = AlarmsConsumerPagerDuty
+    { acpName           = "oncall"
+    , acpEnabled        = True
+    , acpFilter         = Nothing
+    , acpRoutingKeyFile = "/run/key"
+    , acpUrl            = Nothing
+    , acpQueueCap       = Nothing
+    , acpMaxBackoff     = Nothing
+    }
+  full = minimal
+    { acpEnabled    = False
+    , acpUrl        = Just "http://127.0.0.1:9999/v2/enqueue"
+    , acpQueueCap   = Just 10
+    , acpMaxBackoff = Just 30
+    }
+
+propPdEmptyKeyRejected :: Property
+propPdEmptyKeyRejected = once $ ioProperty $ withTokenFile "  \n" \keyFile -> do
+  r <- try @IOException $ consumerFromConfig AlarmsConsumerPagerDuty
+         { acpName           = "oncall"
+         , acpEnabled        = True
+         , acpFilter         = Nothing
+         , acpRoutingKeyFile = keyFile
+         , acpUrl            = Nothing
+         , acpQueueCap       = Nothing
+         , acpMaxBackoff     = Nothing
+         }
+  pure (counterexample "an empty routing key must be rejected" (isLeft r))
+
+propPdDuplicateName :: Property
+propPdDuplicateName = once $
+  expectRejectedContaining "duplicate consumer names" $
+    tracerConfigWithAlarms testAlarmsConfig
+      { alConsumers =
+          [ AlarmsConsumerLog "oncall" True Nothing
+          , AlarmsConsumerPagerDuty "oncall" True Nothing "/run/key" Nothing Nothing Nothing
+          ]
+      }
+
+-- | The JSON value at a path of object keys.
+jsonAt :: [Aeson.Key] -> Aeson.Value -> Maybe Aeson.Value
+jsonAt []       v                  = Just v
+jsonAt (k : ks) (Aeson.Object obj) = KeyMap.lookup k obj >>= jsonAt ks
+jsonAt _        _                  = Nothing

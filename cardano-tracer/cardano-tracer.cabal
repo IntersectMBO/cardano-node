@@ -65,6 +65,7 @@ library
 
                         Cardano.Tracer.Handlers.Alarms.Auth
                         Cardano.Tracer.Handlers.Alarms.Consumers
+                        Cardano.Tracer.Handlers.Alarms.PagerDuty
                         Cardano.Tracer.Handlers.Alarms.Registry
                         Cardano.Tracer.Handlers.Alarms.Server
                         Cardano.Tracer.Handlers.Alarms.Store
@@ -292,6 +293,7 @@ test-suite cardano-tracer-test
   main-is:              cardano-tracer-test.hs
 
   other-modules:        Cardano.Tracer.Test.Alarms.Tests
+                        Cardano.Tracer.Test.Alarms.PagerDutyTests
                         Cardano.Tracer.Test.Alarms.TimeseriesTests
                         Cardano.Tracer.Test.Forwarder
                         Cardano.Tracer.Test.DataPoint.Tests
@@ -315,6 +317,7 @@ test-suite cardano-tracer-test
                       , extra
                       , filepath
                       , generic-data
+                      , http-types
                       , network
                       , network-mux
                       , optparse-applicative
@@ -329,6 +332,8 @@ test-suite cardano-tracer-test
                       , unix-compat
                       , vector
                       , vector-algorithms
+                      , wai
+                      , warp
                       , QuickCheck
 
   ghc-options:          -threaded

@@ -1,6 +1,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# OPTIONS_GHC -Wno-unused-matches #-}
 
+import qualified Cardano.Tracer.Test.Alarms.PagerDutyTests as AlarmsPagerDuty
 import qualified Cardano.Tracer.Test.Alarms.Tests as Alarms
 import qualified Cardano.Tracer.Test.Alarms.TimeseriesTests as AlarmsTimeseries
 import qualified Cardano.Tracer.Test.DataPoint.Tests as DataPoint
@@ -51,6 +52,7 @@ main = do
        , DataPoint.tests ts
        ,      Alarms.tests
        , AlarmsTimeseries.tests
+       , AlarmsPagerDuty.tests
 --       ,   Restart.tests ts
 --       ,   Queue.tests ts
        ])
