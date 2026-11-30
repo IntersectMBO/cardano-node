@@ -15,13 +15,14 @@ module Cardano.Node.Tracing.Tracers.LeiosKernel
   , leiosKernelFromFetchClient
   , leiosKernelFromDb
   , leiosKernelFromAdaptiveEb
+  , LeiosKernelMetrics (..)
   , LeiosPeerEvent (..)
   , leiosPeerFromNotifyClient
   , leiosPeerFromFetchServer
   ) where
 
 import           Cardano.Crypto.Hash (hashToStringAsHex)
-import           Cardano.Crypto.Leios (LeiosSeatId (..))
+import           Cardano.Crypto.Leios (LeiosSeatId (..), Weight)
 import           Cardano.Logging
 import           Ouroboros.Consensus.Block (ConvertRawHash, HeaderHash, SlotNo (..), realPointSlot)
 import           Ouroboros.Consensus.Block.SupportsLeios (ValidationSummary (..))
@@ -302,10 +303,29 @@ voteObject MkLeiosVote{voteAnnouncingRbHash, voteSeatId} =
     , "voterId" .= leiosSeatIndex voteSeatId
     ]
 
+-- | The prototype's LeiosFetch metrics, of the events they come from. These go
+-- to EKG directly, whatever the severity the events are logged at.
+newtype LeiosKernelMetrics = LeiosKernelMetrics LeiosKernelEvent
+
+instance LogFormatting LeiosKernelMetrics where
+  forMachine _dtal _ = mempty
+
+  asMetrics (LeiosKernelMetrics ev) = case ev of
+    LeiosFetchBodyArrival _ bytes -> arrivalMetrics "leiosFetchBody" bytes
+    LeiosFetchTxsArrival _ bytes -> arrivalMetrics "leiosFetchTxs" bytes
+    _ -> []
+   where
+    arrivalMetrics prefix MkFetchArrivalBytes{fabInvalid, fabEvicted, fabGood, fabExtra} =
+      [ CounterM (prefix <> "InvalidBytes") (Just (fromIntegral fabInvalid))
+      , CounterM (prefix <> "EvictedBytes") (Just (fromIntegral fabEvicted))
+      , CounterM (prefix <> "GoodBytes") (Just (fromIntegral fabGood))
+      , CounterM (prefix <> "ExtraBytes") (Just (fromIntegral fabExtra))
+      ]
+
 -- | A Leios event concerning one peer, logged with that peer under
 -- Consensus.LeiosPeer: votes it sent us, and what we serve it.
 data LeiosPeerEvent
-  = LeiosPeerVoteAcquired LeiosVote
+  = LeiosPeerVoteAcquired LeiosVote Weight Weight
   | LeiosPeerVoteTooLate LeiosVote
   | LeiosPeerBlockRequested LeiosPoint
   | LeiosPeerBlockServed LeiosPoint Int
@@ -316,7 +336,7 @@ data LeiosPeerEvent
 
 leiosPeerFromNotifyClient :: TraceLeiosNotifyClientEvent -> [LeiosPeerEvent]
 leiosPeerFromNotifyClient = \case
-  TraceLeiosNotifyClientVoteAdded vote -> [LeiosPeerVoteAcquired vote]
+  TraceLeiosNotifyClientVoteAdded vote weight tally -> [LeiosPeerVoteAcquired vote weight tally]
   TraceLeiosNotifyClientVoteArrivedTooLate vote -> [LeiosPeerVoteTooLate vote]
 
 leiosPeerFromFetchServer :: TraceLeiosFetchServerEvent -> [LeiosPeerEvent]
@@ -332,8 +352,13 @@ leiosPeerFromFetchServer = \case
 
 instance LogFormatting LeiosPeerEvent where
   forMachine _dtal = \case
-    LeiosPeerVoteAcquired vote ->
-      mconcat ["kind" .= String "LeiosVoteAcquired", "vote" .= voteObject vote]
+    LeiosPeerVoteAcquired vote weight tally ->
+      mconcat
+        [ "kind" .= String "LeiosVoteAcquired"
+        , "vote" .= voteObject vote
+        , "weight" .= (fromRational weight :: Double)
+        , "tally" .= (fromRational tally :: Double)
+        ]
     LeiosPeerVoteTooLate vote ->
       mconcat ["kind" .= String "LeiosVoteTooLate", "vote" .= voteObject vote]
     LeiosPeerBlockRequested point ->

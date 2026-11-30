@@ -31,10 +31,10 @@ import           Cardano.Node.Tracing.Consistency (checkNodeTraceConfiguration')
 import qualified Cardano.Node.Tracing.StateRep as SR
 import           Cardano.Node.Tracing.Tracers.ForgingStats (ForgingStateVar, calcForgeStats)
 import           Cardano.Node.Tracing.Tracers.LedgerMetrics ()
-import           Cardano.Node.Tracing.Tracers.LeiosKernel (leiosKernelFromDb,
-                   leiosKernelFromFetchClient, leiosKernelFromAdaptiveEb, leiosKernelFromForge, leiosKernelFromVoteState,
-                   leiosPeerFromFetchServer, leiosPeerFromNotifyClient,
-                   leiosKernelFromVoting)
+import           Cardano.Node.Tracing.Tracers.LeiosKernel (LeiosKernelMetrics (..),
+                   leiosKernelFromAdaptiveEb, leiosKernelFromDb, leiosKernelFromFetchClient,
+                   leiosKernelFromForge, leiosKernelFromVoteState, leiosKernelFromVoting,
+                   leiosPeerFromFetchServer, leiosPeerFromNotifyClient)
 import           Cardano.Node.Tracing.Tracers.NodeToClient ()
 import           Cardano.Node.Tracing.Tracers.NodeToNode ()
 import           Cardano.Node.Tracing.Tracers.NodeVersion (getNodeVersion)
@@ -465,8 +465,9 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
           traceWith perasVoteForgingTr
       , Consensus.leiosFetchServerTracer = mkTracer $ \(TraceLabelPeer peer ev) ->
           mapM_ (traceWith leiosPeerTr . TraceLabelPeer peer) (leiosPeerFromFetchServer ev)
-      , Consensus.leiosDbTracer = mkTracer $
-          mapM_ (traceWith leiosKernelTr) . leiosKernelFromDb
+      , Consensus.leiosDbTracer = mkTracer $ \ev -> do
+          mapM_ (traceWith leiosKernelTr) (leiosKernelFromDb ev)
+          traceWith (metricsFormatter (mkMetricsTracer mbTrEKG)) ev
       , Consensus.leiosNotifyClientTracer = mkTracer $ \(TraceLabelPeer peer ev) ->
           mapM_ (traceWith leiosPeerTr . TraceLabelPeer peer) (leiosPeerFromNotifyClient ev)
       , Consensus.leiosVoteStateTracer = mkTracer $
@@ -475,8 +476,10 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
           mapM_ (traceWith leiosKernelTr) . leiosKernelFromVoting
       , Consensus.leiosAdaptiveEbTracer = mkTracer $
           mapM_ (traceWith leiosKernelTr) . leiosKernelFromAdaptiveEb
-      , Consensus.leiosFetchClientTracer = mkTracer $
-          mapM_ (traceWith leiosKernelTr) . leiosKernelFromFetchClient
+      , Consensus.leiosFetchClientTracer = mkTracer $ \ev ->
+          flip mapM_ (leiosKernelFromFetchClient ev) $ \kev -> do
+            traceWith leiosKernelTr kev
+            traceWith (metricsFormatter (mkMetricsTracer mbTrEKG)) (LeiosKernelMetrics kev)
       }
 
 mkNodeToClientTracers :: forall blk.
