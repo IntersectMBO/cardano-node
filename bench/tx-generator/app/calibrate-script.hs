@@ -17,7 +17,9 @@ import qualified Cardano.Api.Compatible as Compatible (addWitnesses)
 import           Cardano.Api.Experimental (SignedTx (..))
 import qualified Cardano.Api.Experimental.Tx as Exp
 
+import           Cardano.Ledger.BaseTypes (getVersion)
 import           Cardano.Ledger.Core (bodyTxL, mkCoinTxOut)
+import qualified Cardano.Ledger.Core as L (eraProtVerHigh, eraProtVerLow)
 import           Cardano.Ledger.Tools (estimateMinFeeTx)
 
 import           Cardano.Benchmarking.Compiler (keyBenchmarkInputs)
@@ -38,12 +40,13 @@ import qualified Data.ByteString.Lazy.Char8 as BSL (writeFile)
 
 import           Data.Char
 import           Data.Function (on)
-import           Data.List (nub, sort, transpose)
+import           Data.List (find, nub, sort, transpose)
 import           Data.List.Extra (split)
 import           Data.Map.Strict as Map (Map, empty, fromList, union)
 import           Data.Maybe
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
+import           Data.Word (Word32)
 import           Lens.Micro ((^.))
 import           Numeric
 import           Numeric.Natural
@@ -166,7 +169,8 @@ runPlutus s@TargetBlockExpenditure{} _ _ _ _
 runPlutus strategy budgetType protoParamFile plutusDef@PlutusOn{..} scales
   = do
     protocolParameters <- readProtocolParametersOrDie protoParamFile
-    let era = ShelleyBasedEraConway
+    AnyShelleyBasedEra era <- liftEitherError . eraForProtocolVersion $ protocolParamProtocolVersion protocolParameters
+    putStrLn $ "--> era: " ++ show era
     (script, resolvedTo) <- liftEitherError =<< readPlutusScript plutusScript
 
     let
@@ -205,6 +209,21 @@ runPlutus strategy budgetType protoParamFile plutusDef@PlutusOn{..} scales
     writeResultsCSV csvName summariesWithApprox
 
 runPlutus _ _ _ _ _ = error "calibrate-script: implementation error"
+
+-- | The Shelley-based era whose ledger protocol version range contains the major protocol version.
+eraForProtocolVersion
+  :: (Natural, Word32)
+  -- ^ major and minor protocol version from the protocol parameters file
+  -> Either TxGenError AnyShelleyBasedEra
+eraForProtocolVersion (major, _) =
+  find (\(AnyShelleyBasedEra era) -> isEraOfMajorVersion era) [minBound .. maxBound]
+    ?! TxGenError ("eraForProtocolVersion: no Shelley-based era has major protocol version " ++ show major)
+  where
+    isEraOfMajorVersion :: forall era. ShelleyBasedEra era -> Bool
+    isEraOfMajorVersion era =
+      shelleyBasedEraConstraints era $
+        getVersion (L.eraProtVerLow @(ShelleyLedgerEra era)) <= major
+          && major <= getVersion (L.eraProtVerHigh @(ShelleyLedgerEra era))
 
 -- | Perform scaling run(s). When no explicit Scale values are provided, do auto-scaling.
 runScaling ::
