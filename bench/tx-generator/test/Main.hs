@@ -3,11 +3,14 @@
 
 module Main (main) where
 
+import           Cardano.Benchmarking.GeneratorTx.SizedMetadata
+
 import           Prelude
+
 import           Test.Tasty
 import           Test.Tasty.HUnit
 
-import           Cardano.Benchmarking.GeneratorTx.SizedMetadata
+import           ReferenceScriptTest (referenceScriptTests)
 import           TestnetDiscoveryTest (testnetDiscoveryTests)
 
 main :: IO ()
@@ -17,6 +20,7 @@ tests :: TestTree
 tests =  testGroup "cardano-tx-generator"
   [
     sizedMetadata
+  , referenceScriptTests
   , testnetDiscoveryTests
   ]
 
