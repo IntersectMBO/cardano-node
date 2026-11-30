@@ -25,6 +25,7 @@ import           Cardano.TxGenerator.Utils (txIdFromSignedTx)
 import           Data.Bifunctor (first)
 import qualified Data.ByteString as BS (length)
 import           Data.Function ((&))
+import           Data.List.Extra (nubOrd)
 import           Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
 import           Lens.Micro ((.~), (^.))
@@ -84,6 +85,9 @@ genNestedTx ledgerParameters (collateralIns, collFunds) fee metadata inFunds out
   signedSubTxs <- mapM (uncurry signedSubTx) subTxs
   unsignedTx <- first ApiError $ Exp.makeUnsignedTx Exp.DijkstraEra $ Exp.defaultTxBodyContent
     & Exp.setTxIns (map (\f -> (getFundTxIn f, getFundWitness @DijkstraEra f)) inFunds)
+    -- A fund whose script is supplied by reference needs that output among
+    -- the transaction's reference inputs ('genTx' adds them itself).
+    & Exp.setTxInsReference (Exp.TxInsReference referenceInputs Set.empty)
     & Exp.setTxInsCollateral collateralIns
     & Exp.setTxOuts outputs
     & Exp.setTxFee fee
@@ -95,6 +99,7 @@ genNestedTx ledgerParameters (collateralIns, collFunds) fee metadata inFunds out
       tx@(Exp.SignedTx ledgerTx) = Exp.signTx Exp.DijkstraEra [] keyWitnesses unsignedTx
   return (tx, fromShelleyTxId $ L.txIdTx ledgerTx, map Exp.getSignedSubTxId signedSubTxs)
  where
+  referenceInputs = nubOrd $ mapMaybe getFundReferenceInput inFunds
   signedSubTx :: [Fund] -> [Exp.TxOut (ShelleyLedgerEra DijkstraEra)] -> Either TxGenError Exp.SignedSubTx
   signedSubTx subFunds subOutputs = do
     unsignedSubTx <- first ApiError $ Exp.makeUnsignedSubTx $ Exp.defaultSubTxBodyContent
@@ -127,16 +132,18 @@ fromTxMetadataInEra (TxMetadataInEra _ metadata) = metadata
 
 -- | 'estimateTxFee' estimates the minimum fee of a transaction, counting
 -- @keyWitnesses@ key witnesses instead of the ones it already carries, so that
--- a signed transaction preview is estimated like its unsigned counterpart.
+-- a signed transaction preview is estimated like its unsigned counterpart, and
+-- @refScriptsSize@ bytes of the reference scripts it uses.
 estimateTxFee :: forall era. IsShelleyBasedEra era
   => L.PParams (ShelleyLedgerEra era)
   -> Exp.SignedTx era
   -> Word
+  -> Int
   -> L.Coin
-estimateTxFee ledgerParameters (Exp.SignedTx ledgerTx) keyWitnesses =
+estimateTxFee ledgerParameters (Exp.SignedTx ledgerTx) keyWitnesses refScriptsSize =
   shelleyBasedEraConstraints (shelleyBasedEra @era) $
     estimateMinFeeTx ledgerParameters (ledgerTx & L.witsTxL . L.addrTxWitsL .~ mempty)
-      (fromIntegral keyWitnesses) 0 0
+      (fromIntegral keyWitnesses) 0 refScriptsSize
 
 -- | The number of key witnesses a signed transaction carries: one for each
 -- key among the funds it spends and its collateral, a key used twice once.

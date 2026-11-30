@@ -22,7 +22,7 @@ import qualified Cardano.Api.Experimental as Exp
 import qualified Cardano.Api.Experimental.Tx as Exp
 import qualified Cardano.Api.Ledger as L
 
-import qualified Cardano.Ledger.Api as L (dataHashTxOutL, datumTxOutL)
+import qualified Cardano.Ledger.Api as L (dataHashTxOutL, datumTxOutL, setMinCoinTxOut)
 import           Cardano.Ledger.Hashes (DataHash)
 import qualified Cardano.Ledger.Plutus.Data as L (hashData)
 import           Cardano.TxGenerator.Fund (Fund (..), FundInEra (..))
@@ -112,3 +112,22 @@ mkTxOutToAddress :: forall era. IsShelleyBasedEra era
   -> Exp.TxOut (ShelleyLedgerEra era)
 mkTxOutToAddress addr value = shelleyBasedEraConstraints (shelleyBasedEra @era) $
   Exp.TxOut $ L.mkBasicTxOut (toShelleyAddr addr) (L.inject value)
+
+-- | An output carrying @script@ as a reference script, holding the minimum
+-- value the ledger requires of it. Reference scripts are supported from
+-- Babbage onwards.
+mkReferenceScriptTxOut :: forall era. IsShelleyBasedEra era
+  => L.PParams (ShelleyLedgerEra era)
+  -> AddressInEra era
+  -> ScriptInAnyLang
+  -> Either TxGenError (Exp.TxOut (ShelleyLedgerEra era))
+mkReferenceScriptTxOut pparams addr script =
+  case (forEraMaybeEon @BabbageEraOnwards (cardanoEra @era), toScriptInEra (shelleyBasedEra @era) script) of
+    (Nothing, _) -> Left $ TxGenError $
+      "mkReferenceScriptTxOut: reference scripts are not supported in era " ++ show (cardanoEra @era)
+    (_, Nothing) -> Left $ TxGenError $
+      "mkReferenceScriptTxOut: script language not supported in era " ++ show (cardanoEra @era)
+    (Just babbageOnwards, Just scriptInEra) -> babbageEraOnwardsConstraints babbageOnwards $
+      Right $ Exp.TxOut $ L.setMinCoinTxOut pparams $
+        L.mkBasicTxOut (toShelleyAddr addr) mempty
+          & L.referenceScriptTxOutL .~ SJust (toShelleyScript scriptInEra)

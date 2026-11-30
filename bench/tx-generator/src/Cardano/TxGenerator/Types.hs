@@ -22,8 +22,10 @@ import qualified Cardano.Ledger.Shelley.API as Ledger (ShelleyGenesis)
 import           Cardano.TxGenerator.Fund (Fund)
 import           Cardano.TxGenerator.ProtocolParameters (ProtocolParameters)
 
-import           Data.Aeson ((.:), (.=))
+import           Data.Aeson ((.:), (.:?), (.=))
 import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.Types as Aeson (Parser)
+import           Data.Maybe (fromMaybe)
 import           GHC.Generics (Generic)
 import           GHC.Natural
 import           Prettyprinter
@@ -136,8 +138,29 @@ data TxGenPlutusParams
       , plutusRedeemer    :: !(Maybe FilePath)  -- ^ Redeemer passed to the Plutus script (JSON file in ScriptData schema)
       , plutusExecMemory  :: !(Maybe Natural)   -- ^ Max. memory for ExecutionUnits (overriding corresponding protocol parameter)
       , plutusExecSteps   :: !(Maybe Natural)   -- ^ Max. steps for ExecutionUnits (overriding corresponding protocol parameter)
+      , plutusVariants    :: !(Maybe PlutusVariants) -- ^ Variants of the script for the benchmarking transactions to spend, instead of the script itself
       }
   | PlutusOff                                   -- ^ Do not generate Plutus Txs
+  deriving (Show, Eq)
+
+-- | Variants of a Plutus script, with distinct hashes, for the benchmarking
+-- transactions to spend in turn (see "Cardano.TxGenerator.ScriptVariants"):
+-- 'variantsCount' of them, each 'variantsSize' bytes, or as small as they can
+-- be, padded with 'variantsPadding'. A setup phase publishes them as
+-- reference scripts. With 'variantsByReference', the benchmarking
+-- transactions refer to them rather than carry them in their witnesses;
+-- without, the setup is the same, so that the two compare.
+data PlutusVariants = PlutusVariants
+  { variantsCount       :: !Int
+  , variantsSize        :: !(Maybe Int)
+  , variantsByReference :: !Bool
+  , variantsGroup       :: !(Maybe Int)
+    -- ^ The number of consecutive benchmarking inputs locked at one variant;
+    -- without it, as many as a transaction spends, for every transaction to
+    -- spend one variant. With 1, each input of a transaction has a variant
+    -- of its own.
+  , variantsPadding     :: !ScriptPadding
+  }
   deriving (Show, Eq)
 
 -- | What variants of a script are padded with to their size. The padding is
@@ -162,6 +185,33 @@ instance FromJSON ScriptPadding where
 instance ToJSON ScriptPadding where
   toJSON PaddingMixed      = Aeson.String "mixed"
   toJSON PaddingErrorSpine = Aeson.String "error-spine"
+
+-- | The JSON form is shared by the Nix service definition in
+-- nix/nixos/tx-generator-service.nix and the profiles: @source@ is
+-- @"reference"@ or @"witness"@.
+instance FromJSON PlutusVariants where
+  parseJSON = Aeson.withObject "PlutusVariants" $ \o ->
+    PlutusVariants
+      <$> o .: "count"
+      <*> o .:? "size"
+      <*> (o .: "source" >>= source)
+      <*> o .:? "group"
+      <*> (fromMaybe PaddingMixed <$> o .:? "padding")
+   where
+    source :: Text -> Aeson.Parser Bool
+    source = \case
+      "reference" -> pure True
+      "witness"   -> pure False
+      other       -> fail $ "PlutusVariants: source is \"reference\" or \"witness\", not " ++ show other
+
+instance ToJSON PlutusVariants where
+  toJSON PlutusVariants{variantsCount, variantsSize, variantsByReference, variantsGroup, variantsPadding} = Aeson.object
+    [ "count"   .= variantsCount
+    , "size"    .= variantsSize
+    , "source"  .= (if variantsByReference then "reference" else "witness" :: Text)
+    , "group"   .= variantsGroup
+    , "padding" .= variantsPadding
+    ]
 
 -- | Documents how the `plutusScript` parameter above was eventually resolved
 data TxGenPlutusResolvedTo

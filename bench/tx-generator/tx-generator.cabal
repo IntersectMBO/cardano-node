@@ -272,11 +272,13 @@ test-suite tx-generator-test
                       , aeson
                       , bytestring
                       , cardano-api
+                      , cardano-ledger-alonzo
                       , cardano-ledger-api
                       , cardano-ledger-conway
                       , cardano-ledger-core
                       , cardano-ledger-dijkstra
                       , cardano-node
+                      , cardano-slotting
                       , containers
                       , directory
                       , extra
@@ -291,6 +293,7 @@ test-suite tx-generator-test
                       , tasty-quickcheck
                       , temporary
                       , text
+                      , time
                       , tx-generator
 
   other-modules:        NestedTxTest

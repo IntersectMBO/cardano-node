@@ -24,6 +24,8 @@ import           Cardano.TxGenerator.UTxO
 import           Prelude
 
 import           Control.Concurrent.MVar
+import           Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import qualified Data.Sequence as Seq
 
 import           Streaming
 
@@ -70,34 +72,61 @@ walletPreview ref munch = do
   return $ maybe (toList fifo) snd (removeFunds munch fifo)
 
 -- | Where a pay mode pays outputs to: the wallet that keeps the funds they
--- become, and the output paying a value.
+-- become, and the output paying a value as the @j@-th output paid to the
+-- destination, counting from 0 across all transactions.
 data Destination era = Destination
   { destinationWallet :: !WalletRef
-  , destinationOutput :: L.Coin -> Output era
+  , destinationOutput :: Int -> L.Coin -> Output era
+  , destinationPaid   :: !(IORef Int)
+    -- ^ The number of outputs paid to the destination so far, by transactions
+    -- built and stored. Unsynchronised: 'payTo' reads it before a transaction
+    -- is built, 'storeOutputs' counts the outputs after, so one transaction's
+    -- 'payTo' … 'storeOutputs' must not interleave with another's to the same
+    -- destination, or both would pay the same outputs (the same script
+    -- variants). The submission threads build transactions one at a time, by
+    -- taking turns at the transaction stream
+    -- ('Cardano.Benchmarking.GeneratorTx.Submission.txStreamSource').
   }
 
--- | A destination that pays every output with @output@.
-newDestination :: WalletRef -> (L.Coin -> Output era) -> Destination era
-newDestination = Destination
+-- | A destination that pays consecutive groups of @groupSize@ outputs with one
+-- of @outputs@ each, cycling through them: output @j@ is paid with
+-- @outputs !! ((j `div` groupSize) `mod` length outputs)@.
+newCyclingDestination :: WalletRef -> Int -> [L.Coin -> Output era] -> IO (Destination era)
+newCyclingDestination wallet groupSize outputs = Destination wallet output <$> newIORef 0
+ where
+  table = Seq.fromList outputs
+  output j = Seq.index table ((j `div` max 1 groupSize) `mod` Seq.length table)
 
--- | An output of a transaction being built, paid to a destination, which
--- keeps the fund it becomes.
+-- | A destination that pays every output with @output@.
+newDestination :: WalletRef -> (L.Coin -> Output era) -> IO (Destination era)
+newDestination wallet output = newCyclingDestination wallet 1 [output]
+
+-- | An output of a transaction being built: one paid to a destination, which
+-- keeps the fund it becomes, or one that no wallet keeps, such as a reference
+-- script output.
 data TxOutput era
   = Paid !(Destination era) !(Output era)
+  | Untracked !(Exp.TxOut (ShelleyLedgerEra era))
 
 txOutputTxOut :: TxOutput era -> Exp.TxOut (ShelleyLedgerEra era)
 txOutputTxOut (Paid _ output) = outputTxOut output
+txOutputTxOut (Untracked txOut) = txOut
 
--- | The outputs paying @values@ to a destination.
-payTo :: Destination era -> [L.Coin] -> [TxOutput era]
-payTo d values = [ Paid d (destinationOutput d value) | value <- values ]
+-- | The outputs paying @values@ to a destination, following on from the
+-- outputs paid to it so far. Planning outputs pays nothing yet: only
+-- 'storeOutputs' counts them as paid.
+payTo :: Destination era -> [L.Coin] -> IO [TxOutput era]
+payTo d values = do
+  paid <- readIORef (destinationPaid d)
+  return [ Paid d (destinationOutput d j value) | (j, value) <- zip [paid ..] values ]
 
 -- | 'storeOutputs' stores the funds that the outputs of transaction @txId@
--- become in their destinations' wallets, in output order. @outputs@ are given
--- in the order the transaction creates them.
+-- become in their destinations' wallets, in output order, and counts them as
+-- paid. @outputs@ are given in the order the transaction creates them.
 storeOutputs :: IsShelleyBasedEra era => TxId -> [TxOutput era] -> IO ()
 storeOutputs txId outputs = sequence_
-  [ walletRefInsertFund (destinationWallet d) (outputFund txId txIx output)
+  [ do walletRefInsertFund (destinationWallet d) (outputFund txId txIx output)
+       modifyIORef' (destinationPaid d) (+ 1)
   | (txIx, Paid d output) <- zip [TxIx 0 ..] outputs ]
 
 -- | 'buildAndStore' builds the transaction spending @inFunds@ into @outputs@

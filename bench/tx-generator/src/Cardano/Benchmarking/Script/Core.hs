@@ -42,6 +42,7 @@ import           Cardano.Benchmarking.Types as Core (SubmissionErrorPolicy (..))
 import           Cardano.Benchmarking.Version as Version
 import           Cardano.Benchmarking.Wallet as Wallet
 import qualified Cardano.Ledger.Coin as L
+import qualified Cardano.Ledger.Api as LedgerApi (referenceInputsTxBodyL)
 import qualified Cardano.Ledger.Core as Ledger
 import           Cardano.Logging hiding (LocalSocket)
 import           Cardano.TxGenerator.Fund as Fund
@@ -49,6 +50,7 @@ import qualified Cardano.TxGenerator.FundQueue as FundQueue
 import qualified Cardano.TxGenerator.Genesis as Genesis
 import           Cardano.TxGenerator.PlutusContext
 import           Cardano.TxGenerator.ProtocolParameters
+import           Cardano.TxGenerator.ScriptVariants (VariantIx (..), plutusScriptSize, scriptVariants)
 import           Cardano.TxGenerator.Setup.Plutus as Plutus
 import           Cardano.TxGenerator.Setup.SigningKey
 import           Cardano.TxGenerator.Tx
@@ -59,11 +61,16 @@ import           Cardano.TxGenerator.UTxO
 import           Prelude
 
 import           Control.Concurrent (threadDelay)
+import           Control.Concurrent.MVar (modifyMVar_, newMVar, readMVar)
 import           Control.Monad
 import           Control.Monad.Trans.RWS.Strict (ask)
 import qualified Data.ByteString as BS (hPut)
 import           Data.ByteString.Lazy.Char8 as BSL (writeFile)
 import qualified Data.List.Extra as List (chunksOf)
+import           Data.List.Extra (nubOrd)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import           Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import           Data.Ratio ((%))
 import qualified Data.Text as Text (unpack)
 import           Data.Type.Equality (TestEquality (..), (:~:) (..))
@@ -327,9 +334,9 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
         txGenerator = genTx ledgerParameters ([], []) fee TxMetadataNone
         generate = runExceptT $ do
           inFunds <- ExceptT $ walletSource wallet 1
-          let txOutputs = case Utils.includeChange fee coins (map getFundCoin inFunds) of
-                PayExact payments -> payTo destination payments
-                PayWithChange change payments -> payTo changeDestination [change] ++ payTo destination payments
+          txOutputs <- liftIO $ case Utils.includeChange fee coins (map getFundCoin inFunds) of
+            PayExact payments -> payTo destination payments
+            PayWithChange change payments -> (++) <$> payTo changeDestination [change] <*> payTo destination payments
           buildAndStore txGenerator inFunds txOutputs
       return $ Streaming.effect (Streaming.yield <$> generate)
 
@@ -342,7 +349,7 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
         txGenerator = genTx ledgerParameters ([], []) fee TxMetadataNone
         generate = runExceptT $ do
           inFunds <- ExceptT $ walletSource wallet 1
-          let txOutputs = payTo destination $ Utils.inputsToOutputsWithFee fee count $ map getFundCoin inFunds
+          txOutputs <- liftIO $ payTo destination $ Utils.inputsToOutputsWithFee fee count $ map getFundCoin inFunds
           buildAndStore txGenerator inFunds txOutputs
       return $ Streaming.effect (Streaming.yield <$> generate)
 
@@ -354,19 +361,36 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
       let
         txGenerator = genTx ledgerParameters collaterals fee (toMetadata metadataSize)
         outputsFor funds = payTo destination $ Utils.inputsToOutputsWithFee fee outputs $ map getFundCoin funds
-        generate = runExceptT $ do
-          inFunds <- ExceptT $ walletSource wallet inputs
-          buildAndStore txGenerator inFunds (outputsFor inFunds)
+      tracers <- getBenchTracers
+      let
+        -- Which reference scripts each transaction uses, for checking that the
+        -- transactions in a block use different ones.
+        traceReferences = \case
+          Right tx@(Exp.SignedTx ledgerTx) | references@(_ : _) <- txReferenceInputs tx ->
+            traceWith (btTxSubmit_ tracers) $ TraceBenchTxSubDebug $
+              "NtoM: transaction " ++ Text.unpack (serialiseToRawBytesHexText $ fromShelleyTxId $ Ledger.txIdTx ledgerTx)
+                ++ " references " ++ unwords (map (Text.unpack . renderTxIn) references)
+          _ -> return ()
+        generate = do
+          result <- runExceptT $ do
+            inFunds <- ExceptT $ walletSource wallet inputs
+            txOutputs <- liftIO $ outputsFor inFunds
+            buildAndStore txGenerator inFunds txOutputs
+          traceReferences result
+          return result
 
       fundPreview <- liftIO $ walletPreview wallet inputs
-      case txGenerator fundPreview (map txOutputTxOut $ outputsFor fundPreview) of
+      previewOutputs <- liftIO $ outputsFor fundPreview
+      refScriptsSize <- referenceScriptsSize $ nubOrd $ mapMaybe getFundReferenceInput fundPreview
+      case txGenerator fundPreview (map txOutputTxOut previewOutputs) of
         Left err -> traceDebug $ "Error creating Tx preview: " ++ show err
         Right (tx, _) -> do
           let
             txSize = txSizeInBytes tx
-            txFeeEstimate = estimateTxFee ledgerParameters tx (txKeyWitnesses tx)
+            txFeeEstimate = estimateTxFee ledgerParameters tx (txKeyWitnesses tx) refScriptsSize
           traceDebug $ "Projected Tx size in bytes: " ++ show txSize
           traceDebug $ "Projected Tx fee in Coin: " ++ show txFeeEstimate
+            ++ (if refScriptsSize > 0 then ", with " ++ show refScriptsSize ++ " bytes of reference scripts" else "")
           -- A fee below the estimate would get every transaction rejected.
           when (txFeeEstimate > fee) $ traceWarning $
             "NtoM: a transaction needs a fee of at least " ++ show txFeeEstimate
@@ -396,17 +420,17 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
             -- @outputs@ outputs, after the fee, and each sub-transaction the
             -- next @subTxInputs@ into @subTxOutputs@, with no fee. The outputs
             -- are paid to the destination in that order.
-            build funds =
+            build funds = do
               let
                 (topFunds, subTxFunds) = second (List.chunksOf subTxInputs) $ splitAt inputs funds
                 topValues = Utils.inputsToOutputsWithFee fee outputs $ map getFundCoin topFunds
                 subTxValues = map (Utils.inputsToOutputsWithFee 0 subTxOutputs . map getFundCoin) subTxFunds
-                txOutputs = payTo destination $ topValues ++ concat subTxValues
-                (topOutputs, subTxOutputLists) = second (List.chunksOf subTxOutputs) $ splitAt outputs txOutputs
-              in nestedTx txOutputTxOut txGenerator (topFunds, topOutputs) (zip subTxFunds subTxOutputLists)
+              txOutputs <- payTo destination $ topValues ++ concat subTxValues
+              let (topOutputs, subTxOutputLists) = second (List.chunksOf subTxOutputs) $ splitAt outputs txOutputs
+              return $ nestedTx txOutputTxOut txGenerator (topFunds, topOutputs) (zip subTxFunds subTxOutputLists)
             generate = runExceptT $ do
               inFunds <- ExceptT $ walletSource wallet fundCount
-              (tx, created) <- hoistEither $ build inFunds
+              (tx, created) <- ExceptT $ build inFunds
               liftIO $ mapM_ (uncurry storeOutputs) created
               return tx
 
@@ -415,13 +439,13 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
           fundPreview <- liftIO $ walletPreview wallet fundCount
           if length fundPreview < fundCount
             then traceDebug $ "NestedNtoM: not enough funds for a Tx preview: " ++ show (length fundPreview)
-            else case build fundPreview of
+            else liftIO (build fundPreview) >>= \case
               Left err -> traceDebug $ "NestedNtoM: error creating Tx preview: " ++ show err
               Right (tx, _) -> do
                 let
                   txSize = txSizeInBytes tx
                   maxTxSize = fromIntegral $ ledgerParameters ^. Ledger.ppMaxTxSizeL
-                  txFeeEstimate = estimateTxFee ledgerParameters tx (txKeyWitnesses tx)
+                  txFeeEstimate = estimateTxFee ledgerParameters tx (txKeyWitnesses tx) 0
                 traceDebug $ "Projected Tx size in bytes: " ++ show txSize
                 traceDebug $ "Projected Tx fee in Coin: " ++ show txFeeEstimate
                 when (txSize > maxTxSize) $ traceWarning $
@@ -438,6 +462,38 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
                 dumpBudgetSummaryIfExisting
 
           return $ Streaming.effect (Streaming.yield <$> generate)
+
+    PublishScripts walletName setName keyName changePayMode -> do
+      wallet <- getEnvWallets walletName
+      ScriptSet{..} <- getEnvScriptSet setName
+      refKey <- getEnvKeys keyName
+      (changeDestination, addressChange) <- interpretPayMode changePayMode
+      let
+        refAddress = Utils.keyAddress @era networkId refKey
+        maxTxSize = fromIntegral $ ledgerParameters ^. Ledger.ppMaxTxSizeL
+      traceDebug $ "PublishScripts " ++ setName ++ ": reference scripts at "
+        ++ Text.unpack (serialiseAddress refAddress) ++ ", change to " ++ addressChange
+      refOutputs <- forM (zip [VariantIx 0 ..] scriptSetVariants) $ \(k, variant) ->
+        case mkReferenceScriptTxOut ledgerParameters refAddress variant of
+          Left err  -> liftTxGenError err
+          Right out -> return (k, out, fromMaybe 0 (plutusScriptSize variant))
+      let
+        -- As many outputs per transaction as fit, leaving room for an input,
+        -- the change, the fee and a key witness.
+        batches = packScripts (maxTxSize - 1_000) refOutputs
+        publish batch = runExceptT $ do
+          inFunds <- ExceptT $ walletSource wallet 1
+          (tx, publishedId, txOutputs) <-
+            publishScriptsTx ledgerParameters fee inFunds [ out | (_, out, _) <- batch ] changeDestination
+          liftIO $ do
+            storeOutputs publishedId txOutputs
+            modifyMVar_ scriptSetReferences $ \refs -> return $ Map.union refs $
+              Map.fromList [ (k, TxIn publishedId (TxIx ix)) | ((k, _, _), ix) <- zip batch [0 ..] ]
+          return tx
+      traceDebug $ "PublishScripts " ++ setName ++ ": " ++ show (length scriptSetVariants)
+        ++ " scripts in " ++ show (length batches) ++ " transactions"
+      return $ Streaming.for (Streaming.each batches) $ \batch ->
+        Streaming.effect (Streaming.yield <$> publish batch)
 
     Sequence l -> do
       gList <- forM l $ \g -> evalGenerator g txParams era
@@ -476,25 +532,139 @@ interpretPayMode payMode = do
     PayToAddr keyName destWallet -> do
       fundKey <- getEnvKeys keyName
       walletRef <- getEnvWallets destWallet
-      let destination = newDestination walletRef (keyOutput networkId fundKey)
+      destination <- liftIO $ newDestination walletRef (keyOutput networkId fundKey)
       return ( destination
              , Text.unpack $ serialiseAddress $ Utils.keyAddress @era networkId fundKey)
     PayToScript scriptSpec destWallet -> do
       walletRef <- getEnvWallets destWallet
       (witness, script, scriptData, _scriptFee) <- makePlutusContext scriptSpec
       output <- either liftTxGenError return $ scriptOutput networkId (script, scriptData) witness
-      let destination = newDestination walletRef output
+      destination <- liftIO $ newDestination walletRef output
       return (destination, scriptAddress networkId script)
+    PayToScriptSet ScriptSetPayment{..} destWallet -> do
+      walletRef <- getEnvWallets destWallet
+      ScriptSet{..} <- getEnvScriptSet scriptSetName
+      base <- maybe (throwE $ UserError $ "PayToScriptSet: script set " ++ scriptSetName ++ " is empty") return $
+        listToMaybe scriptSetVariants
+      when (scriptSetGroupSize < 1) $
+        throwE $ UserError $ "PayToScriptSet: the group size must be at least 1, not " ++ show scriptSetGroupSize
+      -- All variants cost the same; see "Cardano.TxGenerator.ScriptVariants".
+      (scriptData, scriptRedeemer, executionUnits, _scriptFee) <-
+        resolvePlutusBudget ("script set " ++ scriptSetName) base scriptSetBudget scriptSetPlutusType
+      references <- liftIO $ readMVar scriptSetReferences
+      variants <- forM (zip [VariantIx 0 ..] scriptSetVariants) $ \(k, variant) -> do
+        source <- case scriptSetSource of
+          ScriptInWitness -> return Nothing
+          ScriptByReference -> case Map.lookup k references of
+            Just txIn -> return $ Just txIn
+            Nothing -> throwE $ UserError $
+              "PayToScriptSet: variant " ++ show k ++ " of " ++ scriptSetName ++ " has not been published"
+        forM_ source $ \txIn ->
+          traceDebug $ "PayToScriptSet " ++ scriptSetName ++ ": variant " ++ show k ++ " by reference to "
+            ++ Text.unpack (renderTxIn txIn)
+        witness <- plutusSpendingWitness @era variant source scriptData scriptRedeemer executionUnits
+        either liftTxGenError return $ scriptOutput networkId (variant, getScriptData scriptData) witness
+      destination <- liftIO $ newCyclingDestination walletRef scriptSetGroupSize variants
+      return ( destination
+             , scriptAddress networkId base ++ " and the addresses of " ++ show (length variants - 1)
+                 ++ " more variants of " ++ scriptSetName )
  where
   scriptAddress networkId (ScriptInAnyLang _ script) =
     Text.unpack $ serialiseAddress $ makeShelleyAddress networkId (PaymentCredentialByScript $ hashScript script) NoStakeAddress
+
+-- | 'defineScriptSet' builds the variants of a script and keeps them in the
+-- 'Env' under a name.
+defineScriptSet :: String -> ScriptSetSpec -> ActionM ()
+defineScriptSet name ScriptSetSpec{..} = do
+  (base, resolvedTo) <- liftIOSafe $ Plutus.readPlutusScript scriptSetBase
+  variants <- either liftTxGenError return $ scriptVariants scriptSetSize scriptSetCount base
+  references <- liftIO $ newMVar Map.empty
+  setEnvScriptSet name $ ScriptSet variants references
+  traceDebug $ concat
+    [ "DefineScriptSet ", name, ": ", show scriptSetCount, " variants of ", show resolvedTo, ", "
+    , maybe "?" show (listToMaybe variants >>= plutusScriptSize), " bytes each" ]
+
+-- | The reference inputs of a transaction.
+txReferenceInputs :: forall era. IsShelleyBasedEra era => Exp.SignedTx era -> [TxIn]
+txReferenceInputs (Exp.SignedTx ledgerTx) =
+  case forEraMaybeEon @BabbageEraOnwards (cardanoEra @era) of
+    Nothing -> []
+    Just babbageOnwards -> babbageEraOnwardsConstraints babbageOnwards $
+      map fromShelleyTxIn $ Set.toList $ ledgerTx ^. Ledger.bodyTxL . LedgerApi.referenceInputsTxBodyL
+
+-- | The total size of the reference scripts in these reference outputs, as
+-- far as script sets know them.
+referenceScriptsSize :: [TxIn] -> ActionM Int
+referenceScriptsSize referenced = do
+  sets <- getEnvScriptSets
+  sizes <- fmap Map.unions $ forM (Map.elems sets) $ \ScriptSet{..} -> do
+    references <- liftIO $ readMVar scriptSetReferences
+    return $ Map.fromList
+      [ (txIn, size)
+      | (VariantIx k, txIn) <- Map.toList references
+      , Just size <- [plutusScriptSize =<< listToMaybe (drop k scriptSetVariants)] ]
+  return $ sum $ mapMaybe (`Map.lookup` sizes) referenced
+
+-- | Packs reference script outputs into transactions, in order, each up to
+-- @budget@ bytes of scripts, and at least one per transaction.
+packScripts :: Int -> [(VariantIx, out, Int)] -> [[(VariantIx, out, Int)]]
+packScripts budget = go
+ where
+  go [] = []
+  go outs = let (batch, rest) = takeBatch 0 outs in batch : go rest
+  takeBatch _ [] = ([], [])
+  takeBatch used (o@(_, _, size) : os)
+    | used > 0 && used + size + 100 > budget = ([], o : os)
+    | otherwise = let (batch, rest) = takeBatch (used + size + 100) os in (o : batch, rest)
+
+-- | A transaction that spends @inFunds@ into the reference script outputs
+-- @refOutputs@ and, after them, change paid to @changeDestination@, with the
+-- fee it needs, which is estimated on a first build. Returns the transaction,
+-- its id and its outputs, for storing.
+publishScriptsTx :: forall era. IsShelleyBasedEra era
+  => Ledger.PParams (ShelleyLedgerEra era)
+  -> L.Coin
+  -> [Fund]
+  -> [Exp.TxOut (ShelleyLedgerEra era)]
+  -> Destination era
+  -> ExceptT TxGenError IO (Exp.SignedTx era, TxId, [TxOutput era])
+publishScriptsTx ledgerParameters feeGuess inFunds refOutputs changeDestination = do
+  (draft, _, _) <- build feeGuess
+  -- The final change differs from the draft's by a few bytes at most.
+  build $ estimateTxFee ledgerParameters draft (txKeyWitnesses draft) 0 <> L.Coin 1_000
+ where
+  deposits = shelleyBasedEraConstraints (shelleyBasedEra @era) $ mconcat [ out ^. Ledger.coinTxOutL | Exp.TxOut out <- refOutputs ]
+  available = mconcat $ map getFundCoin inFunds
+  build fee' = do
+    let change = L.Coin $ L.unCoin available - L.unCoin deposits - L.unCoin fee'
+    when (change < L.Coin 0) $ throwE $ TxGenError $
+      "PublishScripts: a fund of " ++ show available ++ " does not cover deposits of "
+        ++ show deposits ++ " and a fee of " ++ show fee'
+    txOutputs <- (map Untracked refOutputs ++) <$> liftIO (payTo changeDestination [change])
+    (tx, publishedId) <- hoistEither $ genTx ledgerParameters ([], []) fee' TxMetadataNone inFunds (map txOutputTxOut txOutputs)
+    return (tx, publishedId, txOutputs)
 
 makePlutusContext :: forall era. IsShelleyBasedEra era
   => ScriptSpec
   -> ActionM (Exp.AnyWitness (ShelleyLedgerEra era), ScriptInAnyLang, ScriptData, L.Coin)
 makePlutusContext ScriptSpec{..} = do
+  (script, _resolvedTo) <- liftIOSafe $ Plutus.readPlutusScript scriptSpecFile
+  (scriptData, scriptRedeemer, executionUnits, scriptFee) <-
+    resolvePlutusBudget (show scriptSpecFile) script scriptSpecBudget scriptSpecPlutusType
+  witness <- plutusSpendingWitness @era script Nothing scriptData scriptRedeemer executionUnits
+  return (witness, script, getScriptData scriptData, scriptFee)
+
+-- | 'resolvePlutusBudget' finds the datum, redeemer and execution units for
+-- spending outputs locked by @script@, and the fee for those units, either as
+-- given or calibrated by pre-executing the script.
+resolvePlutusBudget ::
+     String
+  -> ScriptInAnyLang
+  -> ScriptBudget
+  -> TxGenPlutusType
+  -> ActionM (HashableScriptData, HashableScriptData, ExecutionUnits, L.Coin)
+resolvePlutusBudget scriptLabel script scriptBudget plutusType = do
   protocolParameters <- getProtocolParameters
-  (script, resolvedTo) <- liftIOSafe $ Plutus.readPlutusScript scriptSpecFile
 
   executionUnitPrices <- case protocolParamPrices protocolParameters of
     Just x -> return x
@@ -505,7 +675,7 @@ makePlutusContext ScriptSpec{..} = do
     Just b -> return b
   traceDebug $ "Plutus auto mode : Available budget per TX: " ++ show perTxBudget
 
-  (scriptData, scriptRedeemer, executionUnits) <- case scriptSpecBudget of
+  (scriptData, scriptRedeemer, executionUnits) <- case scriptBudget of
     StaticScriptBudget sDataFile redeemerFile units withCheck -> do
       sData <- liftIOSafe (readScriptData sDataFile)
       redeemer <- liftIOSafe (readScriptData redeemerFile)
@@ -528,14 +698,14 @@ makePlutusContext ScriptSpec{..} = do
       units <- preExecuteScriptAction protocolParameters script (getScriptData sData) (getScriptData redeemer)
       let txUnits = ExecutionUnits (executionSteps units * fromIntegral txInputs) (executionMemory units * fromIntegral txInputs)
       unless (within perTxBudget txUnits) $ liftTxGenError $ TxGenError $ concat
-        [ "MeasuredScript: ", show txInputs, " runs of ", show scriptSpecFile, " take ", show txUnits
+        [ "MeasuredScript: ", show txInputs, " runs of ", scriptLabel, " take ", show txUnits
         , ", above the budget per transaction ", show perTxBudget ]
       return (sData, redeemer, units)
 
     AutoScript redeemerFile txInputs -> do
       redeemer <- liftIOSafe $ readScriptData redeemerFile
       let
-        strategy = case scriptSpecPlutusType of
+        strategy = case plutusType of
           LimitTxPerBlock_8 -> TargetTxsPerBlock 8
           LimitTxPerBlock_4 -> TargetTxsPerBlock 4
           _                 -> TargetTxExpenditure
@@ -550,7 +720,7 @@ makePlutusContext ScriptSpec{..} = do
           , autoBudgetRedeemer = unsafeHashableScriptData $ scriptDataModifyNumber (const 1_000_000) (getScriptData redeemer)
           , autoBudgetUpperBoundHint = Nothing
           }
-        scriptInfo = (show resolvedTo, show strategy)
+        scriptInfo = (scriptLabel, show strategy)
       traceDebug $ "Plutus auto mode : Available budget per Tx: " ++ show perTxBudget
                    ++ " -- split between inputs per Tx: " ++ show txInputs
 
@@ -562,7 +732,7 @@ makePlutusContext ScriptSpec{..} = do
           return (unsafeHashableScriptData autoBudgetDatum, autoBudgetRedeemer, preRun)
 
   let msg = mconcat [ "Plutus Benchmark :"
-                    , " Script: ", show scriptSpecFile
+                    , " Script: ", scriptLabel
                     , ", Datum: ", show scriptData
                     , ", Redeemer: ", show scriptRedeemer
                     , ", StatedBudget: ", show executionUnits
@@ -578,21 +748,21 @@ makePlutusContext ScriptSpec{..} = do
          e = executionUnits
          p = executionUnitPrices
          times w c = fromIntegral w % 1 * c
+  return (scriptData, scriptRedeemer, executionUnits, scriptFee)
 
-  witness <- plutusSpendingWitness @era script scriptData scriptRedeemer executionUnits
-  return (witness, script, getScriptData scriptData, scriptFee)
-
--- | The witness for spending an output locked by @script@, with the script
--- included in the transaction ('Plutus.mkPlutusSpendingWitness').
+-- | The witness for spending an output locked by @script@: with the script
+-- included in the transaction, or, given the output that carries it as a
+-- reference script, by reference ('Plutus.mkPlutusSpendingWitness').
 plutusSpendingWitness :: forall era. IsShelleyBasedEra era
   => ScriptInAnyLang
+  -> Maybe TxIn
   -> HashableScriptData
   -> HashableScriptData
   -> ExecutionUnits
   -> ActionM (Exp.AnyWitness (ShelleyLedgerEra era))
-plutusSpendingWitness script scriptData scriptRedeemer executionUnits = do
+plutusSpendingWitness script reference scriptData scriptRedeemer executionUnits = do
   anyPlutusScript <- either liftTxGenError return $ Plutus.toAnyPlutusScript (shelleyBasedEra @era) script
-  return $ Plutus.mkPlutusSpendingWitness anyPlutusScript scriptData scriptRedeemer executionUnits
+  return $ Plutus.mkPlutusSpendingWitness anyPlutusScript reference scriptData scriptRedeemer executionUnits
 
 preExecuteScriptAction ::
      ProtocolParameters

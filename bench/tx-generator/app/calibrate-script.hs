@@ -126,7 +126,7 @@ main = do
       scriptNames <- knownScriptNames
       let
         s = if cName `elem` scriptNames then Left cName else Right cName
-        p = PlutusOn LimitSaturationLoop s Nothing Nothing Nothing Nothing
+        p = PlutusOn LimitSaturationLoop s Nothing Nothing Nothing Nothing Nothing
         b = fromMaybe (exhaustsBudget cStrategy) cBudgetHint
       runPlutus cStrategy b cParams p (fromMaybe [] cScale)
 
@@ -531,7 +531,7 @@ approximateTxProperties era script (LedgerProtocolParameters pparams) (summary, 
     dummyMetadata <- liftEitherError . first TxGenError $ mkMetadata @era 100
     let
       dummyDatum = unsafeHashableScriptData $ ScriptDataNumber 0
-      anyWitness = mkPlutusSpendingWitness anyPlutusScript dummyDatum redeemer (budgetUsedPerTxInput summary)
+      anyWitness = mkPlutusSpendingWitness anyPlutusScript Nothing dummyDatum redeemer (budgetUsedPerTxInput summary)
 
       -- just placeholders
       dummyTxIn ix = mkTxIn $ "900fc5da77a0747da53f7675cbb7d149d46779346dea2f879ab811ccc72a2162#" <> textShow @Int ix

@@ -113,18 +113,20 @@ toAnyPlutusScript sbe script
         Left $ TxGenError $ "toAnyPlutusScript: only PlutusScript supported, found: " ++ show lang
 
 -- | 'mkPlutusSpendingWitness' builds the transaction witness for spending a UTxO locked
--- by a Plutus script, dispatching on the script's Plutus language version, with
--- the script included in the transaction.
+-- by a Plutus script, dispatching on the script's Plutus language version: with
+-- the script included in the transaction, or, given the output that carries it
+-- as a reference script (Babbage onwards), by reference.
 mkPlutusSpendingWitness ::
      AnyPlutusScript ledgerEra
+  -> Maybe TxIn
   -> HashableScriptData
   -> ScriptRedeemer
   -> ExecutionUnits
   -> AnyWitness ledgerEra
-mkPlutusSpendingWitness (AnyPlutusScript plutusScript) datum redeemer executionUnits =
+mkPlutusSpendingWitness (AnyPlutusScript plutusScript) reference datum redeemer executionUnits =
   AnyPlutusScriptWitness $ AnyPlutusSpendingScriptWitness $
     createPlutusSpendingScriptWitness slang $
-      PlutusScriptWitness slang (PScript plutusScript)
+      PlutusScriptWitness slang (maybe (PScript plutusScript) PReferenceScript reference)
         (mkSpendingScriptDatum slang datum) redeemer executionUnits
   where
     slang = plutusScriptInEraSLanguage plutusScript
