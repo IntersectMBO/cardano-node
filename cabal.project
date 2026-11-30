@@ -204,8 +204,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 8a0218dc318a343878a0a350924273e2e916b020
-  --sha256: sha256-dna6YnFhhVD1UWOGUn5etFYx92Y/UT82z4cnwlV4Fu0=
+  tag: f9134934b801b907b9507ae84ed38d49dc60ae0e
+  --sha256: sha256-3MYsqatxDsUQuKa8INDtMUijwLXxSCl3DxXDypw1Vcw=
 
 source-repository-package
   type: git
