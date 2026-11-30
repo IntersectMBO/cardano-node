@@ -139,6 +139,29 @@ data TxGenPlutusParams
   | PlutusOff                                   -- ^ Do not generate Plutus Txs
   deriving (Show, Eq)
 
+-- | What variants of a script are padded with to their size. The padding is
+-- decoded with the script but never run, so it changes only what decoding
+-- the script costs.
+data ScriptPadding
+  = PaddingMixed
+    -- ^ Pieces of program mixing the kinds of terms compiled scripts are made
+    -- of, with small constants.
+  | PaddingErrorSpine
+    -- ^ A spine of applications over error terms, 4 bits each: two terms to
+    -- decode per byte, about 3.3 times the decoding time per byte of
+    -- 'PaddingMixed'.
+  deriving (Show, Eq, Generic)
+
+instance FromJSON ScriptPadding where
+  parseJSON = Aeson.withText "ScriptPadding" $ \case
+    "mixed"       -> pure PaddingMixed
+    "error-spine" -> pure PaddingErrorSpine
+    other         -> fail $ "ScriptPadding: \"mixed\" or \"error-spine\", not " ++ show other
+
+instance ToJSON ScriptPadding where
+  toJSON PaddingMixed      = Aeson.String "mixed"
+  toJSON PaddingErrorSpine = Aeson.String "error-spine"
+
 -- | Documents how the `plutusScript` parameter above was eventually resolved
 data TxGenPlutusResolvedTo
   = ResolvedToLibrary     String      -- ^ source is the library from the plutus-scripts-bench package

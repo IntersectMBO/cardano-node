@@ -91,6 +91,7 @@ library
                         Cardano.TxGenerator.ProtocolParameters
                         Cardano.TxGenerator.PureExample
                         Cardano.TxGenerator.Script.Types
+                        Cardano.TxGenerator.ScriptVariants
                         Cardano.TxGenerator.Setup.NixService
                         Cardano.TxGenerator.Setup.NodeConfig
                         Cardano.TxGenerator.Setup.TestnetDiscovery
@@ -152,6 +153,7 @@ library
                       , optparse-applicative
                       , ouroboros-consensus:{ouroboros-consensus, cardano, diffusion} ^>= 5.4
                       , ouroboros-network:{api, framework, ouroboros-network, protocols, tracing} >= 1.3
+                      , plutus-core
                       , plutus-ledger-api
                       , plutus-tx
                       , random
@@ -280,6 +282,9 @@ test-suite tx-generator-test
                       , extra
                       , filepath
                       , microlens
+                      , mtl
+                      , plutus-core
+                      , plutus-ledger-api
                       , QuickCheck
                       , tasty
                       , tasty-hunit
@@ -291,6 +296,7 @@ test-suite tx-generator-test
   other-modules:        NestedTxTest
                         PlutusV4Test
                         ReferenceScriptTest
+                        ScriptVariantsTest
                         TestnetDiscoveryTest
 
   ghc-options:          -Weverything

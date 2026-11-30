@@ -13,6 +13,7 @@ import           Test.Tasty.HUnit
 import           NestedTxTest (nestedTxTests)
 import           PlutusV4Test (plutusV4Tests)
 import           ReferenceScriptTest (referenceScriptTests)
+import           ScriptVariantsTest (scriptVariantsTests)
 import           TestnetDiscoveryTest (testnetDiscoveryTests)
 
 main :: IO ()
@@ -23,6 +24,7 @@ tests =  testGroup "cardano-tx-generator"
   [
     sizedMetadata
   , nestedTxTests
+  , scriptVariantsTests
   , referenceScriptTests
   , plutusV4Tests
   , testnetDiscoveryTests
