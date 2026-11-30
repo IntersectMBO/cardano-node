@@ -14,10 +14,10 @@ module Cardano.Node.Tracing.Tracers.NodeToNode
 
 import           Cardano.Logging
 import           Ouroboros.Consensus.Block (ConvertRawHash, GetHeader, StandardHash, getHeader)
-import           Ouroboros.Consensus.Ledger.SupportsMempool (GenTx, HasTxId, HasTxs,
-                   LedgerSupportsMempool, extractTxs, txId)
+import           Ouroboros.Consensus.Ledger.SupportsMempool (GenTx, HasTxId,
+                   LedgerSupportsMempool)
 import           Ouroboros.Consensus.Node.Run (SerialiseNodeToNodeConstraints, estimateBlockSize)
-import           Ouroboros.Consensus.Tracing (ConvertTxId, renderHeaderHash, renderTxIdForDetails)
+import           Ouroboros.Consensus.Tracing (ConvertTxId, renderHeaderHash)
 import           Ouroboros.Network.Block (Point, Serialised (..), blockHash)
 import           Ouroboros.Network.DeltaQ (GSV (..), PeerGSV (..))
 import           Ouroboros.Network.KeepAlive (TraceKeepAliveClient (..))
@@ -41,7 +41,6 @@ instance ( ConvertTxId blk
          , GetHeader blk
          , HasTxId (GenTx blk)
          , SerialiseNodeToNodeConstraints blk
-         , HasTxs blk
          , LedgerSupportsMempool blk
          )
       => LogFormatting (AnyMessage (BlockFetch blk (Point blk))) where
@@ -52,16 +51,12 @@ instance ( ConvertTxId blk
              , "blockSize" .= toJSON (estimateBlockSize (getHeader blk))
              ]
 
-  forMachine dtal (AnyMessageAndAgency stok (MsgBlock blk)) =
+  forMachine _dtal (AnyMessageAndAgency stok (MsgBlock blk)) =
     mconcat [  "kind" .= String "MsgBlock"
              , "agency" .= String (pack $ show stok)
              , "blockHash" .= renderHeaderHash (Proxy @blk) (blockHash blk)
              , "blockSize" .= toJSON (estimateBlockSize (getHeader blk))
-             , "txIds" .= toJSON (presentTx <$> extractTxs blk)
              ]
-      where
-        presentTx :: GenTx blk -> Value
-        presentTx =  String . renderTxIdForDetails dtal . txId
 
   forMachine _v (AnyMessageAndAgency stok MsgRequestRange{}) =
     mconcat [ "kind" .= String "MsgRequestRange"
@@ -138,7 +133,6 @@ instance MetaTrace (AnyMessage (BlockFetch blk1 (Point blk2))) where
 instance ( ConvertTxId blk
          , ConvertRawHash blk
          , StandardHash blk
-         , HasTxs blk
          , HasTxId (GenTx blk)
          )
       => LogFormatting (AnyMessage (BlockFetch (Serialised blk) (Point blk))) where

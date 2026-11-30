@@ -48,9 +48,6 @@ packages:
   bench/trace-schemas/scripts/schema-gen
   trace-forward
 
--- Needed when cross compiling
-extra-packages: dmq-node
-
 program-options
   ghc-options: -Werror
 
@@ -152,3 +149,76 @@ if impl(ghc >= 9.14)
 -- IMPORTANT
 -- Do NOT add more source-repository-package stanzas here unless they are strictly
 -- temporary! Please read the section in CONTRIBUTING about updating dependencies.
+
+-- TEMP: ouroboros-consensus ch1bo/leios-voting, which takes the BLS keys in the
+-- leader credentials, on cardano-ledger#6304, and forks of cardano-api and
+-- cardano-cli master following them. Drop once released.
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-ledger
+  tag: 16f321e871ca1b640f67374a737f9efdfff602f4
+  --sha256: sha256-MztVFBSR5ZNY/7Ikal1Fli9keu1dvKrc9AhcEFVjGJk=
+  subdir:
+    libs/cardano-data
+    libs/cardano-ledger-api
+    libs/small-steps
+    libs/cardano-ledger-binary
+    libs/cardano-ledger-core
+    libs/cardano-protocol
+    libs/cardano-protocol-tpraos
+    eras/byron/chain/executable-spec
+    eras/byron/ledger/executable-spec
+    eras/byron/ledger/impl
+    eras/byron/crypto
+    eras/shelley/impl
+    eras/shelley/test-suite
+    eras/mary/impl
+    eras/allegra/impl
+    eras/alonzo/impl
+    eras/babbage/impl
+    eras/conway/impl
+    eras/dijkstra/impl
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-consensus
+  tag: 4c5fba79b5226894022f1173fd49507c6dcc9e22
+  --sha256: sha256-92Rq+JJahAW3i7BCZF7YNeViLc9eU2E+QOrv72yLCLE=
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-api
+  tag: 888ba8ebc5f0d84fbc739cb0e07910a86dbc9f15
+  --sha256: sha256-3VW8xzFheI8udh2AT1ymmXLoGVGB92c3ECTakBcbu/w=
+  subdir:
+    cardano-api
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-cli
+  tag: 87fc150fe443250fb9ef6d1ebbf84bb6d40205cf
+  --sha256: sha256-JbapqTqtfoOzQq0gIFWGeyi2SO9ex0LwkL97KhVGxsE=
+  subdir:
+    cardano-cli
+
+allow-newer:
+    , cardano-config:cardano-ledger-alonzo
+    , cardano-config:cardano-ledger-conway
+    , cardano-config:cardano-ledger-core
+    , cardano-config:cardano-ledger-dijkstra
+    , cardano-config:cardano-ledger-shelley
+
+allow-older: *:ouroboros-consensus
+
+allow-newer:
+    , cardano-keys:cardano-ledger-core
+    , cardano-keys:cardano-ledger-shelley
+    , cardano-keys:cardano-protocol
+
+-- cardano-api and cardano-cli bound the ledger below master.
+allow-newer:
+    , cardano-api:*
+    , cardano-cli:*
+    , cardano-rpc:*
+    , cardano-node:*
+    , cardano-config:*
