@@ -1,10 +1,10 @@
-{-# OPTIONS_GHC -Wno-deprecations #-}
 {- HLINT ignore "Reduce duplication" -}
 {- HLINT ignore "Use uncurry" -}
 
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE ExistentialQuantification #-}
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
@@ -20,6 +20,8 @@ module Cardano.Benchmarking.Script.Core
 where
 
 import           Cardano.Api
+import qualified Cardano.Api.Experimental as Exp
+import qualified Cardano.Api.Experimental.Tx as Exp
 
 import           Cardano.Benchmarking.GeneratorTx as GeneratorTx (AsyncBenchmarkControl)
 import qualified Cardano.Benchmarking.GeneratorTx as GeneratorTx (waitBenchmark, walletBenchmark)
@@ -71,17 +73,14 @@ import qualified Streaming.Prelude as Streaming
 liftCoreWithEra :: AnyCardanoEra -> (forall era. IsShelleyBasedEra era => AsType era -> ExceptT TxGenError IO x) -> ActionM (Either TxGenError x)
 liftCoreWithEra era coreCall = withEra era ( liftIO . runExceptT . coreCall)
 
-withEra :: AnyCardanoEra -> (forall era. IsShelleyBasedEra era => AsType era -> ActionM x) -> ActionM x
-withEra era action = do
-  case era of
-    AnyCardanoEra ConwayEra   -> action AsConwayEra
-    AnyCardanoEra BabbageEra  -> action AsBabbageEra
-    AnyCardanoEra AlonzoEra   -> action AsAlonzoEra
-    AnyCardanoEra MaryEra     -> action AsMaryEra
-    AnyCardanoEra AllegraEra  -> action AsAllegraEra
-    AnyCardanoEra ShelleyEra  -> action AsShelleyEra
-    AnyCardanoEra ByronEra    -> error "byron not supported"
-    AnyCardanoEra DijkstraEra -> action AsDijkstraEra
+-- | Dispatches on the requested era, providing an 'IsShelleyBasedEra'
+-- witness for every Shelley-based era. Byron is not supported.
+withEra :: forall x. AnyCardanoEra -> (forall era. IsShelleyBasedEra era => AsType era -> ActionM x) -> ActionM x
+withEra (AnyCardanoEra era) action =
+  forEraInEon era (throwE $ UserError "tx-generator: the Byron era is not supported") action'
+  where
+    action' :: forall era. ShelleyBasedEra era -> ActionM x
+    action' sbe = shelleyBasedEraConstraints sbe $ action (asType @era)
 
 setProtocolParameters :: ProtocolParametersSource -> ActionM ()
 setProtocolParameters s = case s of
@@ -102,24 +101,18 @@ defineSigningKey = setEnvKeys
 
 addFund :: AnyCardanoEra -> String -> TxIn -> L.Coin -> String -> ActionM ()
 addFund era wallet txIn lovelace keyName = do
-  fundKey  <- getEnvKeys keyName
-  let
-    mkOutValue :: forall era. IsShelleyBasedEra era => AsType era -> ActionM (InAnyCardanoEra TxOutValue)
-    mkOutValue _ = return $ InAnyCardanoEra (cardanoEra @era) (lovelaceToTxOutValue (shelleyBasedEra @era) lovelace)
-  outValue <- withEra era mkOutValue
-  addFundToWallet wallet txIn outValue fundKey
-
-addFundToWallet :: String -> TxIn -> InAnyCardanoEra TxOutValue -> SigningKey PaymentKey -> ActionM ()
-addFundToWallet wallet txIn outVal skey = do
+  fundKey   <- getEnvKeys keyName
   walletRef <- getEnvWallets wallet
-  liftIO (walletRefInsertFund walletRef (FundQueue.Fund $ mkFund outVal))
-  where
-    mkFund = Utils.liftAnyEra $ \value -> FundInEra {
+  let
+    mkFund :: forall era. IsShelleyBasedEra era => AsType era -> ActionM FundQueue.Fund
+    mkFund _ = return $ FundQueue.Fund $ InAnyCardanoEra (cardanoEra @era) FundInEra {
            _fundTxIn = txIn
-         , _fundWitness = KeyWitness KeyWitnessForSpending
-         , _fundVal = value
-         , _fundSigningKey = Just skey
+         , _fundWitness = Exp.AnyKeyWitnessPlaceholder
+         , _fundVal = lovelace
+         , _fundSigningKey = Just fundKey
          }
+  fund <- withEra era mkFund
+  liftIO $ walletRefInsertFund walletRef fund
 
 getLocalSubmitTx :: ActionM LocalSubmitTx
 getLocalSubmitTx = submitTxToNodeLocal <$> getLocalConnectInfo
@@ -233,7 +226,7 @@ localSubmitTx tx = do
 -- Problem 1: When doing throwE $ ApiError msg logmessages get lost !
 -- Problem 2: Workbench restarts the tx-generator -> this may be the reason for loss of messages
 
-toMetadata :: forall era. IsShelleyBasedEra era => Maybe Int -> TxMetadataInEra era
+toMetadata :: IsShelleyBasedEra era => Maybe Int -> TxMetadataInEra era
 toMetadata Nothing = TxMetadataNone
 toMetadata (Just payloadSize) = case mkMetadata payloadSize of
   Right m -> m
@@ -257,17 +250,16 @@ submitInEra submitMode generator txParams era = do
           txStream
     DumpToFile filePath -> liftIO $
       withFile filePath AppendMode $ \hdl ->
-        Streaming.toHandle hdl $ Streaming.map (either (error . show) show) txStream
+        Streaming.toHandle hdl $ Streaming.mapM (fmap show . liftEitherError) txStream
     WriteCBORList filePath -> liftIO $
       withFile filePath AppendMode $ \hdl ->
-        Streaming.mapM_ (either (error . show) (BS.hPut hdl . serialiseToCBOR)) txStream
+        Streaming.mapM_ (liftEitherError >=> BS.hPut hdl . shelleyBasedEraConstraints (shelleyBasedEra @era) serialiseToRawBytes) txStream
     DiscardTX -> liftIO $ Streaming.mapM_ forceTx txStream
  where
-  forceTx (Right tx) = let !_ = tx in return ()
-  forceTx (Left err) = error $ show err
+  forceTx = liftEitherError >=> \tx -> let !_ = tx in return ()
 
    -- INVESTIGATE: Can Streaming.run be used here?
-  submitAll :: (Tx era -> ActionM ()) -> TxStream IO era -> ActionM ()
+  submitAll :: (Exp.SignedTx era -> ActionM ()) -> TxStream IO era -> ActionM ()
   submitAll callback stream = do
     step <- liftIO $ Streaming.inspect stream
     case step of
@@ -296,125 +288,120 @@ benchmarkTxStream txStream targetNodes tps txCount era = do
     Left err -> liftTxGenError err
     Right ctl -> setEnvThreads ctl
 
-evalGenerator :: IsShelleyBasedEra era => Generator -> TxGenTxParams -> AsType era -> ActionM (TxStream IO era)
+evalGenerator :: forall era. IsShelleyBasedEra era => Generator -> TxGenTxParams -> AsType era -> ActionM (TxStream IO era)
 evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
   networkId <- getEnvNetworkId
   protocolParameters <- getProtocolParameters
-  case convertToLedgerProtocolParameters shelleyBasedEra protocolParameters of
+  ledgerParameters <- case convertToLedgerProtocolParameters (shelleyBasedEra @era) protocolParameters of
     Left err -> throwE (Env.TxGenError (ApiError err))
-    Right ledgerParameters ->
-      case generator of
-        SecureGenesis wallet genesisKeyName destKeyName -> do
-          genesis  <- getEnvGenesis
-          genesisDir <- getEnvShelleyGenesisDir
-          destKey  <- getEnvKeys destKeyName
-          destWallet  <- getEnvWallets wallet
-          genesisKey  <- getEnvKeys genesisKeyName
-          eitherTxFund <- liftIO $ Genesis.genesisWithResolvedInitialFunds genesisDir genesis $ \resolved ->
-            Genesis.genesisSecureInitialFund networkId resolved genesisKey destKey txParams
-          (tx, fund) <- firstExceptT Env.TxGenError $ hoistEither eitherTxFund
+    Right (LedgerProtocolParameters ledgerParameters) -> return ledgerParameters
+  shelleyBasedEraConstraints (shelleyBasedEra @era) $ case generator of
+    SecureGenesis wallet genesisKeyName destKeyName -> do
+      genesis  <- getEnvGenesis
+      genesisDir <- getEnvShelleyGenesisDir
+      destKey  <- getEnvKeys destKeyName
+      destWallet  <- getEnvWallets wallet
+      genesisKey  <- getEnvKeys genesisKeyName
+      eitherTxFund <- liftIO $ Genesis.genesisWithResolvedInitialFunds genesisDir genesis $ \resolved ->
+        Genesis.genesisSecureInitialFund networkId resolved genesisKey destKey txParams
+      (tx, fund) <- firstExceptT Env.TxGenError $ hoistEither eitherTxFund
+      let
+        gen = do
+          walletRefInsertFund destWallet fund
+          return $ Right tx
+      return $ Streaming.effect (Streaming.yield <$> gen)
+
+    -- 'Split' combines regular payments and payments for change.
+    -- There are lists of payments buried in the 'PayWithChange'
+    -- type conditionally sent back by 'Utils.includeChange', to
+    -- then be used while partially applied as the @valueSplitter@
+    -- in 'sourceToStoreTransactionNew'.
+    Split walletName payMode payModeChange coins -> do
+      wallet <- getEnvWallets walletName
+      (toUTxO, addressOut) <- interpretPayMode payMode
+      traceDebug $ "split output address : " ++ addressOut
+      (toUTxOChange, addressChange) <- interpretPayMode payModeChange
+      traceDebug $ "split change address : " ++ addressChange
+      let
+        fundSource = walletSource wallet 1
+        inToOut = Utils.includeChange fee coins
+        txGenerator = genTx ledgerParameters ([], []) fee TxMetadataNone
+        sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut $ mangleWithChange toUTxOChange toUTxO
+      return $ Streaming.effect (Streaming.yield <$> sourceToStore)
+
+    -- The 'SplitN' case's call chain is somewhat elaborate.
+    -- The division is done in 'Utils.inputsToOutputsWithFee'
+    -- but things are threaded through
+    -- 'Cardano.Benchmarking.Wallet.mangle' and packed into
+    -- the transaction assembled by 'sourceToStoreTransactionNew'.
+    SplitN walletName payMode count -> do
+      wallet <- getEnvWallets walletName
+      (toUTxO, addressOut) <- interpretPayMode payMode
+      traceDebug $ "SplitN output address : " ++ addressOut
+      let
+        fundSource = walletSource wallet 1
+        inToOut = Utils.inputsToOutputsWithFee fee count
+        txGenerator = genTx ledgerParameters ([], []) fee TxMetadataNone
+        sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut (mangle $ repeat toUTxO)
+      return $ Streaming.effect (Streaming.yield <$> sourceToStore)
+
+    NtoM walletName payMode inputs outputs metadataSize collateralWallet -> do
+      wallet <- getEnvWallets walletName
+      collaterals <- selectCollateralFunds collateralWallet
+      (toUTxO, addressOut) <- interpretPayMode payMode
+      traceDebug $ "NtoM output address : " ++ addressOut
+      let
+        fundSource = walletSource wallet inputs
+        inToOut = Utils.inputsToOutputsWithFee fee outputs
+        txGenerator = genTx ledgerParameters collaterals fee (toMetadata metadataSize)
+        sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut (mangle $ repeat toUTxO)
+
+      fundPreview <- liftIO $ walletPreview wallet inputs
+      case sourceTransactionPreview txGenerator fundPreview inToOut (mangle $ repeat toUTxO) of
+        Left err -> traceDebug $ "Error creating Tx preview: " ++ show err
+        Right tx -> do
           let
-            gen = do
-              walletRefInsertFund destWallet fund
-              return $ Right tx
-          return $ Streaming.effect (Streaming.yield <$> gen)
+            txSize = txSizeInBytes tx
+            txFeeEstimate = case toLedgerPParams shelleyBasedEra protocolParameters of
+              Left{}              -> Nothing
+              Right ledgerPParams -> Just $
+                evaluateTransactionFee shelleyBasedEra ledgerPParams (getTxBody tx) (fromIntegral $ inputs + 1) 0 0    -- 1 key witness per tx input + 1 collateral
+          traceDebug $ "Projected Tx size in bytes: " ++ show txSize
+          traceDebug $ "Projected Tx fee in Coin: " ++ show txFeeEstimate
+          -- TODO: possibly emit a warning when (Just txFeeEstimate) is lower than specified by config in TxGenTxParams.txFee
+          summary_ <- getEnvSummary
+          forM_ summary_ $ \summary -> do
+            let summary' = summary { projectedTxSize = Just txSize, projectedTxFee = txFeeEstimate }
+            setEnvSummary summary'
+            traceBenchTxSubmit TraceBenchPlutusBudgetSummary summary'
+          dumpBudgetSummaryIfExisting
 
-        -- 'Split' combines regular payments and payments for change.
-        -- There are lists of payments buried in the 'PayWithChange'
-        -- type conditionally sent back by 'Utils.includeChange', to
-        -- then be used while partially applied as the @valueSplitter@
-        -- in 'sourceToStoreTransactionNew'.
-        Split walletName payMode payModeChange coins -> do
-          wallet <- getEnvWallets walletName
-          (toUTxO, addressOut) <- interpretPayMode payMode
-          traceDebug $ "split output address : " ++ addressOut
-          (toUTxOChange, addressChange) <- interpretPayMode payModeChange
-          traceDebug $ "split change address : " ++ addressChange
-          let
-            fundSource = walletSource wallet 1
-            inToOut = Utils.includeChange fee coins
-            txGenerator = genTx shelleyBasedEra ledgerParameters (TxInsCollateralNone, []) feeInEra TxMetadataNone
-            sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut $ mangleWithChange toUTxOChange toUTxO
-          return $ Streaming.effect (Streaming.yield <$> sourceToStore)
+      return $ Streaming.effect (Streaming.yield <$> sourceToStore)
 
-        -- The 'SplitN' case's call chain is somewhat elaborate.
-        -- The division is done in 'Utils.inputsToOutputsWithFee'
-        -- but things are threaded through
-        -- 'Cardano.Benchmarking.Wallet.mangle' and packed into
-        -- the transaction assembled by 'sourceToStoreTransactionNew'.
-        SplitN walletName payMode count -> do
-          wallet <- getEnvWallets walletName
-          (toUTxO, addressOut) <- interpretPayMode payMode
-          traceDebug $ "SplitN output address : " ++ addressOut
-          let
-            fundSource = walletSource wallet 1
-            inToOut = Utils.inputsToOutputsWithFee fee count
-            txGenerator = genTx shelleyBasedEra ledgerParameters (TxInsCollateralNone, []) feeInEra TxMetadataNone
-            sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut (mangle $ repeat toUTxO)
-          return $ Streaming.effect (Streaming.yield <$> sourceToStore)
+    Sequence l -> do
+      gList <- forM l $ \g -> evalGenerator g txParams era
+      return $ Streaming.for (Streaming.each gList) id
 
-        NtoM walletName payMode inputs outputs metadataSize collateralWallet -> do
-          wallet <- getEnvWallets walletName
-          collaterals <- selectCollateralFunds collateralWallet
-          (toUTxO, addressOut) <- interpretPayMode payMode
-          traceDebug $ "NtoM output address : " ++ addressOut
-          let
-            fundSource = walletSource wallet inputs
-            inToOut = Utils.inputsToOutputsWithFee fee outputs
-            txGenerator = genTx shelleyBasedEra ledgerParameters collaterals feeInEra (toMetadata metadataSize)
-            sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut (mangle $ repeat toUTxO)
+    Cycle g -> Streaming.cycle <$> evalGenerator g txParams era
 
-          fundPreview <- liftIO $ walletPreview wallet inputs
-          case sourceTransactionPreview txGenerator fundPreview inToOut (mangle $ repeat toUTxO) of
-            Left err -> traceDebug $ "Error creating Tx preview: " ++ show err
-            Right tx -> do
-              let
-                txSize = txSizeInBytes tx
-                txFeeEstimate = case toLedgerPParams shelleyBasedEra protocolParameters of
-                  Left{}              -> Nothing
-                  Right ledgerPParams -> Just $
-                    evaluateTransactionFee shelleyBasedEra ledgerPParams (getTxBody tx) (fromIntegral $ inputs + 1) 0 0    -- 1 key witness per tx input + 1 collateral
-              traceDebug $ "Projected Tx size in bytes: " ++ show txSize
-              traceDebug $ "Projected Tx fee in Coin: " ++ show txFeeEstimate
-              -- TODO: possibly emit a warning when (Just txFeeEstimate) is lower than specified by config in TxGenTxParams.txFee
-              summary_ <- getEnvSummary
-              forM_ summary_ $ \summary -> do
-                let summary' = summary { projectedTxSize = Just txSize, projectedTxFee = txFeeEstimate }
-                setEnvSummary summary'
-                traceBenchTxSubmit TraceBenchPlutusBudgetSummary summary'
-              dumpBudgetSummaryIfExisting
+    Take count g -> Streaming.take count <$> evalGenerator g txParams era
 
-          return $ Streaming.effect (Streaming.yield <$> sourceToStore)
+    RoundRobin l -> do
+      _gList <- forM l $ \g -> evalGenerator g txParams era
+      error "return $ foldr1 Streaming.interleaves gList"
 
-        Sequence l -> do
-          gList <- forM l $ \g -> evalGenerator g txParams era
-          return $ Streaming.for (Streaming.each gList) id
+    OneOf _l -> error "todo: implement Quickcheck style oneOf generator"
 
-        Cycle g -> Streaming.cycle <$> evalGenerator g txParams era
-
-        Take count g -> Streaming.take count <$> evalGenerator g txParams era
-
-        RoundRobin l -> do
-          _gList <- forM l $ \g -> evalGenerator g txParams era
-          error "return $ foldr1 Streaming.interleaves gList"
-
-        OneOf _l -> error "todo: implement Quickcheck style oneOf generator"
-
-  where
-    feeInEra = Utils.mkTxFee fee
-
-selectCollateralFunds :: forall era. IsShelleyBasedEra era
-  => Maybe String
-  -> ActionM (TxInsCollateral era, [FundQueue.Fund])
-selectCollateralFunds Nothing = return (TxInsCollateralNone, [])
+selectCollateralFunds ::
+     Maybe String
+  -> ActionM ([TxIn], [FundQueue.Fund])
+selectCollateralFunds Nothing = return ([], [])
 selectCollateralFunds (Just walletName) = do
   cw <- getEnvWallets walletName
   collateralFunds <- liftIO ( askWalletRef cw FundQueue.toList ) >>= \case
     [] -> throwE $ WalletError "selectCollateralFunds: emptylist"
     l -> return l
-  case forEraMaybeEon (cardanoEra @era) of
-      Nothing -> throwE $ WalletError $ "selectCollateralFunds: collateral: era not supported :" ++ show (cardanoEra @era)
-      Just p -> return (TxInsCollateral p $  map getFundTxIn collateralFunds, collateralFunds)
+  return (map getFundTxIn collateralFunds, collateralFunds)
 
 initWallet :: String -> ActionM ()
 initWallet name = liftIO Wallet.initWallet >>= setEnvWallets name
@@ -438,7 +425,7 @@ interpretPayMode payMode = do
 
 makePlutusContext :: forall era. IsShelleyBasedEra era
   => ScriptSpec
-  -> ActionM (Witness WitCtxTxIn era, ScriptInAnyLang, ScriptData, L.Coin)
+  -> ActionM (Exp.AnyWitness (ShelleyLedgerEra era), ScriptInAnyLang, ScriptData, L.Coin)
 makePlutusContext ScriptSpec{..} = do
   protocolParameters <- getProtocolParameters
   (script, resolvedTo) <- liftIOSafe $ Plutus.readPlutusScript scriptSpecFile
@@ -513,22 +500,20 @@ makePlutusContext ScriptSpec{..} = do
          p = executionUnitPrices
          times w c = fromIntegral w % 1 * c
 
-  case script of
-    ScriptInAnyLang lang (PlutusScript version script') ->
-      let
-        scriptWitness :: ScriptWitness WitCtxTxIn era
-        scriptWitness = case scriptLanguageSupportedInEra (shelleyBasedEra @era) lang of
-          Nothing -> error $ "runPlutusBenchmark: " ++ show version ++ " not supported in era: " ++ show (cardanoEra @era)
-          Just scriptLang -> PlutusScriptWitness
-                              scriptLang
-                              version
-                              (PScript script')               -- TODO: add capability for reference inputs from Babbage era onwards
-                              (ScriptDatumForTxIn $ Just scriptData)
-                              scriptRedeemer
-                              executionUnits
-      in return (ScriptWitness ScriptWitnessForSpending scriptWitness, script, getScriptData scriptData, scriptFee)
-    _ ->
-      liftTxGenError $ TxGenError "runPlutusBenchmark: only Plutus scripts supported"
+  witness <- plutusSpendingWitness @era script scriptData scriptRedeemer executionUnits
+  return (witness, script, getScriptData scriptData, scriptFee)
+
+-- | The witness for spending an output locked by @script@, with the script
+-- included in the transaction ('Plutus.mkPlutusSpendingWitness').
+plutusSpendingWitness :: forall era. IsShelleyBasedEra era
+  => ScriptInAnyLang
+  -> HashableScriptData
+  -> HashableScriptData
+  -> ExecutionUnits
+  -> ActionM (Exp.AnyWitness (ShelleyLedgerEra era))
+plutusSpendingWitness script scriptData scriptRedeemer executionUnits = do
+  anyPlutusScript <- either liftTxGenError return $ Plutus.toAnyPlutusScript (shelleyBasedEra @era) script
+  return $ Plutus.mkPlutusSpendingWitness anyPlutusScript scriptData scriptRedeemer executionUnits
 
 preExecuteScriptAction ::
      ProtocolParameters

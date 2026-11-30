@@ -1,3 +1,4 @@
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
@@ -7,8 +8,9 @@ module  Cardano.TxGenerator.UTxO
         where
 
 import           Cardano.Api hiding (txId)
+import qualified Cardano.Api.Experimental.Tx as Exp
+import qualified Cardano.Api.Ledger as L
 
-import qualified Cardano.Ledger.Coin as L
 import           Cardano.TxGenerator.Fund (Fund (..), FundInEra (..))
 import           Cardano.TxGenerator.Utils (keyAddress)
 
@@ -81,3 +83,11 @@ mkUTxOScript networkId (script, txOutDatum) witness value
     , _fundVal = lovelaceToTxOutValue (shelleyBasedEra @era) val
     , _fundSigningKey = Nothing
     }
+
+-- | An output paying @value@ to the key's address, without datum or reference script.
+mkTxOutToAddress :: forall era. IsShelleyBasedEra era
+  => AddressInEra era
+  -> L.Coin
+  -> Exp.TxOut (ShelleyLedgerEra era)
+mkTxOutToAddress addr value = shelleyBasedEraConstraints (shelleyBasedEra @era) $
+  Exp.TxOut $ L.mkBasicTxOut (toShelleyAddr addr) (L.inject value)

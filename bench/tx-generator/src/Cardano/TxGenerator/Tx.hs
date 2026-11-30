@@ -1,4 +1,4 @@
-{-# OPTIONS_GHC -Wno-deprecations #-}
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -9,16 +9,24 @@ module  Cardano.TxGenerator.Tx
         where
 
 import           Cardano.Api hiding (txId)
+import           Cardano.Api.Compatible (CompatibleTxBodyContent (..), CompatibleTxError,
+                   createCompatibleTx, defaultCompatibleTxBodyContent)
+import qualified Cardano.Api.Compatible as Compatible (addWitnesses)
+import qualified Cardano.Api.Experimental as Exp
+import qualified Cardano.Api.Experimental.Tx as Exp
 
 import qualified Cardano.Ledger.Coin as L
+import qualified Cardano.Ledger.Core as L (PParams, bodyTxL)
 import           Cardano.TxGenerator.Fund
 import           Cardano.TxGenerator.Types
 import           Cardano.TxGenerator.UTxO (ToUTxOList)
+import           Cardano.TxGenerator.Utils (txIdFromSignedTx)
 
-import           Data.Bifunctor (bimap, second)
+import           Data.Bifunctor (first, second)
 import qualified Data.ByteString as BS (length)
 import           Data.Function ((&))
 import           Data.Maybe (mapMaybe)
+import           Lens.Micro ((^.))
 
 
 -- | 'CreateAndStore' is meant to represent building a transaction
@@ -147,45 +155,41 @@ sourceTransactionPreview txGenerator inputFunds valueSplitter toStore =
   split         = valueSplitter $ map getFundCoin inputFunds
   (outputs, _)  = toStore split
 
--- | 'genTx' seems to mostly be a wrapper for
--- 'Cardano.Api.TxBody.createTransactionBody', which uses
--- the 'Either' convention in lieu of e.g.
--- 'Control.Monad.Trans.Except.ExceptT'. Then the pure function
--- 'Cardano.Api.Tx.makeSignedTransaction' is composed with it and
--- the 'Cardano.Api.Error' is lifted to 'Cardano.TxGenerator.Types.TxGenError'
--- as an 'Cardano.TxGenerator.Types.ApiError' case.
--- The @txGenerator@ arguments of the rest of the functions in this
--- module are all partial applications of this to its first 5 arguments.
--- The 7th argument comes from 'TxGenerator' being a being a type alias
--- for a function type -- of two arguments.
-genTx :: forall era. ()
-  => IsShelleyBasedEra era
-  => ShelleyBasedEra era
-  -> LedgerProtocolParameters era
-  -> (TxInsCollateral era, [Fund])
-  -> TxFee era
+-- | 'genTx' builds and signs a transaction with
+-- 'Cardano.Api.Compatible.createCompatibleTx', in any Shelley-based era.
+-- Partially applied to its first 4 arguments, it is a 'TxGenerator': a
+-- function from the funds to spend and the outputs to create.
+genTx :: forall era. IsShelleyBasedEra era
+  => L.PParams (ShelleyLedgerEra era)
+  -> ([TxIn], [Fund])
+  -- ^ Collateral inputs, and the funds they spend (for their signing keys)
+  -> L.Coin
   -> TxMetadataInEra era
   -> TxGenerator era
-genTx sbe ledgerParameters (collateral, collFunds) fee metadata inFunds outputs
-  = bimap
-      ApiError
-      (\b -> (signShelleyTransaction (shelleyBasedEra @era) b $ map WitnessPaymentKey allKeys, getTxId b))
-      (createTransactionBody (shelleyBasedEra @era) txBodyContent)
+genTx ledgerParameters (collateralIns, collFunds) fee metadata inFunds outputs =
+  shelleyBasedEraConstraints sbe $ do
+    let bodyContent = (defaultCompatibleTxBodyContent sbe)
+          { compatibleTxIns = map (\f -> (getFundTxIn f, getFundWitness @era f)) inFunds
+          , compatibleTxOuts = outputs
+          , compatibleTxFee = fee
+          , compatibleTxInsCollateral = collateralIns
+          , compatibleTxProtocolParams = Just ledgerParameters
+          , compatibleTxMetadata = metadata
+          }
+    unsignedTx@(ShelleyTx _ unsignedLedgerTx) <-
+      first (\err -> TxGenError $ "genTx: " ++ show (err :: CompatibleTxError)) $
+        createCompatibleTx sbe bodyContent
+    let ledgerBody = unsignedLedgerTx ^. L.bodyTxL
+        witVKeys = [ makeShelleyKeyWitness' sbe ledgerBody (WitnessPaymentKey key)
+                   | key <- mapMaybe getFundKey $ inFunds ++ collFunds ]
+        ShelleyTx _ signedLedgerTx = Compatible.addWitnesses witVKeys unsignedTx
+        tx = Exp.SignedTx signedLedgerTx
+    Right (tx, txIdFromSignedTx tx)
  where
-  allKeys = mapMaybe getFundKey $ inFunds ++ collFunds
-  txBodyContent = defaultTxBodyContent sbe
-    & setTxIns (map (\f -> (getFundTxIn f, BuildTxWith $ getFundWitness f)) inFunds)
-    & setTxInsCollateral collateral
-    & setTxOuts outputs
-    & setTxFee fee
-    & setTxValidityLowerBound TxValidityNoLowerBound
-    & setTxValidityUpperBound (defaultTxValidityUpperBound sbe)
-    & setTxMetadata metadata
-    & setTxProtocolParams (BuildTxWith (Just ledgerParameters))
-
+  sbe = shelleyBasedEra @era
 
 txSizeInBytes :: forall era. IsShelleyBasedEra era =>
-     Tx era
+     Exp.SignedTx era
   -> Int
-txSizeInBytes
-  = BS.length . serialiseToCBOR
+txSizeInBytes tx@(Exp.SignedTx _)
+  = BS.length $ serialiseToRawBytes tx
