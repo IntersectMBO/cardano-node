@@ -311,55 +311,54 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
           return $ Right tx
       return $ Streaming.effect (Streaming.yield <$> gen)
 
-    -- 'Split' combines regular payments and payments for change.
-    -- There are lists of payments buried in the 'PayWithChange'
-    -- type conditionally sent back by 'Utils.includeChange', to
-    -- then be used while partially applied as the @valueSplitter@
-    -- in 'sourceToStoreTransactionNew'.
+    -- 'Split' pays @coins@ to the destination of @payMode@, and what is left
+    -- after the fee, if anything, as change to that of @payModeChange@, in
+    -- the transaction's first output.
     Split walletName payMode payModeChange coins -> do
       wallet <- getEnvWallets walletName
-      (toUTxO, addressOut) <- interpretPayMode payMode
+      (destination, addressOut) <- interpretPayMode payMode
       traceDebug $ "split output address : " ++ addressOut
-      (toUTxOChange, addressChange) <- interpretPayMode payModeChange
+      (changeDestination, addressChange) <- interpretPayMode payModeChange
       traceDebug $ "split change address : " ++ addressChange
       let
-        fundSource = walletSource wallet 1
-        inToOut = Utils.includeChange fee coins
         txGenerator = genTx ledgerParameters ([], []) fee TxMetadataNone
-        sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut $ mangleWithChange toUTxOChange toUTxO
-      return $ Streaming.effect (Streaming.yield <$> sourceToStore)
+        generate = runExceptT $ do
+          inFunds <- ExceptT $ walletSource wallet 1
+          let txOutputs = case Utils.includeChange fee coins (map getFundCoin inFunds) of
+                PayExact payments -> payTo destination payments
+                PayWithChange change payments -> payTo changeDestination [change] ++ payTo destination payments
+          buildAndStore txGenerator inFunds txOutputs
+      return $ Streaming.effect (Streaming.yield <$> generate)
 
-    -- The 'SplitN' case's call chain is somewhat elaborate.
-    -- The division is done in 'Utils.inputsToOutputsWithFee'
-    -- but things are threaded through
-    -- 'Cardano.Benchmarking.Wallet.mangle' and packed into
-    -- the transaction assembled by 'sourceToStoreTransactionNew'.
+    -- 'SplitN' spends one fund into @count@ outputs of equal value, after the fee.
     SplitN walletName payMode count -> do
       wallet <- getEnvWallets walletName
-      (toUTxO, addressOut) <- interpretPayMode payMode
+      (destination, addressOut) <- interpretPayMode payMode
       traceDebug $ "SplitN output address : " ++ addressOut
       let
-        fundSource = walletSource wallet 1
-        inToOut = Utils.inputsToOutputsWithFee fee count
         txGenerator = genTx ledgerParameters ([], []) fee TxMetadataNone
-        sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut (mangle $ repeat toUTxO)
-      return $ Streaming.effect (Streaming.yield <$> sourceToStore)
+        generate = runExceptT $ do
+          inFunds <- ExceptT $ walletSource wallet 1
+          let txOutputs = payTo destination $ Utils.inputsToOutputsWithFee fee count $ map getFundCoin inFunds
+          buildAndStore txGenerator inFunds txOutputs
+      return $ Streaming.effect (Streaming.yield <$> generate)
 
     NtoM walletName payMode inputs outputs metadataSize collateralWallet -> do
       wallet <- getEnvWallets walletName
       collaterals <- selectCollateralFunds collateralWallet
-      (toUTxO, addressOut) <- interpretPayMode payMode
+      (destination, addressOut) <- interpretPayMode payMode
       traceDebug $ "NtoM output address : " ++ addressOut
       let
-        fundSource = walletSource wallet inputs
-        inToOut = Utils.inputsToOutputsWithFee fee outputs
         txGenerator = genTx ledgerParameters collaterals fee (toMetadata metadataSize)
-        sourceToStore = sourceToStoreTransactionNew txGenerator fundSource inToOut (mangle $ repeat toUTxO)
+        outputsFor funds = payTo destination $ Utils.inputsToOutputsWithFee fee outputs $ map getFundCoin funds
+        generate = runExceptT $ do
+          inFunds <- ExceptT $ walletSource wallet inputs
+          buildAndStore txGenerator inFunds (outputsFor inFunds)
 
       fundPreview <- liftIO $ walletPreview wallet inputs
-      case sourceTransactionPreview txGenerator fundPreview inToOut (mangle $ repeat toUTxO) of
+      case txGenerator fundPreview (map txOutputTxOut $ outputsFor fundPreview) of
         Left err -> traceDebug $ "Error creating Tx preview: " ++ show err
-        Right tx -> do
+        Right (tx, _) -> do
           let
             txSize = txSizeInBytes tx
             txFeeEstimate = case toLedgerPParams shelleyBasedEra protocolParameters of
@@ -376,7 +375,7 @@ evalGenerator generator txParams@TxGenTxParams{txParamFee = fee} era = do
             traceBenchTxSubmit TraceBenchPlutusBudgetSummary summary'
           dumpBudgetSummaryIfExisting
 
-      return $ Streaming.effect (Streaming.yield <$> sourceToStore)
+      return $ Streaming.effect (Streaming.yield <$> generate)
 
     Sequence l -> do
       gList <- forM l $ \g -> evalGenerator g txParams era
@@ -406,22 +405,27 @@ selectCollateralFunds (Just walletName) = do
 initWallet :: String -> ActionM ()
 initWallet name = liftIO Wallet.initWallet >>= setEnvWallets name
 
-interpretPayMode :: forall era. IsShelleyBasedEra era => PayMode -> ActionM (CreateAndStore IO era, String)
+-- | 'interpretPayMode' sets up the destination that a 'PayMode' pays outputs
+-- to, once for all the transactions of a generator, and describes its address.
+interpretPayMode :: forall era. IsShelleyBasedEra era => PayMode -> ActionM (Destination era, String)
 interpretPayMode payMode = do
   networkId <- getEnvNetworkId
   case payMode of
     PayToAddr keyName destWallet -> do
       fundKey <- getEnvKeys keyName
       walletRef <- getEnvWallets destWallet
-      return ( createAndStore (mkUTxOVariant networkId fundKey) (mkWalletFundStore walletRef)
+      let destination = newDestination walletRef (keyOutput networkId fundKey)
+      return ( destination
              , Text.unpack $ serialiseAddress $ Utils.keyAddress @era networkId fundKey)
     PayToScript scriptSpec destWallet -> do
       walletRef <- getEnvWallets destWallet
       (witness, script, scriptData, _scriptFee) <- makePlutusContext scriptSpec
-      case script of
-        ScriptInAnyLang _ script' ->
-          return ( createAndStore (mkUTxOScript networkId (script, scriptData) witness) (mkWalletFundStore walletRef)
-                 , Text.unpack $ serialiseAddress $ makeShelleyAddress networkId (PaymentCredentialByScript $ hashScript script') NoStakeAddress )
+      output <- either liftTxGenError return $ scriptOutput networkId (script, scriptData) witness
+      let destination = newDestination walletRef output
+      return (destination, scriptAddress networkId script)
+ where
+  scriptAddress networkId (ScriptInAnyLang _ script) =
+    Text.unpack $ serialiseAddress $ makeShelleyAddress networkId (PaymentCredentialByScript $ hashScript script) NoStakeAddress
 
 makePlutusContext :: forall era. IsShelleyBasedEra era
   => ScriptSpec

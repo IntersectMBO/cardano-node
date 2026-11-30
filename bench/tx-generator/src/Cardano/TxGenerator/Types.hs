@@ -39,8 +39,6 @@ type TPSRate              = Double
 type TxGenerator era = [Fund] -> [Exp.TxOut (ShelleyLedgerEra era)] -> Either TxGenError (Exp.SignedTx era, TxId)
 
 type FundSource m       = m (Either TxGenError [Fund])
-type FundToStore m      = Fund -> m ()
-type FundToStoreList m  = [Fund] -> m ()
 
 data PayWithChange
   = PayExact [L.Coin]
