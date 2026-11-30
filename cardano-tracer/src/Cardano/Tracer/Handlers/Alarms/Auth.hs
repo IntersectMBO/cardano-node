@@ -16,6 +16,7 @@ module Cardano.Tracer.Handlers.Alarms.Auth
   , lookupProducer
   , lookupReader
   , openProducer
+  , readTokenFile
   ) where
 
 import           Cardano.Tracer.Configuration (AlarmsAuthConfig (..), ProducerCredentialConfig (..),

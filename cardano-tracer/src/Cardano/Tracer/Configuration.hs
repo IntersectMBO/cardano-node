@@ -7,8 +7,9 @@
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
--- 'AlarmsConsumerConfig' is a sum type whose two constructors define disjoint
--- record fields (acl* for 'AlarmsConsumerLog', acw* for 'AlarmsConsumerWebhook').
+-- 'AlarmsConsumerConfig' is a sum type whose constructors define disjoint
+-- record fields (acl* for 'AlarmsConsumerLog', acw* for 'AlarmsConsumerWebhook',
+-- acp* for 'AlarmsConsumerPagerDuty').
 -- Every use in this module is via 'RecordWildCards'\/'NamedFieldPuns' pattern
 -- binding, never as a selector function, so the generated partial selectors
 -- are harmless here.
@@ -160,9 +161,9 @@ instance ToJSON AlarmFilterConfig where
     , ("labels" .=) <$> afcLabels
     ]
 
--- | A statically configured alarm dispatch target. The only variant
---   implemented so far is @log@; @webhook@/@email@ are the obvious follow-up
---   extension (see @Cardano.Tracer.Handlers.Alarms.Consumers@).
+-- | A statically configured alarm dispatch target: @log@, @webhook@ or
+--   @pagerduty@ (see @Cardano.Tracer.Handlers.Alarms.Consumers@ and
+--   @cardano-tracer/docs/alarm-pagerduty-sync.md@).
 data AlarmsConsumerConfig
   = AlarmsConsumerLog
       { aclName    :: !Text
@@ -177,6 +178,15 @@ data AlarmsConsumerConfig
       , acwBearerToken  :: !(Maybe Text)             -- ^ optional; sent as "Authorization: Bearer …"
       , acwQueueCap     :: !(Maybe Int)              -- ^ bounded buffer (default 1000)
       , acwMaxBackoff   :: !(Maybe Int)              -- ^ retry backoff cap, seconds (default 60)
+      }
+  | AlarmsConsumerPagerDuty
+      { acpName           :: !Text
+      , acpEnabled        :: !Bool
+      , acpFilter         :: !(Maybe AlarmFilterConfig)
+      , acpRoutingKeyFile :: !FilePath               -- ^ file holding the Events API v2 integration key
+      , acpUrl            :: !(Maybe Text)           -- ^ Events API endpoint (default: PagerDuty's)
+      , acpQueueCap       :: !(Maybe Int)            -- ^ bounded buffer (default 1000)
+      , acpMaxBackoff     :: !(Maybe Int)            -- ^ retry backoff cap, seconds (default 300)
       }
   deriving stock (Eq, Show, Generic)
 
@@ -196,6 +206,14 @@ instance FromJSON AlarmsConsumerConfig where
                      <*> o .:? "bearerToken"
                      <*> o .:? "queueCapacity"
                      <*> o .:? "maxBackoffSecs"
+      "pagerduty" -> AlarmsConsumerPagerDuty
+                       <$> o .:  "name"
+                       <*> (fromMaybe True <$> o .:? "enabled")
+                       <*> o .:? "filter"
+                       <*> o .:  "routingKeyFile"
+                       <*> o .:? "url"
+                       <*> o .:? "queueCapacity"
+                       <*> o .:? "maxBackoffSecs"
       other -> fail ("unknown alarm consumer type: " <> Text.unpack other)
 
 instance ToJSON AlarmsConsumerConfig where
@@ -215,6 +233,18 @@ instance ToJSON AlarmsConsumerConfig where
     , ("bearerToken" .=)    <$> acwBearerToken
     , ("queueCapacity" .=)  <$> acwQueueCap
     , ("maxBackoffSecs" .=) <$> acwMaxBackoff
+    ]
+  -- Only the key's file path: the configuration is traced at startup.
+  toJSON AlarmsConsumerPagerDuty{..} = object $
+    [ "type"           .= ("pagerduty" :: Text)
+    , "name"           .= acpName
+    , "enabled"        .= acpEnabled
+    , "routingKeyFile" .= acpRoutingKeyFile
+    ] <> catMaybes
+    [ ("filter" .=)         <$> acpFilter
+    , ("url" .=)            <$> acpUrl
+    , ("queueCapacity" .=)  <$> acpQueueCap
+    , ("maxBackoffSecs" .=) <$> acpMaxBackoff
     ]
 
 -- | A producer credential: a bearer token (read once from @pcTokenFile@) that
@@ -549,6 +579,7 @@ wellFormed TracerConfig
   consumerName :: AlarmsConsumerConfig -> Text
   consumerName AlarmsConsumerLog{aclName}     = aclName
   consumerName AlarmsConsumerWebhook{acwName} = acwName
+  consumerName AlarmsConsumerPagerDuty{acpName} = acpName
 
   nullAddress :: Address -> Bool
   nullAddress (Net.LocalPipe address)       = null address
