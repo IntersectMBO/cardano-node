@@ -383,6 +383,11 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
                 ["Peras", "Vote", "Forging"]
     configureTracers configReflection trConfig [perasVoteForgingTr]
 
+    !leiosVotingTr  <-  mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Leios", "Voting"]
+    configureTracers configReflection trConfig [leiosVotingTr]
+
     pure $ Consensus.Tracers
       { Consensus.chainSyncClientTracer = mkTracer $
           traceWith chainSyncClientTr
@@ -447,12 +452,13 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
           traceWith perasCertInclusionTr
       , Consensus.perasVoteForgingTracer = mkTracer $
           traceWith perasVoteForgingTr
-      -- Leios is not traced yet.
+      -- Leios is not traced yet, but for voting.
       , Consensus.leiosFetchClientTracer = nullTracer
       , Consensus.leiosFetchServerTracer = nullTracer
       , Consensus.leiosDbTracer = nullTracer
       , Consensus.leiosVoteStateTracer = nullTracer
-      , Consensus.leiosVotingTracer = nullTracer
+      , Consensus.leiosVotingTracer = mkTracer $
+          traceWith leiosVotingTr
       }
 
 mkNodeToClientTracers :: forall blk.
