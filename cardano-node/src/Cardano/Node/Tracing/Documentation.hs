@@ -59,6 +59,7 @@ import           Ouroboros.Consensus.Cardano.Block
 import           Ouroboros.Consensus.Genesis.Governor (TraceGDDEvent (..))
 import           Ouroboros.Consensus.Ledger.Query (Query)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, GenTxId)
+import           Ouroboros.Consensus.Leios.Voting (TraceLeiosVoting)
 import           Ouroboros.Consensus.Mempool (TraceEventMempool (..))
 import           Ouroboros.Consensus.MiniProtocol.BlockFetch.Server
                    (TraceBlockFetchServerEvent (..))
@@ -538,6 +539,13 @@ docTracersFirstPhase condConfigFileName = do
     perasVoteForgingTrDoc <- documentTracer (perasVoteForgingTr ::
       Logging.Trace IO (TracePerasVoteForgingEvent blk))
 
+    leiosVotingTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Leios", "Voting"]
+    configureTracers configReflection trConfig [leiosVotingTr]
+    leiosVotingTrDoc <- documentTracer (leiosVotingTr ::
+      Logging.Trace IO TraceLeiosVoting)
+
 -- Node to client
 
     keepAliveClientTr <- mkCardanoTracer
@@ -862,6 +870,8 @@ docTracersFirstPhase condConfigFileName = do
             <> perasVoteDiffusionTrDoc
             <> perasCertInclusionTrDoc
             <> perasVoteForgingTrDoc
+-- Leios
+            <> leiosVotingTrDoc
 -- NodeToClient
             <> keepAliveClientTrDoc
             <> chainSyncTrDoc
