@@ -1,5 +1,9 @@
 # Revision history for locli
 
+## Unreleased
+
+* New CLI command `list-interpreted-namespaces`: print the namespaces locli interprets, one per line.
+
 ## 3.0 -- Nov 2026
 
 * This version fully drops support for parsing legacy tracing / `iohk-monitoring-framework` generated log objects.
