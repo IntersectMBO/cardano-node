@@ -131,7 +131,7 @@ profilesEmpty = map baseNoDataset
   ]
   ++
   ------------------------------------------------------------------------------
-  -- ci-test: FixedLoaded and "--shutdown-on-block-synced 3" with 2 nodes.
+  -- ci-test: FixedLoaded and "--shutdown-on-block-synced 8" with 2 nodes.
   ------------------------------------------------------------------------------
   let ciTest whichGenesis =
           P.empty & V.datasetEmpty . whichGenesis . ciTestDuration
@@ -161,7 +161,7 @@ profilesEmpty = map baseNoDataset
   ]
   ++
   ------------------------------------------------------------------------------
-  -- ci-test-hydra: FixedLoaded and "--shutdown-on-block-synced 3" with 2 nodes.
+  -- ci-test-hydra: FixedLoaded and "--shutdown-on-block-synced 8" with 2 nodes.
   ------------------------------------------------------------------------------
   let ciTestHydra =
           P.empty & V.datasetEmpty . genesis . ciTestDuration
