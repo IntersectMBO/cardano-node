@@ -7,9 +7,6 @@ export LANG=C.UTF-8
 
 global_basedir=${global_basedir:-$(realpath "$(dirname "$0")")}
 
-# By default the new genesis creation is disabled
-: "${WB_MODULAR_GENESIS:=0}"
-
 # Separate dataset and protocols caching using create-testnet-data
 : "${WB_GENESIS_RIPPER:=0}"
 
@@ -27,11 +24,8 @@ global_basedir=${global_basedir:-$(realpath "$(dirname "$0")")}
 . "$global_basedir"/profile/profile.sh
 . "$global_basedir"/genesis/genesis.sh
 . "$global_basedir"/genesis/genesis-jq.sh
-. "$global_basedir"/genesis/genesis-modular.sh
 . "$global_basedir"/genesis/genesis-ripper.sh
 . "$global_basedir"/topology/topology.sh
-
-. "$global_basedir"/evaluate/evaluate.sh
 
 . "$global_basedir"/backend/backend.sh
 . "$global_basedir"/backend/nomad.sh
@@ -55,12 +49,10 @@ usage_main() {
     $(red genesis)      ($(red g))      Genesis
     $(red nomad)        ($(red n))      Nomad and Vault
     $(red topology)     ($(red t))      Topology generation
-    $(red evaluate)     ($(red e))      Evaluate workbench module-based configuration
 
     $(white wb) $(blue options):
 
     $(helpopt --trace / --debug)        Enable workbench tracing (for error reports) ('set -x')
-    $(helpopt --enable-modular-genesis) Enable NixOS modules based genesis configuration
     $(helpopt --help)                   This short help
     $(helpopt --help-full / --aliases)  Extended help (extra ops & subop aliases)
 EOF
@@ -353,7 +345,6 @@ while test $# -gt 0
 do case "$1" in
        --nomad      | --backend-nomad )      export WB_BACKEND_NAME=nomad      ;;
        --supervisor | --backend-supervisor ) export WB_BACKEND_NAME=supervisor ;;
-       --enable-modular-genesis )            export WB_MODULAR_GENESIS=1  ;;
 
        --cls )                          echo -en "\ec">&2;;
        --verbose | -v )                 export verbose=t;;
@@ -386,7 +377,6 @@ main() {
         run          | r )        run                 "$@";;
         analyse      | a )        analyse             "$@";;
         publish      | u )        publish             "$@";;
-        evaluate     | e )        evaluate            "$@";;
 
         ## Public, internals-y:
         chaindb      | c )        chaindb             "$@";;
