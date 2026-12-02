@@ -12,6 +12,7 @@ import Data.ByteString.Lazy.Char8       qualified as LBS
 import Data.Map                         qualified as Map
 import Data.Text                        (pack)
 import Data.Text                        qualified as T
+import Data.Text.Short                  qualified as ShortText (toText)
 import Data.Text.Lazy                   qualified as LT
 import Data.Time.Clock
 import Data.Tuple.Extra                 (both)
@@ -52,6 +53,7 @@ data ChainCommand
 
   |        DumpLogObjects
   |             PrepareDB   String [TextInputFile] SqliteOutputFile
+  | ListInterpretedNamespaces
   |               UnlogDB   (JsonInputFile (RunLogs ()))
   |          DumpTraceFreqs
 
@@ -124,6 +126,8 @@ parseChainCommand =
        <$> optString                  "mach"            "host's machine name"
        <*> some (optTextInputFile     "log"             "[MULTI] host log file(s)")
        <*> optSqliteOutputFile        "db"              "DB output file")
+   , op "list-interpreted-namespaces" "Print the namespaces locli interprets, one per line"
+     (ListInterpretedNamespaces & pure)
    , op "dump-logobjects" "Dump lifted log object streams, alongside input files"
      (DumpLogObjects & pure)
    , op "dump-tracefreqs" "Dump host trace frequencies to JSON"
@@ -444,6 +448,11 @@ runChainCommand s
     progress "prepare-db" (Q $ printf "preparing DB %s from '%s' logs" (unSqliteOutputFile outFile) machName)
     prepareDB machName (map unTextInputFile inFiles) (unSqliteOutputFile outFile)
       & firstExceptT (CommandError c . pack)
+    pure s
+
+runChainCommand s
+  ListInterpretedNamespaces = do
+    liftIO $ mapM_ (putStrLn . ShortText.toText) logObjectStreamInterpreterKeys
     pure s
 
 runChainCommand s@State{sRun=Just run, sRunLogs=Just (rlLogs -> objs)}
