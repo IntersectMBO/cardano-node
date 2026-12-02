@@ -13,6 +13,7 @@ module Cardano.Benchmarking.Profile.Vocabulary (
 , genesisVariantLeios
 , genesisVariantLatest
 , genesisVariantPreVoltaire, genesisVariantVoltaire, genesisVariantVoltaire64k
+, genesisVariantVanRossem, genesisVariantVanRossem64k
 
 , fundsDefault, fundsDouble, fundsVoting, fundsQuadruple
 
@@ -120,6 +121,14 @@ genesisVariantVoltaire = P.pparamsEpoch 537
 -- `genesisVariantVoltaire` with a reduced 64k block size (the "blocksize64k" overlay).
 genesisVariantVoltaire64k :: Types.Profile -> Types.Profile
 genesisVariantVoltaire64k = genesisVariantVoltaire . P.blocksize64k
+
+-- First protocol version 11 epoch (Van Rossem) in data/genesis/epoch-timeline.json.
+genesisVariantVanRossem :: Types.Profile -> Types.Profile
+genesisVariantVanRossem = P.pparamsEpoch 638
+
+-- `genesisVariantVanRossem` with a reduced 64k block size (the "blocksize64k" overlay).
+genesisVariantVanRossem64k :: Types.Profile -> Types.Profile
+genesisVariantVanRossem64k = genesisVariantVanRossem . P.blocksize64k
 
 -- Definition vocabulary: funds.
 --------------------------------

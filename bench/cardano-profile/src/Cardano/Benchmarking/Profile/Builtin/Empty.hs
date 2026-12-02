@@ -46,12 +46,15 @@ baseNoDataset =
   . P.initCooldown 5
   . P.analysisStandard
 
+-- Every profile here uses `genesis` or `genesisV12`, which differ only in what
+-- deriving a run's genesis from a cache entry patches (protocol version,
+-- Dijkstra): the cache key doesn't cover the other genesis fields.
 -- TODO: Move to `base`?
 genesis :: Types.Profile -> Types.Profile
-genesis = V.genesisVariantVoltaire64k
+genesis = V.genesisVariantVanRossem64k
 
 genesisV12 :: Types.Profile -> Types.Profile
-genesisV12 = P.v12Preview . P.v11Preview . V.genesisVariantVoltaire64k
+genesisV12 = P.v12Preview . genesis
 
 --------------------------------------------------------------------------------
 
@@ -161,12 +164,11 @@ profilesEmpty = map baseNoDataset
   -- ci-test-hydra: FixedLoaded and "--shutdown-on-block-synced 3" with 2 nodes.
   ------------------------------------------------------------------------------
   let ciTestHydra =
-          P.empty & V.datasetEmpty . V.genesisVariantPreVoltaire . ciTestDuration
+          P.empty & V.datasetEmpty . genesis . ciTestDuration
         . P.uniCircle . V.hosts 2 . P.loopback
         . P.analysisSizeSmall
   in [
-     -- intricacies of fee calculation..., default fee works for ci-test-plutus and ci-bench-plutus
-    ciTestHydra & P.name "ci-test-hydra" . P.txFeeOverwrite 1380000 . V.plutusLoop . P.traceForwardingOn  . P.blocksize64k
+    ciTestHydra & P.name "ci-test-hydra" . V.plutusLoop . P.traceForwardingOn
   ]
   ++
   ------------------------------------------------------------------------------
@@ -197,11 +199,9 @@ profilesEmpty = map baseNoDataset
         -- TODO: The only one without 0 delegators.
         --       Fix and remove `baseNoDataset` (Same `base` for all).
         . P.utxo 0 . P.delegators 6 . P.dreps 0
-      value  = noCliStop & V.genesisVariantVoltaire64k
-      -- TODO: "fast-plutus" and "ci-test-plutus" use the value `genesis` variant, not `genesisVariantPreVoltaire`.
-      plutus = noCliStop & V.genesisVariantPreVoltaire
-      -- intricacies of fee calculation..., default fee works for ci-test-plutus and ci-bench-plutus
-      loop    = P.txFeeOverwrite 1380000 . V.plutusLoop
+      value  = noCliStop & genesis
+      plutus = noCliStop & genesis
+      loop    = V.plutusLoop
       ecdsa   = V.plutusSaturation . V.plutusTypeECDSA
       schnorr = V.plutusSaturation . V.plutusTypeSchnorr
   in [
