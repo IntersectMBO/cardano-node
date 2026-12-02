@@ -268,8 +268,7 @@ with pkgs.lib; let
           profile.node.verbatim);
 
       extraArgs =
-        ["+RTS" "-scardano-node.gcstats" "-RTS"]
-        ++ optionals (nodeSpec.shutdown_on_block_synced != null) [
+        optionals (nodeSpec.shutdown_on_block_synced != null) [
           "--shutdown-on-block-synced"
           (toString nodeSpec.shutdown_on_block_synced)
         ]
