@@ -4,7 +4,9 @@
 -- | Check namespace consistencies agains configurations
 module Test.Cardano.Tracing.NewTracing.Consistency (tests) where
 
-import           Cardano.Node.Tracing.Consistency (DocTracer, checkNodeTraceConfigurationWith, getAllNamespaces)
+import           Cardano.Node.Tracing.Consistency (DocTracer, checkNodeTraceConfiguration',
+                   checkNodeTraceConfigurationWith, getAllNamespaces)
+import           Cardano.Node.Tracing.DefaultTraceConfig (defaultCardanoConfig)
 import           Cardano.Node.Tracing.Documentation (docTracersFirstPhase)
 
 import           Cardano.Logging.DocuGenerator (docuResultsToNamespaces)
@@ -51,6 +53,9 @@ tests = do
             ]
         <> [ ( PropertyName "namespace inventory matches documented tracers"
              , prop_namespaceInventory docTracer
+             )
+           , ( PropertyName "built-in default trace options are consistent"
+             , prop_defaultTraceConfig
              )
            ]
   where
@@ -147,6 +152,15 @@ prop_namespaceInventory docTracer =
     staleEntries :: [Text] -> [Text] -> [Text]
     staleEntries allowed diffs =
       Prelude.filter (\prefix -> not (Prelude.any (covers prefix) diffs)) allowed
+
+-- | The built-in default trace configuration is a fallback for node configs
+-- without trace options. It must never cause a trace consistency warning at
+-- startup, so it is checked with the node's startup check
+-- ('checkNodeTraceConfiguration'').
+prop_defaultTraceConfig :: Property
+prop_defaultTraceConfig =
+  H.withTests 1 $ H.withShrinks 0 $ H.property $
+    checkNodeTraceConfiguration' defaultCardanoConfig H.=== []
 
 data SubdirSelection =
     InternalSubdir  FilePath
