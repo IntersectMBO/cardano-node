@@ -241,40 +241,8 @@ let
         echo "workbench-test:  completed run $run"
         ''
       ;
-      # Analyze the run.
-      trace = false;
-      analysis = pkgs.runCommand "workbench-run-analysis-${profileName}"
-        { requiredSystemFeatures = [ "benchmark" ];
-          nativeBuildInputs = workbench-deps-hydra;
-        }
-        ''
-        echo "analysing run:  ${run}"
-
-        ln -s ${run} $out/run
-
-        cmd=(
-            wb
-            ${pkgs.lib.optionalString trace "--trace"}
-            analyse
-            # --filters size-full
-            --outdir  $out
-            standard
-            ${run}
-            )
-        echo "''${cmd[*]}" > $out/wb-analyse.sh
-
-        ''${cmd[@]} 2>&1 |
-            tee $out/wb-analyse.log
-
-        cd $out
-        for x in $(ls *.json *.typ *.txt | grep -v 'flt\.json$')
-        do echo "report $x $out $x" >> $out/nix-support/hydra-build-products
-        done
-        EOF
-        ''
-      ;
     in
-      run // {inherit analysis;}
+      run
   ;
 
 in
