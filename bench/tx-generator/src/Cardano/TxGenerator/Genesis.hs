@@ -22,8 +22,8 @@ module Cardano.TxGenerator.Genesis
 where
 
 import           Cardano.Api hiding (ShelleyGenesis)
-import           Cardano.Api.Compatible (CompatibleTxBodyContent (..), CompatibleTxError,
-                   createCompatibleTx, defaultCompatibleTxBodyContent)
+import           Cardano.Api.Compatible (CompatibleTxBodyContent (..), createCompatibleTx,
+                   defaultCompatibleTxBodyContent)
 import qualified Cardano.Api.Compatible as Compatible (addWitnesses)
 import qualified Cardano.Api.Experimental as Exp
 import qualified Cardano.Api.Experimental.Tx as Exp
@@ -194,7 +194,7 @@ mkGenesisTransaction sbe key ttl fee txins txouts =
           , compatibleTxValidityUpperBound = Just ttl
           }
     unsignedTx@(ShelleyTx _ unsignedLedgerTx) <-
-      first (\err -> TxGenError $ "mkGenesisTransaction: " ++ show (err :: CompatibleTxError)) $
+      first ApiError $
         createCompatibleTx sbe bodyContent
     let ledgerBody = unsignedLedgerTx ^. L.bodyTxL
         witVKey = makeShelleyKeyWitness' sbe ledgerBody (WitnessGenesisUTxOKey key)

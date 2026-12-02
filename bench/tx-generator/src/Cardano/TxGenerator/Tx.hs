@@ -9,8 +9,8 @@ module  Cardano.TxGenerator.Tx
         where
 
 import           Cardano.Api hiding (txId)
-import           Cardano.Api.Compatible (CompatibleTxBodyContent (..), CompatibleTxError,
-                   createCompatibleTx, defaultCompatibleTxBodyContent)
+import           Cardano.Api.Compatible (CompatibleTxBodyContent (..), createCompatibleTx,
+                   defaultCompatibleTxBodyContent)
 import qualified Cardano.Api.Compatible as Compatible (addWitnesses)
 import qualified Cardano.Api.Experimental as Exp
 import qualified Cardano.Api.Experimental.Tx as Exp
@@ -53,7 +53,7 @@ genTx ledgerParameters (collateralIns, collFunds) fee metadata inFunds outputs =
           , compatibleTxMetadata = metadata
           }
     unsignedTx@(ShelleyTx _ unsignedLedgerTx) <-
-      first (\err -> TxGenError $ "genTx: " ++ show (err :: CompatibleTxError)) $
+      first ApiError $
         createCompatibleTx sbe bodyContent
     let ledgerBody = unsignedLedgerTx ^. L.bodyTxL
         witVKeys = [ makeShelleyKeyWitness' sbe ledgerBody (WitnessPaymentKey key)

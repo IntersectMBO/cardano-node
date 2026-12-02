@@ -20,7 +20,6 @@ module Cardano.TxGenerator.Setup.Plutus
 
 import           Data.Bifunctor
 import           Data.ByteString.Short (ShortByteString, fromShort)
-import           Data.Functor (void)
 import           Data.Int (Int64)
 import           Data.Map.Strict as Map (lookup)
 
@@ -93,17 +92,13 @@ readPlutusScript (Right fp)
 -- | 'toAnyPlutusScript' decodes a 'ScriptInAnyLang' (as returned by 'readPlutusScript')
 -- into the ledger-side runnable representation needed to build a script witness.
 -- Fails for: a non-Plutus script; a Plutus language unsupported in this era
--- (V1 needs Alonzo onwards, V2 needs Babbage onwards, checked via
--- 'scriptLanguageSupportedInEra' - the same check
--- 'Cardano.TxGenerator.UTxO.mkUTxOScript' uses); or a binary payload that
--- fails to decode against the era's protocol version.
+-- (V1 needs Alonzo onwards, V2 needs Babbage onwards, checked by
+-- 'decodeAnyPlutusScript'); or a binary payload that fails to decode against
+-- the era's protocol version.
 toAnyPlutusScript :: forall era. ShelleyBasedEra era -> ScriptInAnyLang -> Either TxGenError (AnyPlutusScript (ShelleyLedgerEra era))
 toAnyPlutusScript sbe script
   = case script of
-      ScriptInAnyLang lang (PlutusScript version (PlutusScriptSerialised sbs)) -> do
-        void $
-          scriptLanguageSupportedInEra sbe lang
-            ?! TxGenError ("toAnyPlutusScript: " ++ show lang ++ " is not supported in " ++ show sbe)
+      ScriptInAnyLang _ (PlutusScript version (PlutusScriptSerialised sbs)) -> do
         let slang = toPlutusSLanguage version
         shelleyBasedEraConstraints sbe $
           decodeAnyPlutusScript @(ShelleyLedgerEra era) @era (fromShort sbs)
