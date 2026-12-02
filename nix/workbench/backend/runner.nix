@@ -164,6 +164,9 @@ let
             ++
             [ zstd ]
             ++
+            # `wb trace check-namespaces` (pre-run, in `wb start`).
+            [ haskellProject.exes.cardano-node ]
+            ++
             backend.extraShellPkgs
           ;
         }
@@ -232,6 +235,7 @@ let
         cat > $out/nix-support/hydra-build-products <<EOF
         report workbench-log   $out wb-start.log
         report meta            $out meta.json
+        report trace-check     $out trace-check.txt
         ${pkgs.lib.concatStringsSep "\n"
           (map nodeBuildProduct (__attrNames profileBundle.node-specs.value))}
         report archive-tar-zst $out archive.tar.zst

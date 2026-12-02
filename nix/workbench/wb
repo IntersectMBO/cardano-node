@@ -19,6 +19,7 @@ global_basedir=${global_basedir:-$(realpath "$(dirname "$0")")}
 . "$global_basedir"/publish.sh
 . "$global_basedir"/run.sh
 . "$global_basedir"/scenario.sh
+. "$global_basedir"/trace.sh
 
 . "$global_basedir"/analyse/analyse.sh
 . "$global_basedir"/profile/profile.sh
@@ -49,6 +50,7 @@ usage_main() {
     $(red genesis)      ($(red g))      Genesis
     $(red nomad)        ($(red n))      Nomad and Vault
     $(red topology)     ($(red t))      Topology generation
+    $(red trace)        ($(red tr))     Trace namespaces of the shell's build
 
     $(white wb) $(blue options):
 
@@ -295,6 +297,19 @@ start() {
        current_run_path=$(run current-path)
        mkdir -p "$current_run_path"
 
+       ## Trace namespace check: a report, never a reason to stop the run.
+       ## A separate wb process keeps errexit in effect inside the check.
+       local trace_check_status=0
+       "$global_basedir"/wb trace check-namespaces          \
+           --profile-data "$current_run_path"/profile        \
+           --report       "$current_run_path"/trace-check.txt \
+           || trace_check_status=$?
+       case $trace_check_status in
+           0 ) ;;
+           1 ) progress "run | trace" "check-namespaces: verdict FAIL; the run continues";;
+           * ) progress "run | trace" "check-namespaces: could not run (exit status $trace_check_status); the run continues";;
+       esac
+
        if test -n "$dump_generator_args"
        then echo "$dump_generator_args" > "$current_run_path"/generator/extra-args.env
        fi
@@ -385,6 +400,7 @@ main() {
         manifest     | m )        manifest            "$@";;
         nomad        | n )        wb_nomad            "$@";;
         topology     | topo | t ) topology            "$@";;
+        trace        | tr )       trace               "$@";;
 
         ## 'profile' aliases:
           profile-names                 | names           | lsp           \
