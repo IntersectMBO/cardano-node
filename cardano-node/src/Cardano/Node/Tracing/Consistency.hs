@@ -48,6 +48,7 @@ import           Ouroboros.Consensus.Cardano.Block
 import           Ouroboros.Consensus.Genesis.Governor (TraceGDDEvent (..))
 import           Ouroboros.Consensus.Ledger.Query (Query)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, GenTxId)
+import           Ouroboros.Consensus.Leios.Voting (TraceLeiosVoting)
 import           Ouroboros.Consensus.Mempool (TraceEventMempool (..))
 import           Ouroboros.Consensus.MiniProtocol.BlockFetch.Server
                    (TraceBlockFetchServerEvent (..))
@@ -239,6 +240,8 @@ getAllNamespaces =
                         (allNamespaces :: [Namespace (TracePerasCertInclusionEvent blk)])
         perasVoteForgingNS = map (nsGetTuple . nsReplacePrefix ["Peras", "Vote", "Forging"])
                         (allNamespaces :: [Namespace (TracePerasVoteForgingEvent blk)])
+        leiosVotingNS = map (nsGetTuple . nsReplacePrefix ["Leios", "Voting"])
+                        (allNamespaces :: [Namespace TraceLeiosVoting])
         localTxSubmissionServerNS = map (nsGetTuple . nsReplacePrefix
                                             ["TxSubmission", "LocalServer"])
                         (allNamespaces :: [Namespace
@@ -488,6 +491,8 @@ getAllNamespaces =
             <> perasVoteDiffusionNS
             <> perasCertInclusionNS
             <> perasVoteForgingNS
+-- Leios
+            <> leiosVotingNS
 -- NodeToClient
             <> keepAliveClientNS
             <> chainSyncNS
