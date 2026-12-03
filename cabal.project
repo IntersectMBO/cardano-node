@@ -182,8 +182,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
-  tag: cf400247eedcc2d442e89bbdd48ac3e79c977f66
-  --sha256: sha256-9HjtBVNlczSURsnLJST8wdkYPCzD+sv9X9KRSwStJE4=
+  tag: fa5547e6f32509839e725f82f8b4e7edd0d1be63
+  --sha256: sha256-6rjExeivlXMjpSSlJkO7ZVU/PoKJdzbjP+51X2GgYvE=
   subdir:
     libs/cardano-data
     libs/cardano-ledger-api
@@ -220,15 +220,15 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: a65b396bd67e209edaad2ec874e13c6105da85fa
-  --sha256: sha256-PVcDwKzjc7vwlTOWjQtwkwJ3H3/HvDlDoOLPNDoWjYw=
+  tag: 34a515b82439260f08513b6a4655a32e0caf634b
+  --sha256: sha256-tK5FkvTLq9gtcQpeykf5r+IX28E11AjAg00WT5MQeJc=
 
 -- cardano-api leios-main
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: 7497a2692b7008a55135be4ab8319b959711e6cf
-  --sha256: sha256-v0u1n0crYPtHECAbkEL73cp9BjiGDpIdHIde7YVncqE=
+  tag: 7a59ea75f084528c73b54e7328043efe9f979392
+  --sha256: sha256-O+8eoi+F3huRDUHUKG0wXanrYlh+kPPiiIsUrabp5bI=
   subdir:
     cardano-api
     cardano-rpc
@@ -237,8 +237,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: 6d7f97a685352cd4cce16da7641a41305a7efeb8
-  --sha256: sha256-tkQIMqUI801DGusEiXtLlMlDWYhMo89TV3LEpUp0cSU=
+  tag: f03d70039090d2d06b419736af6dbb24b16193dd
+  --sha256: sha256-q5z9May1JXj+jLUaIv6MQhCID8sHTmh5E4cN/uNgB10=
   subdir:
     cardano-cli
 
