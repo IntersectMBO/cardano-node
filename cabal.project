@@ -150,14 +150,38 @@ if impl(ghc >= 9.14)
 -- Do NOT add more source-repository-package stanzas here unless they are strictly
 -- temporary! Please read the section in CONTRIBUTING about updating dependencies.
 
--- TEMP: ouroboros-consensus ch1bo/leios-voting, which takes the BLS keys in the
--- leader credentials, on cardano-ledger#6304, and forks of cardano-api and
--- cardano-cli master following them. Drop once released.
+-- The leios-main branches: Leios on main, see the ouroboros-leios CHANGELOG.
+
+-- cardano-base leios-main: master with #707
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-base
+  tag: 3446787a29853c81fab4ae85e24d4beb71607aae
+  --sha256: sha256-SBVaQNv9rX08eLQcKyycTekDHs1OqNgQp+u63VQd+K0=
+  subdir:
+    cardano-base
+    cardano-binary
+    cardano-crypto-class
+    cardano-crypto-leios
+    cardano-crypto-praos
+    cardano-slotting
+    cardano-strict-containers
+
+-- cardano-keys leios-main: master with #14
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-keys
+  tag: 6100179aa4851f5a602bfba540fb129766316d07
+  --sha256: sha256-Kk/YYR7WG4jbubJOimkR1id5gsMz4Uih6zjy19fn36s=
+  subdir:
+    cardano-keys
+
+-- cardano-ledger leios-main: master with #6304, #6290 and #6226
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
-  tag: 16f321e871ca1b640f67374a737f9efdfff602f4
-  --sha256: sha256-MztVFBSR5ZNY/7Ikal1Fli9keu1dvKrc9AhcEFVjGJk=
+  tag: cf400247eedcc2d442e89bbdd48ac3e79c977f66
+  --sha256: sha256-9HjtBVNlczSURsnLJST8wdkYPCzD+sv9X9KRSwStJE4=
   subdir:
     libs/cardano-data
     libs/cardano-ledger-api
@@ -179,27 +203,47 @@ source-repository-package
     eras/conway/impl
     eras/dijkstra/impl
 
+-- ouroboros-network leios-main: main with the egress scheduler and the bounded sweep
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-network
+  tag: 7732e7ec55aebe14248b4958fd58050a7d723d71
+  --sha256: sha256-cPrAnoLH9AQ8ZJxCjnnsLFxGM61LYL58Ax/vPCvP9Cc=
+  subdir:
+    network-mux
+    ouroboros-network
+    cardano-diffusion
+
+-- ouroboros-consensus leios-main
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 4c5fba79b5226894022f1173fd49507c6dcc9e22
-  --sha256: sha256-92Rq+JJahAW3i7BCZF7YNeViLc9eU2E+QOrv72yLCLE=
+  tag: a65b396bd67e209edaad2ec874e13c6105da85fa
+  --sha256: sha256-PVcDwKzjc7vwlTOWjQtwkwJ3H3/HvDlDoOLPNDoWjYw=
 
+-- cardano-api leios-main
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: 888ba8ebc5f0d84fbc739cb0e07910a86dbc9f15
-  --sha256: sha256-3VW8xzFheI8udh2AT1ymmXLoGVGB92c3ECTakBcbu/w=
+  tag: 3f505f1b3b13c80304a2ef6cfd8c90ba2a7f88ff
+  --sha256: sha256-tGJCLjAOEotUk/C9y0+LB92OoQlbRg6qvCDdoUy0ZAo=
   subdir:
     cardano-api
+    cardano-rpc
 
+-- cardano-cli leios-main
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: 87fc150fe443250fb9ef6d1ebbf84bb6d40205cf
-  --sha256: sha256-JbapqTqtfoOzQq0gIFWGeyi2SO9ex0LwkL97KhVGxsE=
+  tag: 0ebce25de26b89b2dd2f18a02ceec6065058c2e4
+  --sha256: sha256-lyZQT+TLcQT0FDcMzByK1tJ1bNMV9lse7DPjkDpTuWI=
   subdir:
     cardano-cli
+
+allow-newer:
+    , cardano-config:cardano-crypto-class
+    , cardano-keys:*
+    , kes-agent:cardano-crypto-class
 
 allow-newer:
     , cardano-config:cardano-ledger-alonzo
@@ -210,11 +254,6 @@ allow-newer:
 
 allow-older: *:ouroboros-consensus
 
-allow-newer:
-    , cardano-keys:cardano-ledger-core
-    , cardano-keys:cardano-ledger-shelley
-    , cardano-keys:cardano-protocol
-
 -- cardano-api and cardano-cli bound the ledger below master.
 allow-newer:
     , cardano-api:*
@@ -222,3 +261,7 @@ allow-newer:
     , cardano-rpc:*
     , cardano-node:*
     , cardano-config:*
+    , tx-generator:*
+    , plutus-scripts-bench:*
+    , cardano-testnet:*
+    , cardano-submit-api:*
