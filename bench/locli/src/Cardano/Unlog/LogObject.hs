@@ -297,6 +297,28 @@ interpreters = Map.fromList
             <*> ((v .: "blockSize") <&> SJust)
             <*> pure 1
 
+  -- A host can also reach a block by switching forks, and ChainDB then logs SwitchedToAFork
+  -- INSTEAD of AddedToCurrentChain: that block gets no adoption record on that host at all.
+  -- Both payloads carry the adopted tip the same way, as "<hash>@<slot>" in newtip, so the
+  -- same log object serves. Without this entry a block adopted through a switch reads as
+  -- never adopted, which is what let BMinimumAdoptions silently drop contested blocks, and
+  -- what left a forger that adopted its own block through a switch with no adoption time.
+  , (,) "ChainDB.AddBlockEvent.SwitchedToAFork" $
+    \v -> LOBlockAddedToCurrentChain
+            <$> ((v .: "newtip")     <&> hashFromPoint)
+            <*> pure SNothing
+            -- How many blocks the switch processed, which is what BUnitaryChainDelta and
+            -- isValidBlockObservation ask about. The trace carries the two tips, not the
+            -- fork point, so this is exact for a one-block rollback -- equal block numbers
+            -- mean one block replaced one block -- and a lower bound for deeper ones: a
+            -- switch that replaces k blocks with k, k > 1, still reads as one. Making it
+            -- exact needs the new suffix's length in the trace.
+            <*> (do new <- (v .:? "newSuffixSelectView" :: Parser (Maybe Object))
+                            >>= maybe (pure 0) (.: "blockNo")
+                    old <- (v .:? "oldSuffixSelectView" :: Parser (Maybe Object))
+                            >>= maybe (pure 0) (.: "blockNo")
+                    pure (max 1 (new - old + 1)))
+
   -- Ledger related:
   , (,) "ChainDB.LedgerEvent.Snapshot.TookSnapshot" $
     \v -> do

@@ -1,5 +1,16 @@
 # Revision history for locli
 
+## Unreleased
+
+* Adoption is now also read from `ChainDB.AddBlockEvent.SwitchedToAFork`, not only
+  from `AddedToCurrentChain`. A host that reaches a block by switching forks logs
+  the former and nothing else, so such a block used to read as never adopted
+  there: it lost its peer adoption times, and a forger that adopted its own block
+  through a switch lost its own. `BMinimumAdoptions` counts adoption records, so
+  this also removed contested blocks from any population that uses it.
+* `BMinimumAdoptions` now says in its haddock what it counts, and what it does and 
+  does not imply about forks.
+
 ## 3.0 -- Nov 2026
 
 * This version fully drops support for parsing legacy tracing / `iohk-monitoring-framework` generated log objects.

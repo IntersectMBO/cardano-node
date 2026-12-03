@@ -36,7 +36,19 @@ data BlockCond
   | BFullnessLEq           Double -- ^ Block fullness is below fraction.
   | BSizeGEq               Word64
   | BSizeLEq               Word64
-  | BMinimumAdoptions      Word64 -- ^ At least this many adoptions
+    -- | At least this many of the block's PEER observations carry an adoption.
+    --   The forger's own record is not one of them, so on a 51-pool cluster 50
+    --   means every peer. This is a completeness condition on the observation
+    --   set, which the propagation tables need: they quote cluster percentiles
+    --   out to cdf1.00, the last host to see the block, and a block only half
+    --   the cluster recorded has no such percentile. It says nothing about how
+    --   long adoption took, and nothing directly about forks; for a block
+    --   processed on its own see 'BUnitaryChainDelta'. It does bear on forks
+    --   indirectly: a block that lost a height race is adopted late and
+    --   through a fork switch, so a strict value here thins out contested
+    --   blocks. On the 2026-10-17 51-pool Leios run, 50 kept 2,223 of the
+    --   window's 2,307 chain blocks.
+  | BMinimumAdoptions      Word64
   | BNonNegatives                 -- ^ Non-negative timings only
 
     -- Leios. An endorser block's whole life spans ONE chain edge: block N
