@@ -47,6 +47,7 @@ packages:
   bench/tx-generator
   bench/tx-centrifuge
   bench/tx-firehose
+  bench/mempool-monitor
   bench/cardano-timeseries-io
   bench/trace-schemas/scripts/schema-gen
   trace-forward
