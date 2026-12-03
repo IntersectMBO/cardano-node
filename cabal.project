@@ -14,7 +14,7 @@ repository cardano-haskell-packages
 -- you need to run if you change them
 index-state:
   , hackage.haskell.org 2026-09-29T11:48:37Z
-  , cardano-haskell-packages 2026-11-18T19:33:14Z
+  , cardano-haskell-packages 2026-12-01T19:19:30Z
 
 constraints:
   -- haskell.nix patch does not work for 1.6.8
@@ -227,8 +227,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: 3f505f1b3b13c80304a2ef6cfd8c90ba2a7f88ff
-  --sha256: sha256-tGJCLjAOEotUk/C9y0+LB92OoQlbRg6qvCDdoUy0ZAo=
+  tag: 7497a2692b7008a55135be4ab8319b959711e6cf
+  --sha256: sha256-v0u1n0crYPtHECAbkEL73cp9BjiGDpIdHIde7YVncqE=
   subdir:
     cardano-api
     cardano-rpc
@@ -237,8 +237,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: 0ebce25de26b89b2dd2f18a02ceec6065058c2e4
-  --sha256: sha256-lyZQT+TLcQT0FDcMzByK1tJ1bNMV9lse7DPjkDpTuWI=
+  tag: 6d7f97a685352cd4cce16da7641a41305a7efeb8
+  --sha256: sha256-tkQIMqUI801DGusEiXtLlMlDWYhMo89TV3LEpUp0cSU=
   subdir:
     cardano-cli
 
