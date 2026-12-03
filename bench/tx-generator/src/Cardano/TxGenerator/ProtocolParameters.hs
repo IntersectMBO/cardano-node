@@ -48,9 +48,6 @@ import qualified Cardano.Ledger.Babbage.Core as Ledger
 import qualified Cardano.Ledger.BaseTypes as Ledger
 import qualified Cardano.Ledger.Coin as L
 import qualified Cardano.Ledger.Compactible as L
-import           Cardano.Ledger.Conway.PParams (ConwayEraPParams, ppMinFeeRefScriptCostPerByteL)
-import           Cardano.Ledger.Dijkstra.PParams (DijkstraEraPParams, ppRefScriptCostMultiplierL,
-                   ppRefScriptCostStrideL)
 import           Cardano.Ledger.BaseTypes.NonZero (nonZero, unNonZero)
 import qualified Cardano.Ledger.Plutus.Language as Plutus
 

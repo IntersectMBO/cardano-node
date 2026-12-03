@@ -155,4 +155,4 @@ txSizeInBytes :: forall era. IsShelleyBasedEra era =>
      Exp.SignedTx era
   -> Int
 txSizeInBytes tx@(Exp.SignedTx _)
-  = BS.length $ serialiseToRawBytes tx
+  = shelleyBasedEraConstraints (shelleyBasedEra @era) $ BS.length $ serialiseToRawBytes tx

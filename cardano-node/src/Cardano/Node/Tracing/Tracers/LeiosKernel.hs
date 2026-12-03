@@ -87,10 +87,13 @@ leiosKernelFromForge = \case
 
 leiosKernelFromVoting :: TraceLeiosVoting -> [LeiosKernelEvent]
 leiosKernelFromVoting = \case
-  TraceLeiosEbValidated point (MkValidationSummary reapplied applied) ->
+  TraceLeiosEbValidated point (MkValidationSummary reapplied applied) _duration ->
     [LeiosEbValidated point reapplied applied]
   TraceLeiosVoted point vote -> [LeiosVoted point vote]
   TraceLeiosNotVoted point reason -> [LeiosNotVoted point (Text.pack (show reason))]
+  -- Traced under Leios.Voting only.
+  TraceLeiosEbValidating{} -> []
+  TraceLeiosEbTxApplying{} -> []
 
 leiosKernelFromVoteState :: TraceLeiosVoteState -> [LeiosKernelEvent]
 leiosKernelFromVoteState = \case
