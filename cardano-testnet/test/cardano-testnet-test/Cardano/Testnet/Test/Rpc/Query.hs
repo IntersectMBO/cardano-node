@@ -17,8 +17,6 @@ import qualified Cardano.Api.Ledger as L
 import           Cardano.CLI.Type.Output (QueryTipLocalStateOutput (..))
 import qualified Cardano.Ledger.Api as L
 import qualified Cardano.Ledger.Binary.Version as L
-import qualified Cardano.Ledger.Conway.Core as L
-import qualified Cardano.Ledger.Conway.PParams as L
 import qualified Cardano.Rpc.Client as Rpc
 import qualified Cardano.Rpc.Proto.Api.UtxoRpc.Query as U5c
 import           Cardano.Rpc.Server.Internal.UtxoRpc.Query ()

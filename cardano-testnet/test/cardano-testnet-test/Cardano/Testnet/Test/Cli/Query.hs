@@ -198,6 +198,11 @@ hprop_cli_queries = integrationRetryWorkspace 2 "cli-queries" $ \tempAbsBasePath
       -- Already tested in TestQueryStakePoolsCmd and TestQueryStakeDistributionCmd
       pure ()
 
+    TestQueryLeiosCommitteeCmd ->
+      -- leios-committee
+      -- Leios is Dijkstra-only, which this testnet does not reach.
+      pure ()
+
     TestQueryStakeDistributionCmd ->
       -- stake-distribution
       do

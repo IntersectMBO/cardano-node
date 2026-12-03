@@ -308,4 +308,5 @@ benchmark tx-generator-bench
                         -fno-warn-missing-import-lists
                         -fno-warn-safe
                         -fno-warn-unsafe
+                        -Wno-all-missed-specialisations
                         -threaded -rtsopts "-with-rtsopts=-N -T"
