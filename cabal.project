@@ -263,6 +263,7 @@ allow-newer:
     , cardano-rpc:*
     , cardano-node:*
     , cardano-config:*
+    , cardano-node-chairman:*
     , tx-generator:*
     , plutus-scripts-bench:*
     , cardano-testnet:*
