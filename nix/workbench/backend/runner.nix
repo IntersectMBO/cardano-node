@@ -253,10 +253,10 @@ let
         then failed_checks+=("exit code check")
         fi
 
-        ## Chain check: blocks passing the fullness criterion of the profile's
-        ## block filter, and adoption of every block by all nodes, except
-        ## occasional slot battles.
-        if ! jq -r -s --argjson minFull 2 --argjson maxForks 1 \
+        ## Chain check: a block passing the fullness criteria of the profile's
+        ## block filter, and adoption by all nodes of every block without a
+        ## fork. Only conditions a healthy run never violates.
+        if ! jq -r -s --argjson minFull 1 \
                 -f ${../analyse/check-chain.jq} run/current/analysis/chain.json
         then echo "==========  analysis/chain.txt:"
              cat run/current/analysis/chain.txt || true
