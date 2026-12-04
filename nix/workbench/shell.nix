@@ -35,7 +35,6 @@ project.shellFor {
     progress "deployment name"         $WB_DEPLOYMENT_NAME
     progress "WB_SHELL_PROFILE_DATA="  $WB_SHELL_PROFILE_DATA
     progress "WB_BACKEND_DATA="        $WB_BACKEND_DATA
-    progress "WB_MODULAR_GENESIS="     $WB_MODULAR_GENESIS
     progress "WB_GENESIS_RIPPER="      $WB_GENESIS_RIPPER
 
     function parse_git_branch() {
@@ -110,6 +109,7 @@ project.shellFor {
        sqlite-interactive
        time
        tmux
+       typst
        util-linux
      ])
   ++ (with pkgs.haskellPackages; [
@@ -117,13 +117,6 @@ project.shellFor {
        graphmod
        profiterole
        weeder
-     ])
-  # Packages in need of a newer versions compared to flake's nixpkgs.
-  # Pinning "nixos-25.11" to avoid cache misses when entering the shell.
-  # To update use `curl -L https://channels.nixos.org/nixos-25.11/git-revision`
-  ++ (with (builtins.getFlake "github:NixOS/nixpkgs/999ca0e5484922624254294ea1adc2b90081579e").legacyPackages.${pkgs.stdenv.hostPlatform.system}; [
-       # Will be removed once nixpkgs is bumped to a suitable version.
-       typst
      ])
   ++
   ## Cabal run flag:

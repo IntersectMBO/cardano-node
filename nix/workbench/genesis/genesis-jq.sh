@@ -2,7 +2,7 @@
 # shellcheck disable=SC2154  # global_basedir is set externally by the sourcing script (wb)
 #
 # Legacy (jq-based) genesis backend.
-# Used when WB_MODULAR_GENESIS=0 and WB_GENESIS_RIPPER=0 (the defaults).
+# Used when WB_GENESIS_RIPPER=0 (the default).
 #
 # Implements the backend interface:
 #   profile-cache-key-input-jq, profile-cache-key-jq,
@@ -41,8 +41,8 @@ profile-cache-key-jq() {
 }
 
 # Cache hit iff the entry exists and its layout.version matches this format.
-# Resolves its own cache key from the profile (via the dispatcher, so the
-# modular backend's delegation still picks the modular key).
+# Resolves its own cache key from the profile via the dispatcher (presets
+# have their own key).
 genesis-cache-hit-jq() {
     local profile_json=${1:?}
     local genesis_cache_dir=${2:?}

@@ -38,7 +38,6 @@ let
                 analyse  = [".sh" ".json"];
                 backend  = [".sh"];
                 ede      = [".ede"];
-                evaluate = [".sh"];
                 genesis  = [""]; # All. Key files, jq files, plutus scripts, etc
                 profile  = [".sh" ".json"];
                 topology = [".sh"];

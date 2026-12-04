@@ -48,7 +48,6 @@ let
     export WB_BACKEND_NAME=${backendName}
     export WB_BACKEND_DATA=${backendDataDir}
     export WB_DEPLOYMENT_NAME=''${WB_DEPLOYMENT_NAME:-$(basename $(pwd))}
-    export WB_MODULAR_GENESIS=''${WB_MODULAR_GENESIS:-0}
     export WB_GENESIS_RIPPER=''${WB_GENESIS_RIPPER:-0}
     if test -z "$(git status --porcelain --untracked-files=no)"
     then export WB_GITREV="$(git rev-parse HEAD)"
@@ -165,6 +164,9 @@ let
             ++
             [ zstd ]
             ++
+            # `wb trace check-namespaces` (pre-run, in `wb start`).
+            [ haskellProject.exes.cardano-node ]
+            ++
             backend.extraShellPkgs
           ;
         }
@@ -221,6 +223,50 @@ let
              wb call fail "wb start failed"
         fi
 
+        ## Checks of the run's outcome; both run, then any failure fails the
+        ## derivation. A failed derivation keeps no outputs, so what they saw
+        ## goes to the build log first.
+        failed_checks=()
+
+        ## Exit codes of the run's processes, from the exit_code file the
+        ## supervisord wrapper writes: none = never started, empty = stopped by
+        ## the workbench, a number = exited by itself.
+        ## To be replaced by `wb run sanity-check`, still under development.
+        n_procs=0 n_stopped=0 n_zero=0 n_bad=0
+        for d in run/current/*/
+        do test -f "$d"start.sh || continue
+           p=$(basename "$d"); n_procs=$((n_procs + 1))
+           if ! test -f "$d"exit_code
+           then echo "exit code check: $p: never started (start.sh, no exit_code), expected started"
+                n_bad=$((n_bad + 1))
+           else code=$(tr -d '[:space:]' < "$d"exit_code)
+                case "$code" in
+                  "" ) n_stopped=$((n_stopped + 1));;
+                  0 )  n_zero=$((n_zero + 1));;
+                  * )  echo "exit code check: $p: exited with code $code, expected stopped by the workbench or exit code 0"
+                       n_bad=$((n_bad + 1));;
+                esac
+           fi
+        done
+        echo "exit code check: $n_procs processes, $n_zero exited with code 0, $n_stopped stopped by the workbench, $n_bad other"
+        if test $n_procs = 0 || test $n_bad != 0
+        then failed_checks+=("exit code check")
+        fi
+
+        ## Chain check: a block passing the fullness criteria of the profile's
+        ## block filter, and adoption by all nodes of every block without a
+        ## fork. Only conditions a healthy run never violates.
+        if ! jq -r -s --argjson minFull 1 \
+                -f ${../analyse/check-chain.jq} run/current/analysis/chain.json
+        then echo "==========  analysis/chain.txt:"
+             cat run/current/analysis/chain.txt || true
+             failed_checks+=("chain check")
+        fi
+
+        if test ''${#failed_checks[@]} != 0
+        then wb call fail "failed: ''${failed_checks[*]}"
+        fi
+
         ## Convert structure from $out/run/RUN-ID/* to $out/*:
         rm -rf cache
         rm -f run/{current,-current}
@@ -233,6 +279,8 @@ let
         cat > $out/nix-support/hydra-build-products <<EOF
         report workbench-log   $out wb-start.log
         report meta            $out meta.json
+        report trace-check     $out trace-check.txt
+        report chain           $out analysis/chain.txt
         ${pkgs.lib.concatStringsSep "\n"
           (map nodeBuildProduct (__attrNames profileBundle.node-specs.value))}
         report archive-tar-zst $out archive.tar.zst
@@ -241,40 +289,8 @@ let
         echo "workbench-test:  completed run $run"
         ''
       ;
-      # Analyze the run.
-      trace = false;
-      analysis = pkgs.runCommand "workbench-run-analysis-${profileName}"
-        { requiredSystemFeatures = [ "benchmark" ];
-          nativeBuildInputs = workbench-deps-hydra;
-        }
-        ''
-        echo "analysing run:  ${run}"
-
-        ln -s ${run} $out/run
-
-        cmd=(
-            wb
-            ${pkgs.lib.optionalString trace "--trace"}
-            analyse
-            # --filters size-full
-            --outdir  $out
-            standard
-            ${run}
-            )
-        echo "''${cmd[*]}" > $out/wb-analyse.sh
-
-        ''${cmd[@]} 2>&1 |
-            tee $out/wb-analyse.log
-
-        cd $out
-        for x in $(ls *.json *.typ *.txt | grep -v 'flt\.json$')
-        do echo "report $x $out $x" >> $out/nix-support/hydra-build-products
-        done
-        EOF
-        ''
-      ;
     in
-      run // {inherit analysis;}
+      run
   ;
 
 in

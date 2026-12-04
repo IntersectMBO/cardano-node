@@ -7,9 +7,8 @@
 # Cache layout/versioning is each backend's concern (jq: layout.version;
 # ripper: a version folded into its cache keys). Atomic commit (build in a temp
 # dir, mv into place) is shared, in prepare-cache-entry.
-if   [[ ${WB_GENESIS_RIPPER:-0}  -eq 1 ]]; then genesis_backend=ripper
-elif [[ ${WB_MODULAR_GENESIS:-0} -eq 1 ]]; then genesis_backend=modular
-else                                            genesis_backend=jq
+if   [[ ${WB_GENESIS_RIPPER:-0} -eq 1 ]]; then genesis_backend=ripper
+else                                           genesis_backend=jq
 fi
 
 usage_genesis() {

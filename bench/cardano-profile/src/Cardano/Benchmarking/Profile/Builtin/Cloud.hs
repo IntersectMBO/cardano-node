@@ -58,6 +58,11 @@ baseVoting =
     baseVoltaire
   . P.voting
 
+-- "fast-nomadperf" and "ci-test-nomadperf": the genesis of the local
+-- `FixedLoaded` profiles (module "Empty"), defined here on its own.
+genesis :: Types.Profile -> Types.Profile
+genesis = V.genesisVariantVanRossem64k
+
 --------------------------------------------------------------------------------
 
 composeFiftytwo :: Types.Profile -> Types.Profile
@@ -264,14 +269,12 @@ profilesCloud =
         & E.fastDuration
         -- TODO: Inconsistency: "fast-nomadperf*" uses 52+Explorer nodes   and "ci-test-nomadperf" 2+Explorer nodes.
         . composeFiftytwo
-        -- TODO: Inconsistency: "fast-nomadperf*" uses the last know epoch and "ci-test-nomadperf" epoch 300.
-        . V.genesisVariantPreVoltaire
+        . genesis
       ciNP = valueCI
         & E.ciTestDuration
         -- TODO: Inconsistency: "ci-test-nomadperf" uses 2+Explorer nodes and "fast-nomadperf*" 52+Explorer nodes.
         . P.torus . V.hosts 2 . P.withExplorerNode
-        -- TODO: Inconsistency: "ci-test-nomadperf" uses epoch 300        and "fast-nomadperf*" the last know epoch.
-        . V.genesisVariantVoltaire64k
+        . genesis
   in [
     fastNP & P.name "fast-nomadperf"
   , ciNP   & P.name "ci-test-nomadperf"
