@@ -18,6 +18,9 @@ module Cardano.Benchmarking.Profile.Builtin.Cloud (
 
 import           Prelude
 import           Data.Function ((&))
+-- Package: aeson.
+import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.KeyMap as KeyMap
 -- Package: self.
 import qualified Cardano.Benchmarking.Profile.Builtin.Empty as E
 import qualified Cardano.Benchmarking.Profile.Builtin.Scenario.Base as B
@@ -52,6 +55,22 @@ baseVoltaire :: Types.Profile -> Types.Profile
 baseVoltaire =
     baseInternal
   . V.genesisVariantVoltaire
+
+-- Dijkstra with the Leios genesis: the latest mainnet parameters with the v12
+-- preview, its committee and endorser-block capacity included. Runs with
+-- ERA=dijkstra.
+baseV12 :: Types.Profile -> Types.Profile
+baseV12 =
+    baseInternal
+  . V.genesisVariantLeios
+
+-- Dijkstra without endorser blocks: the latest mainnet parameters with the v12
+-- preview, its committee and endorser-block capacity at 0. Runs with
+-- ERA=dijkstra.
+baseV12NoEB :: Types.Profile -> Types.Profile
+baseV12NoEB =
+    baseInternal
+  . V.genesisVariantLeiosNoEB
 
 baseVoting :: Types.Profile -> Types.Profile
 baseVoting =
@@ -142,6 +161,21 @@ profilesCloud =
                  . plutusDesc
       valueVolt  = P.empty & baseVoltaire . V.valueCloud . V.datasetOct2021 . V.fundsDouble . valueDuration  . nomadPerf
                  . valueDesc
+      valueVoltV12 = P.empty & baseV12 . V.valueCloud . V.datasetOct2021 . V.fundsDouble . valueDuration  . nomadPerf
+                 . P.descAdd "+ Dijkstra, Leios genesis" . valueDesc
+      -- valueVoltV12's work per block, with transactions carrying 4
+      -- sub-transactions of 2 inputs and 2 outputs each: a transaction with
+      -- its 4 sub-transactions is 5 signed bodies of 2 inputs and 2 outputs,
+      -- so 47 of them come to about valueVoltV12's 236 (of about 377 bytes
+      -- each). Padded to about 1,890 bytes, 47 and not 48 fit in the 89,088
+      -- bytes a block holds for transactions, and at 2.4 tps (12 / 5) it needs
+      -- valueVoltV12's 1,536,000 UTxOs, so the same splitting phase.
+      valueNested base' = P.empty & base' . V.valueBase . P.tps 2.4 . P.subTxs 4 2 2 . P.addTxSize 559
+                 . V.datasetOct2021 . V.fundsDouble . valueDuration . nomadPerf
+      valueVoltV12Nested     = valueNested baseV12
+                             & P.descAdd "+ Dijkstra, Leios genesis, 4 sub-txs, padded" . valueDesc
+      valueVoltV12NoEBNested = valueNested baseV12NoEB
+                             & P.descAdd "+ Dijkstra, no endorser blocks, 4 sub-txs, padded" . valueDesc
       plutusVolt = P.empty & baseVoltaire . V.plutusBase . V.datasetOct2021 . V.fundsDouble . plutusDuration . nomadPerf
                  . plutusDesc
       -- memory-constrained
@@ -157,6 +191,23 @@ profilesCloud =
       loopV3Script15k src =
                    plutusVolt & P.plutusVariants src 200 (Just 15000) . P.txFeeOverwrite 2000000
                               . plutusLoopBase . V.plutusTypeLoopV3
+      -- plutuscall-volt-refscript-1mib-dense on this cluster: blocks at the
+      -- limit of 1 MiB of reference scripts. Every transaction spends one
+      -- input, locked at a variant of LoopV3 of its own, of about 16 KB,
+      -- within the first tier of the reference script fee. The loop runs no
+      -- iterations, so execution costs next to nothing, and 65 such
+      -- transactions fill a block's 1 MiB. 128 variants keep the transactions
+      -- of a block from sharing one, which the ledger would decode once. The
+      -- variants are padded with a spine of applications over error terms,
+      -- two terms to decode per byte. 4 tps keeps the blocks full, about 66
+      -- transactions every 20 seconds. No size filter, as the scripts are not
+      -- in the blocks.
+      refScript1MiBDense =
+                   plutusVolt & P.plutusVariantPadding Types.PaddingErrorSpine
+                              . P.plutusVariants Types.ScriptByReference 128 (Just 15900)
+                              . P.plutusType "FixedLoop" . P.plutusScript "LoopV3" . P.redeemerInt 1000000
+                              . P.txFee 600000 . P.tps 4
+                              . P.descAdd "+ blocks full of reference scripts, error-spine padding"
       -- steps-constrained
       ecdsa    = plutus     & plutusSecpBase   . V.plutusTypeECDSA    . P.analysisSizeModerate
       schnorr  = plutus     & plutusSecpBase   . V.plutusTypeSchnorr  . P.analysisSizeModerate
@@ -192,8 +243,24 @@ profilesCloud =
   , value     & P.name "value-drep100k-nomadperf"                          . P.dreps 100000
   -- Value (post-Voltaire profiles)
   , valueVolt & P.name "value-volt-nomadperf"                              . P.dreps  10000
+  , valueVolt & P.name "value-v11stub-nomadperf"                           . P.dreps  10000
+              . P.shelley (KeyMap.insert "protocolParams"
+                            (Aeson.Object $ KeyMap.singleton "protocolVersion"
+                              (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number 11))
+                            )
+                          )
+  , valueVolt & P.name "value-v12stub-nomadperf"                           . P.dreps  10000
+              . P.shelley (KeyMap.insert "protocolParams"
+                            (Aeson.Object $ KeyMap.singleton "protocolVersion"
+                              (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number 12))
+                            )
+                          )
   , valueVolt & P.name "value-volt-lsmt-nomadperf"                         . P.dreps  10000 . ephemeral . P.lsmt
   , valueVolt & P.name "value-volt-cgmem-nomadperf"                        . P.dreps  10000                      . cgmem
+  -- Value (Dijkstra profiles, v12 preview)
+  , valueVoltV12           & P.name "value-voltv12-nomadperf"              . P.dreps  10000
+  , valueVoltV12Nested     & P.name "value-voltv12-nested-nomadperf"       . P.dreps  10000
+  , valueVoltV12NoEBNested & P.name "value-voltv12-noeb-nested-nomadperf"  . P.dreps  10000
   -- Plutus (pre-Voltaire profiles)
   , loop      & P.name "plutus-nomadperf"                                  . P.dreps      0
   , loop      & P.name "plutus-drep1k-nomadperf"                           . P.dreps   1000
@@ -204,10 +271,23 @@ profilesCloud =
   , schnorr   & P.name "plutus-secp-schnorr-nomadperf"                     . P.dreps      0
   -- Plutus (post-Voltaire profiles)
   , loopVolt    & P.name "plutus-volt-nomadperf"                           . P.dreps  10000
+  , loopVolt    & P.name "plutus-v11stub-nomadperf"                        . P.dreps  10000
+                . P.shelley (KeyMap.insert "protocolParams"
+                              (Aeson.Object $ KeyMap.singleton "protocolVersion"
+                                (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number 11))
+                              )
+                            )
+  , loopVolt    & P.name "plutus-v12stub-nomadperf"                        . P.dreps  10000
+                . P.shelley (KeyMap.insert "protocolParams"
+                              (Aeson.Object $ KeyMap.singleton "protocolVersion"
+                                (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number 12))
+                              )
+                            )
   , loopV3Volt  & P.name "plutusv3-volt-nomadperf"                         . P.dreps  10000
   , loopV3Volt  & P.name "plutusv3-voltv11-nomadperf"                      . P.dreps  10000 . P.v11Preview
   , loopV3Script15k Types.ScriptInWitness   & P.name "plutusv3-volt-script15k-nomadperf"    . P.dreps 10000
   , loopV3Script15k Types.ScriptByReference & P.name "plutusv3-volt-refscript15k-nomadperf" . P.dreps 10000
+  , refScript1MiBDense & P.name "refscript-1mib-dense-volt-nomadperf"      . P.dreps  10000
   , loopVolt    & P.name "plutus-volt-memx15-nomadperf"                    . P.dreps  10000 . blockMem15x
   , loopVolt    & P.name "plutus-volt-memx2-nomadperf"                     . P.dreps  10000 . blockMem2x
   , loopVolt    & P.name "plutus-volt-lsmt-nomadperf"                      . P.dreps  10000 . ephemeral . P.lsmt
