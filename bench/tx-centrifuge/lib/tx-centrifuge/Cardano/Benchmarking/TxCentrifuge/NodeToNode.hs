@@ -240,7 +240,7 @@ mkKeepAliveMiniProtocol codecs tracers client = NetMux.MiniProtocol
           Driver.runPeerWithLimits
             (Tracing.trKeepAlive tracers)
             (NetN2N.cKeepAliveCodec codecs)
-            KACodec.byteLimitsKeepAlive
+            (KACodec.byteLimitsKeepAlive (fromIntegral . BSL.length))
             KACodec.timeLimitsKeepAlive
             channel
             $ KAClient.keepAliveClientPeer client
