@@ -16,6 +16,7 @@ module Test.TxCentrifuge.TxTest
 ----------
 -- base --
 ----------
+import Data.Word (Word16)
 import System.IO (hFlush, hPutStrLn, stderr)
 -----------
 -- aeson --
@@ -291,7 +292,7 @@ testSetup = do
 -- 'Api.TxIx'.  Each distinct @index@ produces a unique 'Api.TxIn', so
 -- multi-input tests can create several funds from the same key without
 -- accidentally producing duplicate inputs.
-mkDummyFund :: Api.SigningKey Api.PaymentKey -> Word -> Integer -> Fund.Fund
+mkDummyFund :: Api.SigningKey Api.PaymentKey -> Word16 -> Integer -> Fund.Fund
 mkDummyFund signKey index lovelace = Fund.Fund
   { Fund.fundTxIn =
       let Api.TxIn txId _ = dummyGenesisTxIn signKey
