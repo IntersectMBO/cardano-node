@@ -1,5 +1,8 @@
 { pkgs
-, haskellProject
+  # The workbench's curated dependency list (../default.nix).
+  # This file names what it needs; the list says where that lives. No package
+  # path is ever spelled out here, so the list stays the single place to look.
+, workbenchDependencies
 , backend
 , profile
 ## Workbench's long-form ledger era name (`conway`, `babbage`, ...).
@@ -11,6 +14,17 @@
 with pkgs.lib;
 
 let
+
+  # What the `start` script this module emits needs at run time: every external
+  # command it calls, picked by name from the workbench's curated list
+  # (nix/workbench/default.nix). Exported so a reader knows what this script
+  # has to find, without reading the script.
+  # The generator's own shell comes from `pkgs.stdenv.shell` further down, as
+  # it always has.
+  runtimeDeps =
+    { cardano = { inherit (workbenchDependencies.runtime.cardano) tx-generator; };
+    }
+  ;
 
   # If there is an "explorer" node, the generator will run there!
   # TODO: Repeated code, add the generator's node name to profile.json
@@ -60,12 +74,11 @@ let
         ;
       } // optionalAttrs profile.node.tracer {
         tracerSocketPath = "../tracer/tracer.socket";
-      # Decide where the executable comes from:
+      # Where the executable comes from: the list answers both cases, since
+      # under `--cabal` it carries the bare name lib-cabal.sh's functions take.
       #########################################
-      } // optionalAttrs (!backend.useCabalRun) {
-        executable     = "${haskellProject.exes.tx-generator}/bin/tx-generator";
-      } // optionalAttrs   backend.useCabalRun  {
-        executable     = "tx-generator";
+      } // {
+        executable     = runtimeDeps.cardano.tx-generator.exe;
       #########################################
       });
 
@@ -176,7 +189,11 @@ let
                   then
                     ''
                     ${import ../workload/${workload_name}.nix
-                      {inherit pkgs haskellProject profile nodeSpecs workload;}
+                      { inherit pkgs profile nodeSpecs workload;
+                        ## The whole list, not this service's slice: a workload
+                        ## picks its own out of it.
+                        inherit workbenchDependencies;
+                      }
                     }
                     (cd ../workloads/${workload_name} && ${entrypoint} ${node_name})
                     ''
@@ -209,5 +226,6 @@ let
     nodeSpecs;
 in
 {
+  inherit runtimeDeps;
   inherit generator-service;
 }

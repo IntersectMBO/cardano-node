@@ -1,5 +1,8 @@
 { pkgs
-, haskellProject
+  # The workbench's curated dependency list (../default.nix).
+  # This file names what it needs; the list says where that lives. No package
+  # path is ever spelled out here, so the list stays the single place to look.
+, workbenchDependencies
 , backend
 , profile
 , nodeSpecs
@@ -8,25 +11,31 @@
 with pkgs.lib;
 
 let
-  bashInteractive = pkgs.bashInteractive;
-  coreutils       = pkgs.coreutils;
-  supervisor      = pkgs.supervisor;
-  grep            = pkgs.gnugrep;
-  jq              = pkgs.jq;
-  # Decide where the executables come from:
+
+  # What the `start` script this module emits needs at run time: every external
+  # command it calls, picked by name from the workbench's curated list
+  # (nix/workbench/default.nix). Exported so a reader knows what this script
+  # has to find, without reading the script.
+  runtimeDeps =
+    { pkgs    = { inherit (workbenchDependencies.runtime.pkgs) bashInteractive coreutils gnugrep jq; };
+      cardano = { inherit (workbenchDependencies.runtime.cardano) cardano-node cardano-cli; };
+    }
+  ;
+  # Helpers / shortcuts to use inside the script.
+  bashInteractive = runtimeDeps.pkgs.bashInteractive.package;
+  coreutils       = runtimeDeps.pkgs.coreutils.package;
+  grep            = runtimeDeps.pkgs.gnugrep.package;
+  jq              = runtimeDeps.pkgs.jq.package;
+  # Where the executables come from: the list answers both cases, since under
+  # `--cabal` it carries the bare name lib-cabal.sh's functions take.
   #########################################
-  cardano-node =
-    if backend.useCabalRun
-    then "cardano-node"
-    else haskellProject.exes.cardano-node + "/bin/cardano-node"
-  ;
-  cardano-cli  =
-    if backend.useCabalRun
-    then "cardano-cli"
-    else haskellProject.hsPkgs.cardano-cli.components.exes.cardano-cli + "/bin/cardano-cli"
-  ;
+  cardano-node    = runtimeDeps.cardano.cardano-node.exe;
+  cardano-cli     = runtimeDeps.cardano.cardano-cli.exe;
   #########################################
 in {
+
+  inherit runtimeDeps;
+
   start =
     # Assumptions:
     # - Command `date` and node's log use the same timezone!
