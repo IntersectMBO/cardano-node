@@ -16,8 +16,8 @@ module Cardano.Tracer.Test.Alarms.Tests
 import           Cardano.Logging (DetailLevel (..), SeverityF (..), SeverityS (..),
                    TraceObject (..))
 import           Cardano.Tracer.Configuration
-import           Cardano.Tracer.Handlers.Alarms.Auth (ProducerCredential (..), loadCredentials,
-                   lookupProducer, openProducer)
+import           Cardano.Tracer.Handlers.Alarms.Auth (ProducerCredential (..), bearerToken,
+                   loadCredentials, lookupProducer, openProducer)
 import           Cardano.Tracer.Handlers.Alarms.Consumers (Outcome (..), classify, consumerFromConfig)
 import           Cardano.Tracer.Handlers.Alarms.PagerDuty (dedupKey, pagerDutyEvent,
                    pagerDutySeverity)
@@ -31,6 +31,7 @@ import           Control.Exception (IOException, bracket, try)
 import           Data.Aeson (decode, encode)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as KeyMap
+import           Data.ByteString (ByteString)
 import           Data.Either (isLeft)
 import           Data.Foldable (traverse_)
 import qualified Data.List as List
@@ -42,6 +43,8 @@ import qualified Data.Text as Text
 import qualified Data.Text.IO as TIO
 import           Data.Time.Clock (UTCTime, addUTCTime, getCurrentTime)
 import           Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
+import           Network.HTTP.Types (hAuthorization)
+import           Network.Wai (Request, defaultRequest, requestHeaders)
 import           System.Directory (getTemporaryDirectory, removeFile)
 import           System.IO (hClose, openTempFile)
 
@@ -86,6 +89,11 @@ tests = testGroup "Test.Alarms"
       , testProperty "wellFormed accepts a single open producer with allowInsecure" propOpenProducerAllowedWhenWellFormed
       , testProperty "wellFormed rejects more than one open producer"      propRejectsMultipleOpenProducers
       , testProperty "wellFormed rejects an open producer without allowInsecure" propRejectsOpenProducerWithoutAllowInsecure
+      , testProperty "empty producer or reader token file stops startup"   propEmptyTokenFileRejected
+      , testProperty "an empty bearer value carries no token"              propEmptyBearerIsNoToken
+      ]
+  , testGroup "webhook"
+      [ testProperty "bearerTokenFile parses, inline bearerToken is rejected" propWebhookTokenConfig
       ]
   , testGroup "pagerduty"
       [ testProperty "severity maps onto PagerDuty's four levels"    propPdSeverityTable
@@ -540,6 +548,46 @@ propWrongTokenRejectedWithOpenProducer =
             (openProducer tables === Just (ProducerCredential openSrc))
         ]
 
+-- | A token file that is empty after stripping whitespace stops startup,
+--   for producers and readers alike: its token would be the empty string,
+--   which an empty bearer value would match.
+propEmptyTokenFileRejected :: Property
+propEmptyTokenFileRejected = once $ ioProperty $ withTokenFile " \n" \tokenFile -> do
+  producer <- try @IOException $ loadCredentials AlarmsAuthConfig
+    { aacProducers = [ProducerCredentialConfig
+                        { pcName = "p", pcTokenFile = Just tokenFile, pcSource = "test-src" }]
+    , aacReaders   = []
+    }
+  reader <- try @IOException $ loadCredentials AlarmsAuthConfig
+    { aacProducers = []
+    , aacReaders   = [ReaderCredentialConfig
+                        { rcName = "r", rcTokenFile = tokenFile
+                        , rcAllowHistory = Just True, rcFilter = Nothing }]
+    }
+  pure $ conjoin
+    [ counterexample "an empty producer token file must be rejected" (isLeft producer)
+    , counterexample "an empty reader token file must be rejected"   (isLeft reader)
+    ]
+
+-- | @Bearer@ followed only by whitespace carries no token, so it can never
+--   match a credential. U+00A0 is whitespace to 'Text.strip' but not to the
+--   HTTP parser, which therefore leaves it in the header value.
+propEmptyBearerIsNoToken :: Property
+propEmptyBearerIsNoToken = once $ conjoin
+  [ counterexample (show v) (bearerToken (withAuthorization v) === expected)
+  | (v, expected) <-
+      [ ("Bearer ",           Nothing)
+      , ("Bearer \t ",        Nothing)
+      , ("Bearer \xc2\xa0",   Nothing)
+      , ("Bearer abc",        Just "abc")
+      , ("Bearer  abc \xc2\xa0", Just "abc")
+      , ("Basic abc",         Nothing)
+      ]
+  ]
+ where
+  withAuthorization :: ByteString -> Request
+  withAuthorization v = defaultRequest { requestHeaders = [(hAuthorization, v)] }
+
 --------------------------------------------------------------------------------
 -- Config validation ('wellFormed') properties
 --------------------------------------------------------------------------------
@@ -738,6 +786,36 @@ propPdEmptyKeyRejected = once $ ioProperty $ withTokenFile "  \n" \keyFile -> do
          , acpMaxBackoff     = Nothing
          }
   pure (counterexample "an empty routing key must be rejected" (isLeft r))
+
+-- | The webhook's token comes from a file; the configuration, which is
+--   traced at startup, holds only the path. An inline @bearerToken@ is
+--   rejected rather than ignored, so a webhook cannot silently lose its
+--   authentication.
+propWebhookTokenConfig :: Property
+propWebhookTokenConfig = once $ conjoin
+  [ counterexample "bearerTokenFile parses" $
+      decode "{\"type\":\"webhook\",\"name\":\"hook\",\"url\":\"https://example.org/hook\",\"bearerTokenFile\":\"/run/token\"}"
+        === Just hook
+  , counterexample "ToJSON shows the path and round-trips" $
+      conjoin
+        [ jsonAt ["bearerTokenFile"] (Aeson.toJSON hook) === Just (Aeson.String "/run/token")
+        , decode (encode hook) === Just hook
+        ]
+  , counterexample "an inline bearerToken is rejected" $
+      (decode "{\"type\":\"webhook\",\"name\":\"hook\",\"url\":\"https://example.org/hook\",\"bearerToken\":\"secret\"}"
+         :: Maybe AlarmsConsumerConfig)
+        === Nothing
+  ]
+ where
+  hook = AlarmsConsumerWebhook
+    { acwName            = "hook"
+    , acwEnabled         = True
+    , acwFilter          = Nothing
+    , acwUrl             = "https://example.org/hook"
+    , acwBearerTokenFile = Just "/run/token"
+    , acwQueueCap        = Nothing
+    , acwMaxBackoff      = Nothing
+    }
 
 propPdDuplicateName :: Property
 propPdDuplicateName = once $

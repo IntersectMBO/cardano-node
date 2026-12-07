@@ -38,10 +38,14 @@ import           Cardano.Tracer.MetaTrace (TracerTrace (..), Trace, traceWith)
 
 import           Control.Concurrent (threadDelay)
 import           Control.Concurrent.Async (async, link)
+import           Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import           Control.Exception (SomeAsyncException, SomeException, catch, displayException,
+                   fromException, throwIO)
 import           Control.Monad (forever)
 import           Data.Foldable (for_)
-import           Data.Maybe (fromMaybe, mapMaybe)
+import           Data.Maybe (fromMaybe, isJust, mapMaybe)
 import           Data.Text (Text)
+import qualified Data.Text as Text
 import           Data.Time.Clock (UTCTime, getCurrentTime)
 import           Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 
@@ -51,6 +55,9 @@ data AlarmRegistry = AlarmRegistry
   , arTraceRules          :: ![TraceAlarmRule]
   , arTimeseriesRules     :: ![TimeseriesAlarmRule]
   , arTimeseriesStatePath :: !(Maybe FilePath)
+  , arStateLock           :: !(MVar ())
+    -- ^ Serialises 'saveTimeseriesState': every rule's thread saves the
+    --   state of all rules, through the same temporary file.
   , arAuth                :: !AuthTables
   , arTracer              :: !(Trace IO TracerTrace)
   }
@@ -67,12 +74,14 @@ newAlarmRegistry tracer AlarmsConfig
   for_ alTimeseriesStatePath \path -> do
     persisted <- loadTimeseriesState path
     seedRuleStates persisted tsRules
+  stateLock <- newMVar ()
   pure AlarmRegistry
     { arStore               = store
     , arConsumers           = consumers
     , arTraceRules          = maybe [] (map traceRuleFromConfig) alTraceRules
     , arTimeseriesRules     = tsRules
     , arTimeseriesStatePath = alTimeseriesStatePath
+    , arStateLock           = stateLock
     , arAuth                = authT
     , arTracer              = tracer
     }
@@ -153,23 +162,29 @@ evaluatorLoop registry tsHandle rule = forever $ do
 -- | Evaluate one rule at an explicit timestamp: run its query against
 --   the store, decode the samples, advance the per-series state
 --   machines, and push any resulting alarms through 'acceptEvent'.
---   Query and shape failures are traced as evaluation failures, never
---   published as alarms. The evaluation time is an argument (rather
---   than 'getCurrentTime') so tests can drive rules deterministically;
---   the production 'evaluatorLoop' passes the current time.
+--   Query and shape failures, exceptions, and a state file that cannot be
+--   written are traced as evaluation failures, never published as alarms
+--   and never thrown: the evaluator thread is 'link'ed to the main thread,
+--   so an escaping exception would stop @cardano-tracer@. The evaluation
+--   time is an argument (rather than 'getCurrentTime') so tests can drive
+--   rules deterministically; the production 'evaluatorLoop' passes the
+--   current time.
 evaluateTimeseriesRule :: AlarmRegistry -> TimeseriesHandle -> UTCTime -> TimeseriesAlarmRule -> IO ()
-evaluateTimeseriesRule registry tsHandle now rule = do
-  result <- execute tsHandle (round (utcTimeToPOSIXSeconds now * 1000)) (tarQuery rule)
-  case result of
-    Left err ->
-      failed (asText err)
-    Right val -> case decodeSamples val of
-      Nothing -> failed "unexpected value shape from query"
-      Just samples -> do
-        reqs <- evaluateOnce rule now samples
-        for_ reqs (acceptEvent registry timeseriesAlarmSource)
-        for_ (arTimeseriesStatePath registry) \path ->
-          saveTimeseriesState path (arTimeseriesRules registry)
+evaluateTimeseriesRule registry tsHandle now rule =
+  traceFailures failed "evaluation failed: " do
+    result <- execute tsHandle (round (utcTimeToPOSIXSeconds now * 1000)) (tarQuery rule)
+    case result of
+      Left err ->
+        failed (asText err)
+      Right val -> case decodeSamples val of
+        Nothing -> failed "unexpected value shape from query"
+        Just samples -> do
+          reqs <- evaluateOnce rule now samples
+          for_ reqs (acceptEvent registry timeseriesAlarmSource)
+          for_ (arTimeseriesStatePath registry) \path ->
+            traceFailures failed ("cannot save the state to " <> Text.pack path <> ": ") $
+              withMVar (arStateLock registry) \() ->
+                saveTimeseriesState path (arTimeseriesRules registry)
  where
   failed :: Text -> IO ()
   failed reason =
@@ -177,6 +192,17 @@ evaluateTimeseriesRule registry tsHandle now rule = do
       { ttAlarmTimeseriesEvalFailedRule   = unRuleId (tarRuleId rule)
       , ttAlarmTimeseriesEvalFailedReason = reason
       }
+
+-- | Run an action, and report a synchronous exception through the given
+--   function, prefixed with a context, instead of letting it escape.
+--   Asynchronous exceptions (cancellation, shutdown) are rethrown.
+traceFailures :: (Text -> IO ()) -> Text -> IO () -> IO ()
+traceFailures report context action = action `catch` handler
+ where
+  handler :: SomeException -> IO ()
+  handler e
+    | isJust (fromException e :: Maybe SomeAsyncException) = throwIO e
+    | otherwise = report (context <> Text.pack (displayException e))
 
 -- | Evaluate every configured timeseries rule once at the given
 --   timestamp.

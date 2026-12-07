@@ -45,7 +45,7 @@ import           Control.Concurrent.STM (atomically)
 import           Control.Concurrent.STM.TBQueue (TBQueue, isFullTBQueue, newTBQueueIO, readTBQueue,
                    writeTBQueue)
 import           Control.Exception (SomeException, try)
-import           Control.Monad (forever, when)
+import           Control.Monad (forever)
 import           Data.Aeson (encode)
 import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy as LBS
@@ -77,8 +77,9 @@ data AlarmConsumer
 
 -- | Translate a config entry into a runtime consumer. For the HTTP types,
 --   allocates the bounded queue, spawns the delivery worker, and 'link's it
---   to the caller so a worker crash surfaces. A @pagerduty@ consumer reads
---   its routing key here, once; an empty key file stops startup.
+--   to the caller so a worker crash surfaces. Credential files (the
+--   webhook's bearer token, PagerDuty's routing key) are read here, once;
+--   a missing or empty file stops startup.
 consumerFromConfig :: AlarmsConsumerConfig -> IO AlarmConsumer
 consumerFromConfig = \case
   AlarmsConsumerLog{aclName, aclEnabled, aclFilter} -> pure ConsumerLog
@@ -86,19 +87,17 @@ consumerFromConfig = \case
     , clEnabled = aclEnabled
     , clFilter  = maybe emptyAlarmFilter filterFromConfig aclFilter
     }
-  AlarmsConsumerWebhook{..} ->
+  AlarmsConsumerWebhook{..} -> do
+    token <- traverse readTokenFile acwBearerTokenFile
     httpConsumer acwEnabled acwFilter acwQueueCap (fromMaybe 60 acwMaxBackoff) HttpTarget
       { htKind    = "webhook"
       , htName    = acwName
       , htUrl     = acwUrl
-      , htHeaders = jsonHeader : bearerHeader acwBearerToken
+      , htHeaders = jsonHeader : bearerHeader token
       , htBody    = encode
       }
   AlarmsConsumerPagerDuty{..} -> do
     routingKey <- readTokenFile acpRoutingKeyFile
-    when (Text.null routingKey) $
-      ioError . userError $ "alarm consumer " <> Text.unpack acpName
-                         <> ": routing key file is empty: " <> acpRoutingKeyFile
     httpConsumer acpEnabled acpFilter acpQueueCap (fromMaybe 300 acpMaxBackoff) HttpTarget
       { htKind    = "pagerduty"
       , htName    = acpName

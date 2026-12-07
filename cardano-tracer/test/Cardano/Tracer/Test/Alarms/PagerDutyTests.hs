@@ -8,7 +8,9 @@
 -- (see @cardano-tracer/docs/alarm-pagerduty-sync.md@, section "Testing"). The
 -- fake answers like the real one: @202@ with PagerDuty's documented body, or a
 -- scripted @429@. The consumer must POST the documented event shape without an
--- @Authorization@ header, stop after a @202@, and retry after a @429@.
+-- @Authorization@ header, stop after a @202@, and retry after a @429@. The
+-- same fake endpoint checks that a @webhook@ consumer sends the token from its
+-- @bearerTokenFile@.
 module Cardano.Tracer.Test.Alarms.PagerDutyTests
   ( tests
   ) where
@@ -52,6 +54,7 @@ tests :: TestTree
 tests = testGroup "Test.Alarms.PagerDuty"
   [ testProperty "202: one POST with the documented event"   (once prop202)
   , testProperty "429 then 202: retried with the same body"  (once prop429ThenRetry)
+  , testProperty "webhook: Bearer token from bearerTokenFile" (once propWebhookBearer)
   ]
 
 -- | A @202@ is a delivery: exactly one request, carrying the event shape
@@ -96,6 +99,35 @@ prop429ThenRetry = ioProperty $ withPagerDutyConsumer [status429, status202] \se
     , counterexample "no further request after the 202" (isNothing third)
     ]
 
+-- | A @webhook@ consumer reads its token from @bearerTokenFile@ (stripped of
+--   the trailing newline) and sends it as a Bearer header, with the
+--   'AlarmEvent' itself as the body.
+propWebhookBearer :: Property
+propWebhookBearer = ioProperty $
+  withFakeEndpoint [status202] \seen baseUrl ->
+    withKeyFile "webhook-token\n" \tokenFile ->
+      withConsumer AlarmsConsumerWebhook
+        { acwName            = "hook"
+        , acwEnabled         = True
+        , acwFilter          = Nothing
+        , acwUrl             = baseUrl <> "/hook"
+        , acwBearerTokenFile = Just tokenFile
+        , acwQueueCap        = Nothing
+        , acwMaxBackoff      = Just 1
+        }
+        \consumer -> do
+          ev <- sampleEvent
+          dispatchOnce consumer ev
+          first <- timeout 5_000_000 (readChan seen)
+          pure $ case first of
+            Nothing -> counterexample "no request reached the fake endpoint" False
+            Just Seen{..} -> conjoin
+              [ seenPath === "/hook"
+              , lookup hAuthorization seenHeaders === Just "Bearer webhook-token"
+              , lookup hContentType seenHeaders === Just "application/json"
+              , (eventId <$> (decode seenBody :: Maybe AlarmEvent)) === Just (eventId ev)
+              ]
+
 --------------------------------------------------------------------------------
 -- Fake Events API
 --------------------------------------------------------------------------------
@@ -125,21 +157,32 @@ fakeEventsApi script seen req respond = do
 --   key file ends in a newline, which the consumer must strip. The backoff
 --   cap is 1 s to keep the retry test short.
 withPagerDutyConsumer :: [Status] -> (Chan Seen -> AlarmConsumer -> IO a) -> IO a
-withPagerDutyConsumer statuses action = do
+withPagerDutyConsumer statuses action =
+  withFakeEndpoint statuses \seen baseUrl ->
+    withKeyFile (routingKey <> "\n") \keyFile ->
+      withConsumer AlarmsConsumerPagerDuty
+        { acpName           = "pd"
+        , acpEnabled        = True
+        , acpFilter         = Nothing
+        , acpRoutingKeyFile = keyFile
+        , acpUrl            = Just (baseUrl <> "/v2/enqueue")
+        , acpQueueCap       = Nothing
+        , acpMaxBackoff     = Just 1
+        }
+        (action seen)
+
+-- | A fresh fake endpoint answering the scripted statuses. The action gets
+--   the requests it receives and its base URL.
+withFakeEndpoint :: [Status] -> (Chan Seen -> Text -> IO a) -> IO a
+withFakeEndpoint statuses action = do
   script <- newMVar statuses
   seen   <- newChan
   testWithApplication (pure (fakeEventsApi script seen)) \port ->
-    withKeyFile (routingKey <> "\n") \keyFile -> do
-      let cfg = AlarmsConsumerPagerDuty
-            { acpName           = "pd"
-            , acpEnabled        = True
-            , acpFilter         = Nothing
-            , acpRoutingKeyFile = keyFile
-            , acpUrl            = Just ("http://127.0.0.1:" <> Text.pack (show port) <> "/v2/enqueue")
-            , acpQueueCap       = Nothing
-            , acpMaxBackoff     = Just 1
-            }
-      bracket (consumerFromConfig cfg) stopWorker (action seen)
+    action seen ("http://127.0.0.1:" <> Text.pack (show port))
+
+-- | Builds a consumer from its configuration and stops its worker afterwards.
+withConsumer :: AlarmsConsumerConfig -> (AlarmConsumer -> IO a) -> IO a
+withConsumer cfg = bracket (consumerFromConfig cfg) stopWorker
  where
   stopWorker = \case
     ConsumerHttp{chWorker} -> cancel chWorker
