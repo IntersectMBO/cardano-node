@@ -20,16 +20,21 @@ module Cardano.Tracer.Test.Alarms.TimeseriesTests
   ( tests
   ) where
 
-import           Cardano.Logging (SeverityF (..), SeverityS (..))
+import           Cardano.Logging (SeverityF (..), SeverityS (..), Trace, contramapM')
 import           Cardano.Timeseries.API (Config (..), Tree)
-import           Cardano.Timeseries.Component (TimeseriesConfig (..))
+import           Cardano.Timeseries.Component (TimeseriesConfig (..), TimeseriesHandle)
 import qualified Cardano.Timeseries.Component as Timeseries
 import           Cardano.Tracer.Configuration
 import           Cardano.Tracer.Handlers.Alarms.Registry
 import           Cardano.Tracer.Handlers.Alarms.Types
-import           Cardano.Tracer.MetaTrace (TraceBundle (..), mkTraceBundle)
+import           Cardano.Tracer.MetaTrace (TraceBundle (..), TracerTrace (..), mkTraceBundle)
 
+import           Control.Concurrent.Async (forConcurrently_)
+import           Control.Exception (bracket)
+import           Control.Monad (when)
+import qualified Data.Aeson as Aeson
 import           Data.Foldable (for_)
+import           Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import           Data.Text (Text)
@@ -37,6 +42,8 @@ import qualified Data.Text as Text
 import           Data.Time.Clock (UTCTime)
 import           Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import           Data.Word (Word64)
+import           System.Directory (doesFileExist, getTemporaryDirectory, removeFile)
+import           System.IO (hClose, openTempFile)
 
 import           Test.Tasty
 import           Test.Tasty.QuickCheck hiding (labels)
@@ -54,6 +61,10 @@ tests = testGroup "Test.Alarms.Timeseries"
   , testGroup "high-ping-latency"
       [ testProperty "latency spike shorter than for raises no alarm"   propPingQuiet
       , testProperty "sustained high latency raises exactly one alarm"  propPingAlarm
+      ]
+  , testGroup "state file"
+      [ testProperty "an unwritable state path is traced, not thrown"   propStateSaveFailureTraced
+      , testProperty "concurrent saves of two rules do not fail"        propConcurrentStateSaves
       ]
   ]
 
@@ -125,13 +136,43 @@ runScenario
   -> Word64                  -- ^ number of 30 s evaluation rounds
   -> IO [(AlarmCursor, AlarmEvent)]
 runScenario rule metric samples rounds = do
-  bundle   <- mkTraceBundle (SeverityF (Just Warning))
-  handle   <- Timeseries.create @(Tree Double) (timeseries bundle) (Just testTimeseriesConfig)
-  registry <- newAlarmRegistry (assorted bundle) (mkAlarmsConfig rule)
-  for_ samples \(offset, value) ->
-    Timeseries.insert handle testSeries (t0 + offset) [(metric, value)]
+  bundle <- mkTraceBundle (SeverityF (Just Warning))
+  runScenarioWith (assorted bundle) (mkAlarmsConfig rule) metric samples rounds
+
+-- | 'runScenario' with an explicit tracer and alarm configuration.
+runScenarioWith
+  :: Trace IO TracerTrace -> AlarmsConfig -> Text -> [(Word64, Double)] -> Word64
+  -> IO [(AlarmCursor, AlarmEvent)]
+runScenarioWith tracer cfg metric samples rounds = do
+  (handle, registry) <- setupScenario tracer cfg metric samples
   for_ [1 .. rounds] (evaluateTimeseriesRules registry handle . roundTime)
   readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+
+-- | A store holding the samples of one metric, and a registry built from
+--   the configuration with the given tracer.
+setupScenario
+  :: Trace IO TracerTrace -> AlarmsConfig -> Text -> [(Word64, Double)]
+  -> IO (TimeseriesHandle, AlarmRegistry)
+setupScenario tracer cfg metric samples = do
+  bundle   <- mkTraceBundle (SeverityF (Just Warning))
+  handle   <- Timeseries.create @(Tree Double) (timeseries bundle) (Just testTimeseriesConfig)
+  registry <- newAlarmRegistry tracer cfg
+  for_ samples \(offset, value) ->
+    Timeseries.insert handle testSeries (t0 + offset) [(metric, value)]
+  pure (handle, registry)
+
+-- | A tracer that keeps every message, and a way to read back the reasons
+--   of the evaluation failures among them.
+capturingTracer :: IO (Trace IO TracerTrace, IO [Text])
+capturingTracer = do
+  ref <- newIORef []
+  let record = either (const (pure ())) (\t -> atomicModifyIORef' ref \ts -> (t : ts, ())) . snd
+      evalFailures = do
+        traced <- readIORef ref
+        pure [ why
+             | TracerAlarmTimeseriesEvalFailed{ttAlarmTimeseriesEvalFailedReason = why}
+                 <- reverse traced ]
+  pure (contramapM' record, evalFailures)
 
 --------------------------------------------------------------------------------
 -- Assertions
@@ -284,3 +325,59 @@ propPingAlarm = once $ ioProperty do
               (samplesEvery30s 125 (const 800))
               124
   pure (expectOneAlarm pingRule events)
+
+--------------------------------------------------------------------------------
+-- State file
+--------------------------------------------------------------------------------
+
+-- | A state file that cannot be written must not stop the evaluator, whose
+--   thread is linked to the main thread: the alarm is still raised, and the
+--   failed saves are traced as evaluation failures.
+propStateSaveFailureTraced :: Property
+propStateSaveFailureTraced = once $ ioProperty do
+  (tracer, evalFailures) <- capturingTracer
+  let cfg = (mkAlarmsConfig mempoolRule)
+              { alTimeseriesStatePath = Just "/nonexistent/cardano-tracer-test/state.json" }
+  events   <- runScenarioWith tracer cfg mempoolMetric (samplesEvery30s 25 (const 250)) 24
+  failures <- evalFailures
+  pure $ conjoin
+    [ expectOneAlarm mempoolRule events
+    , counterexample "the failed saves must be traced" (not (null failures))
+    , counterexample ("unexpected failures: " <> show failures)
+        (all ("cannot save the state to " `Text.isPrefixOf`) failures)
+    ]
+
+-- | Every rule saves the state of all rules after each evaluation, through
+--   the same temporary file. Two rules evaluated from several threads at
+--   once must not make a save fail, and the file ends up holding both.
+propConcurrentStateSaves :: Property
+propConcurrentStateSaves = once $ ioProperty $ withStatePath \path -> do
+  (tracer, evalFailures) <- capturingTracer
+  let cfg = (mkAlarmsConfig mempoolRule)
+              { alTimeseriesRules     = Just [mempoolRule, mempoolRule { atsRuleId = "mempool-high-2" }]
+              , alTimeseriesStatePath = Just path
+              }
+  (handle, registry) <- setupScenario tracer cfg mempoolMetric (samplesEvery30s 25 (const 250))
+  forConcurrently_ [1 .. 4 :: Int] \_ ->
+    for_ [1 .. 24] (evaluateTimeseriesRules registry handle . roundTime)
+  failures <- evalFailures
+  saved    <- Aeson.decodeFileStrict path :: IO (Maybe (Map.Map Text Aeson.Value))
+  pure $ conjoin
+    [ counterexample ("unexpected failures: " <> show failures) (null failures)
+    , (Map.keys <$> saved) === Just ["mempool-high", "mempool-high-2"]
+    ]
+
+-- | A fresh path for a state file in the temporary directory, removed
+--   afterwards.
+withStatePath :: (FilePath -> IO a) -> IO a
+withStatePath = bracket acquire release
+ where
+  acquire = do
+    tmpDir      <- getTemporaryDirectory
+    (path, hdl) <- openTempFile tmpDir "alarm-timeseries-state.json"
+    hClose hdl
+    removeFile path
+    pure path
+  release path = do
+    exists <- doesFileExist path
+    when exists (removeFile path)

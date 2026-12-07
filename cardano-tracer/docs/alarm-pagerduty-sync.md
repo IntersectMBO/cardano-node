@@ -109,15 +109,15 @@ alConsumers:
 | `maxBackoffSecs` | `300` | retry backoff cap, following PagerDuty's advice for `429` |
 
 - **Routing key.** It is read once at startup and stripped of whitespace, the
-  same way producer and reader tokens are read (`readTokenFile` in
-  `Cardano.Tracer.Handlers.Alarms.Auth`). A missing or empty file stops
-  startup.
+  same way producer and reader tokens and the webhook's bearer token are read
+  (`readTokenFile` in `Cardano.Tracer.Handlers.Alarms.Auth`). A missing or
+  empty file stops startup.
 - **No key in the config.** The key is never part of the configuration value.
   This matters because `cardano-tracer` traces its complete configuration at
   startup (`TracerConfigIs`), so the `ToJSON` instance shows only
   `routingKeyFile`.
-  - The same trace exposes the webhook's plaintext `bearerToken` today. That
-    should move to a file as well; it is a separate fix.
+  - The webhook follows the same rule: its token comes from
+    `bearerTokenFile`, and an inline `bearerToken` is rejected.
 - **`url`.** Only needed for accounts outside the default service region (copy
   the endpoint from the integration's page in PagerDuty) and for test
   receivers. Use `https`; plain `http` is meant only for local test receivers.

@@ -52,7 +52,9 @@ import qualified Cardano.Logging.Types as Log
 import qualified Cardano.Logging.Types as Net
 
 import           Control.Applicative ((<|>))
+import           Control.Monad (when)
 import           Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, (.:), (.:?), (.=))
+import qualified Data.Aeson as Aeson
 import           Data.Fixed (Pico)
 import           Data.Function ((&))
 import           Data.Functor ((<&>))
@@ -62,7 +64,7 @@ import           Data.List.Extra (notNull)
 import           Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NE
 import           Data.Map.Strict (Map)
-import           Data.Maybe (catMaybes, fromMaybe, isNothing)
+import           Data.Maybe (catMaybes, fromMaybe, isJust, isNothing)
 import           Data.String (fromString)
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -171,13 +173,13 @@ data AlarmsConsumerConfig
       , aclFilter  :: !(Maybe AlarmFilterConfig)
       }
   | AlarmsConsumerWebhook
-      { acwName         :: !Text
-      , acwEnabled      :: !Bool
-      , acwFilter       :: !(Maybe AlarmFilterConfig)
-      , acwUrl          :: !Text                     -- ^ POST target
-      , acwBearerToken  :: !(Maybe Text)             -- ^ optional; sent as "Authorization: Bearer …"
-      , acwQueueCap     :: !(Maybe Int)              -- ^ bounded buffer (default 1000)
-      , acwMaxBackoff   :: !(Maybe Int)              -- ^ retry backoff cap, seconds (default 60)
+      { acwName            :: !Text
+      , acwEnabled         :: !Bool
+      , acwFilter          :: !(Maybe AlarmFilterConfig)
+      , acwUrl             :: !Text                  -- ^ POST target
+      , acwBearerTokenFile :: !(Maybe FilePath)      -- ^ optional; its token is sent as "Authorization: Bearer …"
+      , acwQueueCap        :: !(Maybe Int)           -- ^ bounded buffer (default 1000)
+      , acwMaxBackoff      :: !(Maybe Int)           -- ^ retry backoff cap, seconds (default 60)
       }
   | AlarmsConsumerPagerDuty
       { acpName           :: !Text
@@ -198,14 +200,21 @@ instance FromJSON AlarmsConsumerConfig where
                  <$> o .: "name"
                  <*> (fromMaybe True <$> o .:? "enabled")
                  <*> o .:? "filter"
-      "webhook" -> AlarmsConsumerWebhook
-                     <$> o .:  "name"
-                     <*> (fromMaybe True <$> o .:? "enabled")
-                     <*> o .:? "filter"
-                     <*> o .:  "url"
-                     <*> o .:? "bearerToken"
-                     <*> o .:? "queueCapacity"
-                     <*> o .:? "maxBackoffSecs"
+      "webhook" -> do
+        -- The configuration is traced at startup, so a token must not be
+        -- part of it. Rejected rather than ignored, so that a webhook does
+        -- not silently lose its authentication.
+        inlineToken :: Maybe Aeson.Value <- o .:? "bearerToken"
+        when (isJust inlineToken) $
+          fail "webhook consumer: bearerToken is not supported, put the token in a file and use bearerTokenFile"
+        AlarmsConsumerWebhook
+          <$> o .:  "name"
+          <*> (fromMaybe True <$> o .:? "enabled")
+          <*> o .:? "filter"
+          <*> o .:  "url"
+          <*> o .:? "bearerTokenFile"
+          <*> o .:? "queueCapacity"
+          <*> o .:? "maxBackoffSecs"
       "pagerduty" -> AlarmsConsumerPagerDuty
                        <$> o .:  "name"
                        <*> (fromMaybe True <$> o .:? "enabled")
@@ -229,10 +238,10 @@ instance ToJSON AlarmsConsumerConfig where
     , "enabled" .= acwEnabled
     , "url"     .= acwUrl
     ] <> catMaybes
-    [ ("filter" .=)         <$> acwFilter
-    , ("bearerToken" .=)    <$> acwBearerToken
-    , ("queueCapacity" .=)  <$> acwQueueCap
-    , ("maxBackoffSecs" .=) <$> acwMaxBackoff
+    [ ("filter" .=)          <$> acwFilter
+    , ("bearerTokenFile" .=) <$> acwBearerTokenFile
+    , ("queueCapacity" .=)   <$> acwQueueCap
+    , ("maxBackoffSecs" .=)  <$> acwMaxBackoff
     ]
   -- Only the key's file path: the configuration is traced at startup.
   toJSON AlarmsConsumerPagerDuty{..} = object $

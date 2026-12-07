@@ -23,6 +23,7 @@ import           Cardano.Tracer.Configuration (AlarmsAuthConfig (..), ProducerCr
                    ReaderCredentialConfig (..))
 import           Cardano.Tracer.Handlers.Alarms.Types
 
+import           Control.Monad (when)
 import qualified Data.ByteString.Char8 as BSC
 import           Data.Either (partitionEithers)
 import           Data.Map.Strict (Map)
@@ -92,17 +93,25 @@ loadCredentials AlarmsAuthConfig{aacProducers, aacReaders} = do
              }
          )
 
+-- | Read a credential (bearer token, PagerDuty routing key) from a file,
+--   stripped of surrounding whitespace. An empty file stops startup: its
+--   token would be the empty string, which an empty bearer value matches.
 readTokenFile :: FilePath -> IO Text
-readTokenFile path = Text.strip . Text.pack <$> readFile path
+readTokenFile path = do
+  token <- Text.strip . Text.pack <$> readFile path
+  when (Text.null token) $
+    ioError (userError ("alarms: credential file is empty: " <> path))
+  pure token
 
 -- | Extract the bearer token from a request's @Authorization@ header, if
---   present and well-formed.
+--   present, well-formed and not empty.
 bearerToken :: Request -> Maybe Text
 bearerToken req = lookup hAuthorization (requestHeaders req) >>= extractBearer
  where
   extractBearer bs
-    | BSC.isPrefixOf "Bearer " bs =
-        Just (Text.strip (TE.decodeUtf8With TE.lenientDecode (BSC.drop 7 bs)))
+    | BSC.isPrefixOf "Bearer " bs
+    , let token = Text.strip (TE.decodeUtf8With TE.lenientDecode (BSC.drop 7 bs))
+    , not (Text.null token) = Just token
     | otherwise = Nothing
 
 lookupProducer :: AuthTables -> Text -> Maybe ProducerCredential
