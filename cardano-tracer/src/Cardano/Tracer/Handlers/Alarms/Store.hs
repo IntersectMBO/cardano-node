@@ -1,4 +1,3 @@
-{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
@@ -81,7 +80,7 @@ insertOrGetExisting
   -> UTCTime -- ^ receivedAt
   -> IngressRequest
   -> IO (AlarmCursor, AlarmEvent, Bool) -- ^ (cursor, event, was newly created)
-insertOrGetExisting handle src receivedAt req =
+insertOrGetExisting handle src now req =
   atomically do
     idx <- readTVar (ashIndex handle)
     case Map.lookup (src, irSourceEventId req) idx of
@@ -106,7 +105,7 @@ insertOrGetExisting handle src receivedAt req =
           , eventId       = eid
           , sourceEventId = irSourceEventId req
           , raisedAt      = irRaisedAt req
-          , receivedAt    = receivedAt
+          , receivedAt    = now
           , source        = src
           , ruleId        = irRuleId req
           , severity      = irSeverity req

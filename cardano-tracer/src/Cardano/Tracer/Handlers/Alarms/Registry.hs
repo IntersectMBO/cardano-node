@@ -70,7 +70,7 @@ newAlarmRegistry tracer AlarmsConfig
   pure AlarmRegistry
     { arStore               = store
     , arConsumers           = consumers
-    , arTraceRules          = map traceRuleFromConfig (fromMaybe [] alTraceRules)
+    , arTraceRules          = maybe [] (map traceRuleFromConfig) alTraceRules
     , arTimeseriesRules     = tsRules
     , arTimeseriesStatePath = alTimeseriesStatePath
     , arAuth                = authT
@@ -118,8 +118,8 @@ rejectEvent registry reason =
 checkTraceObjectsForAlarms :: AlarmRegistry -> Text -> [TraceObject] -> IO ()
 checkTraceObjectsForAlarms registry nodeName traceObjects =
   for_ (arTraceRules registry) \rule ->
-    for_ (mapMaybe (traceRuleRequest rule nodeName) traceObjects) \req ->
-      acceptEvent registry traceAlarmSource req
+    for_ (mapMaybe (traceRuleRequest rule nodeName) traceObjects)
+         (acceptEvent registry traceAlarmSource)
 
 readHistoryFiltered :: AlarmRegistry -> Maybe AlarmCursor -> Int -> AlarmFilter -> IO [(AlarmCursor, AlarmEvent)]
 readHistoryFiltered registry = readHistory (arStore registry)
@@ -167,7 +167,7 @@ evaluateTimeseriesRule registry tsHandle now rule = do
       Nothing -> failed "unexpected value shape from query"
       Just samples -> do
         reqs <- evaluateOnce rule now samples
-        for_ reqs \req -> acceptEvent registry timeseriesAlarmSource req
+        for_ reqs (acceptEvent registry timeseriesAlarmSource)
         for_ (arTimeseriesStatePath registry) \path ->
           saveTimeseriesState path (arTimeseriesRules registry)
  where

@@ -130,8 +130,7 @@ runScenario rule metric samples rounds = do
   registry <- newAlarmRegistry (assorted bundle) (mkAlarmsConfig rule)
   for_ samples \(offset, value) ->
     Timeseries.insert handle testSeries (t0 + offset) [(metric, value)]
-  for_ [1 .. rounds] \k ->
-    evaluateTimeseriesRules registry handle (roundTime k)
+  for_ [1 .. rounds] (evaluateTimeseriesRules registry handle . roundTime)
   readHistoryFiltered registry Nothing 100 emptyAlarmFilter
 
 --------------------------------------------------------------------------------

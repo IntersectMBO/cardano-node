@@ -1,5 +1,3 @@
-{-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE NumericUnderscores #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -34,6 +32,7 @@ import           Data.Aeson (decode, encode)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as KeyMap
 import           Data.Either (isLeft)
+import           Data.Foldable (traverse_)
 import qualified Data.List as List
 import           Data.List.NonEmpty (NonEmpty (..))
 import           Data.Map.Strict (Map)
@@ -47,7 +46,7 @@ import           System.Directory (getTemporaryDirectory, removeFile)
 import           System.IO (hClose, openTempFile)
 
 import           Test.Tasty
-import           Test.Tasty.QuickCheck hiding (classify, labels)
+import           Test.Tasty.QuickCheck hiding (classify, labels, tables)
 
 --------------------------------------------------------------------------------
 -- Test suite
@@ -233,7 +232,9 @@ propPruneThenResubmit = forAll genShortText \sid -> forAll genSeverity \sev -> i
   req <- mkRequestFromParts sid sev
   now <- getCurrentTime
   (_, ev1, _) <- insertOrGetExisting store testSource now req
-  later <- getCurrentTime
+  -- One second later, not a second 'getCurrentTime': with maxAge 0 the store
+  -- keeps an event of age 0, and two clock reads can return the same time.
+  let later = addUTCTime 1 now
   pruneOnce store later
   (_, ev2, created2) <- insertOrGetExisting store testSource later req
   pure $ conjoin
@@ -259,7 +260,7 @@ propRetentionMaxEvents =
   forAll (chooseInt (1, n - 1)) \k -> ioProperty do
     store <- newAlarmStore (AlarmsRetentionConfig Nothing (Just (fromIntegral k)))
     now   <- getCurrentTime
-    _ <- traverse (\i -> do
+    traverse_ (\i -> do
         req <- mkRequestFromParts (Text.pack ("evt-" <> show i)) Warning
         insertOrGetExisting store testSource now req) [1 .. n]
     pruneOnce store now
@@ -284,7 +285,7 @@ propHistoryAfterExclusive :: Property
 propHistoryAfterExclusive = forAll (chooseInt (2, 8)) \n -> ioProperty do
   store <- newAlarmStore (AlarmsRetentionConfig Nothing Nothing)
   now   <- getCurrentTime
-  _ <- traverse (\i -> do
+  traverse_ (\i -> do
       req <- mkRequestFromParts (Text.pack ("evt-" <> show i)) Warning
       insertOrGetExisting store testSource now req) [1 .. n]
   all_ <- readHistory store Nothing 100 emptyAlarmFilter
@@ -301,8 +302,7 @@ propHistoryAfterExclusive = forAll (chooseInt (2, 8)) \n -> ioProperty do
 
 -- | The empty filter accepts every event unconditionally.
 propEmptyFilterAccepts :: Property
-propEmptyFilterAccepts = forAll genEvent \ev ->
-  property (matchesFilter emptyAlarmFilter ev)
+propEmptyFilterAccepts = forAll genEvent (property . matchesFilter emptyAlarmFilter)
 
 -- | Concept doc: "requires the event to carry every key/value pair
 -- listed here (a submap check), not just an intersection." Test: if
@@ -341,9 +341,9 @@ genNarrowing ceiling_ = do
              Nothing -> oneof [pure Nothing, Just <$> genSeverity]
              Just s  -> Just <$> genSeverity `suchThat` (>= s)
   -- left-biased union: every ceiling entry survives with its value
-  scope <- Map.union (afScope ceiling_) <$> genLabels
+  scp   <- Map.union (afScope ceiling_) <$> genLabels
   lbls  <- Map.union (afLabels ceiling_) <$> genLabels
-  pure (AlarmFilter src rid sev scope lbls)
+  pure (AlarmFilter src rid sev scp lbls)
  where
   keepOrFix :: Maybe a -> Gen a -> Gen (Maybe a)
   keepOrFix (Just c) _   = pure (Just c)
@@ -714,11 +714,16 @@ propPdConsumerConfig = once $ conjoin
     , acpQueueCap       = Nothing
     , acpMaxBackoff     = Nothing
     }
-  full = minimal
-    { acpEnabled    = False
-    , acpUrl        = Just "http://127.0.0.1:9999/v2/enqueue"
-    , acpQueueCap   = Just 10
-    , acpMaxBackoff = Just 30
+  -- Spelled out, not as an update of 'minimal': a record update on the sum
+  -- type 'AlarmsConsumerConfig' fails -Wincomplete-record-updates on GHC 9.12.
+  full = AlarmsConsumerPagerDuty
+    { acpName           = "oncall"
+    , acpEnabled        = False
+    , acpFilter         = Nothing
+    , acpRoutingKeyFile = "/run/key"
+    , acpUrl            = Just "http://127.0.0.1:9999/v2/enqueue"
+    , acpQueueCap       = Just 10
+    , acpMaxBackoff     = Just 30
     }
 
 propPdEmptyKeyRejected :: Property
