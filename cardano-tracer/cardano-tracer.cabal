@@ -16,6 +16,7 @@ build-type:             Simple
 extra-doc-files:        README.md
                         CHANGELOG.md
 data-files:             test/alarms-smoke.sh
+                        configuration/alarms-example.json
 
 flag systemd
   description:          Enable systemd support.
@@ -302,6 +303,8 @@ test-suite cardano-tracer-test
                         Cardano.Tracer.Test.TestSetup
                         Cardano.Tracer.Test.Utils
                         Cardano.Tracer.Test.Queue.Tests
+                        Paths_cardano_tracer
+  autogen-modules:      Paths_cardano_tracer
   build-depends:        aeson
                       , async
                       , bytestring
