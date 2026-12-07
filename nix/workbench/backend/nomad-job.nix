@@ -4,6 +4,10 @@
 # To make it easier to improve and debug the almighty workbench!
 ################################################################################
 { pkgs
+  # The workbench's curated dependency list (../default.nix).
+  # This file names nothing from it; it hands the whole list to ../service/
+  # ssh.nix below, which picks what it needs the way every service does.
+, workbenchDependencies
 , stateDir
 , profileBundle
 , generatorTaskName
@@ -973,8 +977,7 @@ let
                   ../service/ssh.nix
                   {
                     inherit pkgs;
-                    bashInteractive = installables.bashInteractive.nix-store-path;
-                    coreutils = installables.coreutils.nix-store-path;
+                    inherit workbenchDependencies;
                     sshdExecutable = "${installables.openssh_hacks.nix-store-path}/bin/sshd";
                   }
               ;
