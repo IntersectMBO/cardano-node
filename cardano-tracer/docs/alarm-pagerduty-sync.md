@@ -37,14 +37,16 @@ consumers are required first").
 
 ## Why not the `webhook` consumer
 
-Pointing the existing `webhook` consumer at PagerDuty does not work:
+Pointing the `webhook` consumer at PagerDuty did not work:
 
-- `classify` in `Cardano.Tracer.Handlers.Alarms.Consumers` treats only 200 and
-  201 as delivered. PagerDuty answers `202 Accepted`, which `classify` reports as
-  a transient failure, so the worker would resend the event forever.
+- `classify` in `Cardano.Tracer.Handlers.Alarms.Consumers` treated only 200 and
+  201 as delivered. PagerDuty answers `202 Accepted`, which `classify` reported
+  as a transient failure, so the worker would have resent the event forever.
+  `classify` now accepts any 2xx (see [Delivery](#delivery)).
 - The webhook posts the raw `AlarmEvent` and authenticates with an
   `Authorization: Bearer` header. PagerDuty expects its own event shape and
-  authenticates by the `routing_key` inside the body.
+  authenticates by the `routing_key` inside the body. This is why `pagerduty`
+  is a consumer type of its own.
 
 ## PagerDuty interface
 
@@ -111,7 +113,7 @@ alConsumers:
 - **Routing key.** It is read once at startup and stripped of whitespace, the
   same way producer and reader tokens and the webhook's bearer token are read
   (`readTokenFile` in `Cardano.Tracer.Handlers.Alarms.Auth`). A missing or
-  empty file stops startup.
+  empty file stops startup, even for a consumer with `enabled: false`.
 - **No key in the config.** The key is never part of the configuration value.
   This matters because `cardano-tracer` traces its complete configuration at
   startup (`TracerConfigIs`), so the `ToJSON` instance shows only
@@ -198,7 +200,7 @@ This works for every producer without producer-specific code:
 | --- | --- | --- |
 | Timeseries rule | sample labels are merged into `labels`; `scope` is empty | one alert per rule and series |
 | Trace rule | `scope.nodeId` and `labels.namespace` | one alert per rule, node and namespace |
-| Hermod bridge | `scope` and `labels` are empty | one alert per formula |
+| Hermod bridge | whatever `scope` and `labels` the bridge sends; empty in the example below | one alert per formula and per distinct `scope` and `labels` |
 
 Examples:
 

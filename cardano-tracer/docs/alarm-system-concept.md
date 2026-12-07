@@ -1,6 +1,9 @@
 # Alarm system concept for `cardano-tracer`
 
-Status: proposal
+Status: partly implemented; see [Implementation status](#implementation-status).
+How to configure and use it is described in the
+[Alarms section of cardano-tracer.md](cardano-tracer.md#alarms), which is the
+reference for configuration keys, defaults and status codes.
 
 ## Summary
 
@@ -36,6 +39,25 @@ active/resolved lifecycle in this proposal.
 - Defining a new rule language. Hermod continues to use its LTL language and
   timeseries rules use the existing `cardano-timeseries-io` query language.
 - Letting remote clients create arbitrary timeseries rules through the API.
+
+## Implementation status
+
+This document describes the intended design. The current implementation
+covers most of it:
+
+| Area | Status |
+| --- | --- |
+| Alarm event, authenticated ingress, idempotency | implemented |
+| History API | implemented; requests can filter by `source`, `ruleId` and `minSeverity`, not by `scope` or `labels` |
+| Alarm store | in memory: lost on restart; retention by age and count |
+| Trace severity rules | implemented |
+| Timeseries rules | implemented, including `for`, `repeatEvery` and optional state persistence; no node scope, no limits on query time, result size or concurrency, missing data not traced |
+| Consumers | `log`, `webhook` and `pagerduty` ([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)); retries are unbounded, queues are in memory, delivery failures go to standard error only |
+| Security | token files, deny by default, source from the credential, body size limit; no rate limits, no limits on labels or JSON depth, no administrator role; plain HTTP unless `epForceSSL` is set |
+| Observability | traces for accepted, duplicate, rejected and dispatched alarms, history reads and evaluation failures; no metrics |
+| Live subscription (SSE) | not implemented (a possible future feature) |
+
+Sections below that describe something not yet built say so.
 
 ## Terminology
 
@@ -123,7 +145,8 @@ choose its own source identity.
 
 `scope` contains well-known routing dimensions. `labels` is an extensible map for
 consumer filtering. `details` is source-specific JSON and must have configured
-size and nesting limits.
+size and nesting limits. (Today only the size of the whole request is limited,
+by `alcMaxEventBytes`.)
 
 The pair `(source, sourceEventId)` is the idempotency key. Re-submitting the same
 event returns the already assigned `eventId` and does not dispatch it twice.
@@ -159,7 +182,8 @@ validation or authorisation error is logged locally and is not retried forever.
 Timeseries rules are configured in `cardano-tracer` and evaluated in process.
 A rule consists of:
 
-- a stable identifier, summary, severity, labels, and optional node scope;
+- a stable identifier, summary, severity, labels, and optional node scope (not
+  implemented yet: timeseries alarms have an empty `scope`);
 - an existing timeseries query that evaluates to a boolean vector;
 - an evaluation interval;
 - an optional `for` duration for which the expression must remain true; and
@@ -189,6 +213,10 @@ The evaluator must put limits on query execution time, result cardinality, and
 concurrent evaluations so alarm rules cannot starve normal timeseries ingestion
 and queries.
 
+Today, evaluation errors are traced as `Tracer.AlarmTimeseriesEvalFailed`.
+Missing data is treated as false without a trace, and the evaluator has none of
+these limits yet: each rule runs in its own thread.
+
 ### Trace severity rules
 
 `cardano-tracer` already receives every trace message forwarded by the connected
@@ -209,8 +237,8 @@ The mapping from a matching trace message to the alarm event is:
 | namespace (dot-joined) | `labels.namespace` |
 | machine-readable message, hostname, thread ID | `details` |
 
-The trusted `source` is the constant `trace`: like the future timeseries rules,
-this is an internal producer that never passes HTTP authentication, so its
+The trusted `source` is the constant `trace`: like the timeseries rules (source
+`timeseries`), this is an internal producer that never passes HTTP authentication, so its
 identity is fixed rather than derived from a credential.
 
 Flood prevention reuses the idempotency key instead of a separate rate limiter:
@@ -243,16 +271,23 @@ Filters can select `source`, `ruleId`, minimum severity, scope fields, and label
 The first implementation should support conjunction only. More complex boolean
 filter expressions can be added later without changing `AlarmEvent`.
 
-Consumer types are intentionally not fixed by this concept. Likely initial
-implementations are `webhook`, `email`, and `log`. A webhook is a useful generic
-first delivery mechanism because downstream systems can adapt it to chat or
-incident-management products.
+Consumer types are intentionally not fixed by this concept. The implemented
+types are `log`, `webhook` and `pagerduty`
+([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)); `email` is not
+implemented. A webhook is a useful generic delivery mechanism because
+downstream systems can adapt it to chat or incident-management products.
 
 Consumer workers use bounded, independent queues. A slow or broken destination
 must not block alarm ingestion or other consumers. Delivery is at least once for
 consumers that enable retries; a destination should therefore deduplicate using
 `eventId`. Exhausted delivery attempts are retained as operational failures and
 traced by `cardano-tracer`. They do not create alarm events recursively.
+
+Today, the `webhook` and `pagerduty` workers retry transient failures without
+a limit, so a long outage holds a consumer's queue; once it is full, new alarms
+are dropped. Retries, drops and permanent failures are reported on standard
+error only, and `Tracer.AlarmDispatched` is traced when an alarm is queued, not
+when it is delivered.
 
 ## API
 
@@ -269,9 +304,11 @@ Content-Type: application/json
 
 - `201 Created` for a newly accepted event;
 - `200 OK` for an idempotent replay;
-- `400 Bad Request` for invalid input;
-- `401 Unauthorized` or `403 Forbidden` for rejected credentials; and
-- `429 Too Many Requests` when producer limits are exceeded.
+- `400 Bad Request` for invalid input, including a request larger than the
+  size limit;
+- `401 Unauthorized` for a missing or rejected credential; and
+- `429 Too Many Requests` when producer limits are exceeded (not implemented
+  yet: there are no producer limits).
 
 The response contains `eventId`, `receivedAt`, and whether the event was newly
 created.
@@ -284,61 +321,65 @@ Authorization: Bearer <reader token>
 ```
 
 Results are ordered by the store cursor and use cursor pagination. Supported
-filters mirror the simple consumer filters. Retention is configurable.
+filters mirror the simple consumer filters; today a request can filter by
+`source`, `ruleId` and `minSeverity`, not yet by `scope` or `labels`. A
+reader's filter is a ceiling that the request may only narrow (`403`
+otherwise). Retention is configurable.
 
 ## Configuration sketch
 
-The precise Haskell representation can be refined during implementation. This
-YAML illustrates the intended operator-facing configuration:
+The configuration keys follow the style of the rest of the `cardano-tracer`
+configuration (prefixed field names such as `alEndpoint` and `pcTokenFile`).
+The [Alarms section of cardano-tracer.md](cardano-tracer.md#alarms) is the
+reference for every key and its default. An example in YAML:
 
 ```yaml
 alarms:
-  endpoint:
+  alEndpoint:
     epHost: "127.0.0.1"
     epPort: 3210
     epForceSSL: true
-  retention:
-    maxAge: 7d
-    maxEvents: 100000
-  limits:
-    maxEventBytes: 262144
-    ingressQueue: 1000
-  authentication:
-    producers:
-      - name: hermod-mainnet
-        tokenFile: "/run/secrets/hermod-alarm-token"
-        source: hermod-recon
-    readers:
-      - name: operations-dashboard
-        tokenFile: "/run/secrets/dashboard-alarm-token"
-        allowHistory: true
-        filter:
+  alRetention:
+    arcMaxAgeSeconds: 604800
+    arcMaxEvents: 100000
+  alLimits:
+    alcMaxEventBytes: 262144
+  alAuthentication:
+    aacProducers:
+      - pcName: hermod-mainnet
+        pcTokenFile: "/run/secrets/hermod-alarm-token"
+        pcSource: hermod-recon
+    aacReaders:
+      - rcName: operations-dashboard
+        rcTokenFile: "/run/secrets/dashboard-alarm-token"
+        rcAllowHistory: true
+        rcFilter:
           minSeverity: warning
-          labels:
-            team: node-operations
-  timeseriesRules:
+  alTimeseriesRules:
     - ruleId: high-ping-latency
       summary: "Average node ping latency is above 500 ms"
       severity: warning
       query: "avg_over_time (netdata_statsd_cardano_node_ping_latency_ms_gauge_value_average[now - 5m; now]) > 500"
-      evaluateEvery: 30s
-      for: 2m
+      evaluateEvery: 30
+      for: 120
       labels:
         team: node-operations
-  traceRules:
+  alTraceRules:
     - ruleId: error-traces
       summary: "A trace message with severity error or above was received"
       threshold: error
       suppressForSecs: 300
       labels:
         team: node-operations
-  consumers:
+  alConsumers:
     - name: alarm-audit-log
       type: log
       enabled: true
       filter:
         minSeverity: warning
 ```
+
+Durations are whole seconds. Unknown keys stop `cardano-tracer` at startup.
 
 Secrets should be read from protected files or an equivalent secret provider,
 not written directly into the main configuration. TLS uses the existing
@@ -364,6 +405,11 @@ The core guarantee is: after the service reports an event as accepted, the event
 is durable until retention removes it. Configured consumers receive at-least-once
 delivery when retries are enabled.
 
+The current store does not give this guarantee yet. It is in memory: a restart
+loses the history, the idempotency keys and the consumer queues, and the
+history cursors start again at 0. Retention by age and count is implemented;
+without a configured retention, nothing is pruned.
+
 ## Security
 
 - Deny producer and history access by default.
@@ -378,10 +424,19 @@ delivery when retries are enabled.
 - Refuse to start an externally reachable clear-text endpoint unless an explicit
   insecure setting is enabled.
 
-A producer credential may omit `tokenFile` entirely, making it an "open
+Implemented today: access is denied by default, the producer source comes from
+the credential, credentials are read from files and kept out of the traced
+configuration, and the request size is bounded. Not implemented: an
+administrator role, request and connection limits, and limits on labels, JSON
+depth and result size. The endpoint serves plain HTTP unless `epForceSSL` is
+set. `alAllowInsecure` permits an open producer (below), and plain HTTP when
+`epForceSSL` is set without a certificate; it is not needed for plain HTTP
+otherwise.
+
+A producer credential may omit `pcTokenFile` entirely, making it an "open
 producer": ingress requests that carry no `Authorization` header at all are
 attributed to it with no authentication whatsoever. This is only accepted
-when `allowInsecure: true`, and at most one such producer may be configured
+when `alAllowInsecure: true`, and at most one such producer may be configured
 (otherwise an unauthenticated request would be ambiguous as to which producer
 it belongs to); any request that does carry an `Authorization` header is
 still resolved by the usual token lookup, and an unrecognised token is still
@@ -409,6 +464,12 @@ Alarm infrastructure failures must not create alarms through the same pipeline,
 which could cause a feedback loop. They are emitted as normal internal traces and
 metrics.
 
+Implemented today are traces for accepted, duplicate and rejected ingress
+requests, dispatched alarms, history reads and timeseries evaluation failures
+(listed in the [Alarms section of cardano-tracer.md](cardano-tracer.md#alarms)).
+There are no metrics, and consumer delivery is not traced. Alarm traces go to
+`cardano-tracer`'s own output, not through the alarm pipeline.
+
 ## Failure behaviour
 
 - If Hermod cannot reach `cardano-tracer`, Hermod retries with its stable
@@ -424,26 +485,37 @@ metrics.
   When state is unavailable, the evaluator observes one complete `for` duration
   before publishing.
 
+Today: the store is in memory, so it cannot become unavailable, but a restart
+loses it. A failed timeseries query keeps the rule's previous state; there is
+no stale-state timeout. Rule state survives a restart when
+`alTimeseriesStatePath` is set.
+
 ## Suggested implementation phases
+
+The status of each item is given in brackets.
 
 ### Phase 1: alarm core and Hermod ingress
 
-- Introduce `AlarmEvent`, validation, store, and idempotent ingress.
-- Add the authenticated history endpoint.
-- Add a `log` consumer to exercise filtering and dispatch.
+- Introduce `AlarmEvent`, validation, store, and idempotent ingress. [done;
+  the store is in memory]
+- Add the authenticated history endpoint. [done]
+- Add a `log` consumer to exercise filtering and dispatch. [done]
 - Add either the native Hermod HTTP sink or the temporary machine-trace adapter.
+  [not part of this repository]
 
 ### Phase 2: timeseries evaluation
 
-- Add configuration and validation for timeseries rules.
-- Implement edge/`for` state and persistence.
-- Add evaluator safety limits and metrics.
+- Add configuration and validation for timeseries rules. [done]
+- Implement edge/`for` state and persistence. [done]
+- Add evaluator safety limits and metrics. [open]
 
 ### Phase 3: production consumers
 
-- Select and implement the required consumer types.
+- Select and implement the required consumer types. [`webhook` and
+  `pagerduty` done]
 - Add independent retry queues and persisted delivery attempts where required.
-- Add operational dashboards and retention tooling.
+  [independent in-memory queues done; persistence open]
+- Add operational dashboards and retention tooling. [open]
 
 ## Possible future features
 
@@ -495,11 +567,13 @@ disconnects to the exposed metrics and traces.
 The following choices do not block the architecture:
 
 1. Which push consumers are required first (`webhook`, `email`, a message broker,
-   or another integration).
-2. Which embedded storage backend should implement `AlarmStore`.
+   or another integration). Partly answered: `webhook` and `pagerduty` exist;
+   `email` and a message broker do not.
+2. Which embedded storage backend should implement `AlarmStore`. So far the
+   store is in memory; a durable backend is still to be chosen.
 3. Whether Hermod Recon gains a native HTTP alarm sink immediately or initially uses an
    adapter.
 4. Whether configuration hot reload is needed.
 5. Whether consumer retry queues must survive process restart in the first
-   release.
+   release. So far they do not.
 
