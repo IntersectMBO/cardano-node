@@ -605,4 +605,3 @@ propLagAlarm = forAll genLagAlarm \scenario -> ioProperty do
   pure $ counterexample
     ("scenario: " <> show scenario <> "\nexpected exactly one alarm; got: " <> show events)
     (length events === 1)
-

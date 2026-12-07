@@ -557,7 +557,7 @@ The optional field `alarms` turns on the alarm service. An alarm is a one-shot e
 2. **Trace rules** raise an alarm for trace messages at or above a severity.
 3. **Timeseries rules** evaluate a query against the timeseries store.
 
-`cardano-tracer` stores every alarm in a history that readers can query, and passes it on to the configured consumers: the log, a webhook, or PagerDuty. The design is described in [alarm-system-concept.md](alarm-system-concept.md).
+`cardano-tracer` stores every alarm in a history that readers can query, and passes it on to the configured consumers: the log, a webhook, or PagerDuty. Operators who just want to turn it on will find a walkthrough in [alarm-system-howto.md](./alarm-system-howto.md); the design behind it is in [alarm-system-concept.md](./alarm-system-concept.md).
 
 `cardano-tracer` checks every key in `alarms` when it starts. An unknown key stops it with the location of the key, for example:
 
@@ -802,5 +802,3 @@ The optional field `verbosity` specifies the verbosity level for the `cardano-tr
 3. `Maximum` - all the messages will be shown in standard output. **Caution**: the number of messages can be huge.
 
 Please note that if you skip this field, `ErrorsOnly` verbosity will be used by default.
-
-
