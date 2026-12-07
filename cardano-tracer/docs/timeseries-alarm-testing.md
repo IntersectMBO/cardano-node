@@ -30,16 +30,16 @@ only as metrics forwarded from nodes. Test strategies have to respect that.
 
 ## Level 1 (recommended): in-process tests
 
-Follow the style of `Cardano.Tracer.Test.Alarms.Tests`: no server, no
-processes, everything driven directly. This is the right level for testing
+Follow the style of `Cardano.Tracer.Test.Alarms.TimeseriesTests`: no server,
+no processes, everything driven directly. This is the right level for testing
 rule logic (thresholds, `for` durations, edge-triggering, repeat intervals).
 
 ```haskell
 propHighLatencyRaisesAlarm :: Property
 propHighLatencyRaisesAlarm = once $ ioProperty do
   bundle <- mkTraceBundle (SeverityF (Just Warning))
-  handle <- Timeseries.create @(Tree Double) (timeseries bundle) (Just noPruneConfig)
-  registry <- newAlarmRegistry (assorted bundle) testAlarmsConfig
+  handle <- Timeseries.create @(Tree Double) (timeseries bundle) (Just testTimeseriesConfig)
+  registry <- newAlarmRegistry (assorted bundle) (mkAlarmsConfig highLatencyRule)
 
   -- 1. Arrange: insert all samples up front (queries only look backward)
   let t0 = 1_700_000_000_000                       -- fixed ms timestamp
@@ -73,9 +73,15 @@ samples, call `execute handle at query`, and assert on the returned `Value`
 Determinism pitfalls, learned the hard way (all verified against
 `cardano-timeseries-io`):
 
-- **Create the store with pruning disabled** (`pruningPeriodMillis =
-  Nothing`). The pruner compares against the real wall clock and silently
-  deletes fixed historical test timestamps.
+- **Keep the pruner away from the test data, but keep it running.** The
+  pruner compares against the real wall clock, so with a short retention it
+  silently deletes fixed historical test timestamps. Use a retention window
+  large enough to reach back to them but small enough not to wrap the
+  `Word64` arithmetic (`TimeseriesTests` uses 10^12 ms). Do **not** disable
+  the pruner with `pruningPeriodMillis = Nothing`: it then waits forever on an
+  `MVar`, and once the test's handle is garbage, the RTS deadlock detector
+  kills it, and the exception surfaces through `link` in a later test.
+  `testTimeseriesConfig` in `TimeseriesTests` does both.
 - **Instant lookups have a 300 s staleness bound** — a rule evaluated at `t`
   sees a series only if it has a sample in `(t - 300 s, t]`, so test data
   must keep sampling at least that often across the whole horizon.
@@ -118,17 +124,21 @@ per-series `sourceEventId` prefix (`ts:<ruleId>:node_name=node-1:`).
 
 ## Level 2: end-to-end with a launched `cardano-tracer`
 
-One smoke test should cover the full wiring: config parsing, store, evaluator
-thread, alarm history endpoint. The pattern is the one `Test.Logs` uses:
-start the tracer and a forwarder in-process inside a tasty test, then assert
-over HTTP.
+The existing end-to-end test is `test/alarms-smoke.sh`, run by the test suite
+`cardano-tracer-alarms-smoke`. It starts a real `cardano-tracer` and checks
+the alarm endpoint with `curl`: ingress, idempotent replay, history, and the
+`401` and `400` cases. With `PAGERDUTY_ROUTING_KEY_FILE` set, it also sends an
+alarm to PagerDuty (see `alarm-pagerduty-sync.md`).
 
-Configuration for the test (YAML):
+It does not cover timeseries rules yet. A timeseries smoke test would also
+cover the evaluator thread and needs data in the store. A configuration for it
+(YAML):
 
 ```yaml
 networkMagic: 42
 network:
-  acceptAt: "tracer.sock"
+  tag: AcceptAt
+  contents: "tracer.sock"
 logging:
   - logRoot: "logs"
     logMode: FileMode
@@ -137,23 +147,22 @@ hasTimeseries:
   epHost: "127.0.0.1"
   epPort: 3300
 alarms:
-  endpoint:
+  alEndpoint:                     # plain HTTP: no epForceSSL
     epHost: "127.0.0.1"
     epPort: 3210
-  allowInsecure: true            # test only -- no TLS certificate
-  authentication:
-    producers: []
-    readers:
-      - name: test-reader
-        tokenFile: "reader.token" # written by the test setup
-        allowHistory: true
-  timeseriesRules:
+  alAuthentication:
+    aacProducers: []
+    aacReaders:
+      - rcName: test-reader
+        rcTokenFile: "reader.token" # written by the test setup
+        rcAllowHistory: true
+  alTimeseriesRules:
     - ruleId: high-latency
       summary: "latency above threshold"
       severity: warning
       query: "avg_over_time (ping_latency_ms[now - 5m; now]) > 500"
       evaluateEvery: 1            # seconds; keep the test fast
-  consumers: []
+  alConsumers: []
 ```
 
 Feeding data -- two workable options:
@@ -203,6 +212,8 @@ Level 1 covers determinism and Level 2 covers wiring.
 | 1: in-process | query + rule semantics | `Timeseries.insert`, fixed timestamps | full |
 | 2: launched tracer | config, threads, HTTP, history | test forwarder (EKG metrics) | poll with deadline |
 
-Put Level-1 properties in `Cardano.Tracer.Test.Alarms.Tests` (they need no
-work directory) and the Level-2 smoke test in its own module following
-`Test.Logs`' `propRunInLogsStructure` pattern.
+Level-1 properties for timeseries rules live in
+`Cardano.Tracer.Test.Alarms.TimeseriesTests` (they need no work directory).
+A timeseries smoke test can extend `test/alarms-smoke.sh`, or follow
+`Test.Logs`' `propRunInLogsStructure` pattern if it drives the test forwarder
+in-process.

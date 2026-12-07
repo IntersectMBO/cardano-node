@@ -21,6 +21,7 @@
   - [Prometheus](#prometheus)
     - [Prometheus HTTP service discovery](#prometheus-http-service-discovery)
   - [EKG Monitoring](#ekg-monitoring)
+  - [Alarms](#alarms)
   - [Verbosity](#verbosity)
 
 # Introduction
@@ -547,6 +548,250 @@ $ curl --silent -H 'Accept: application/json' '127.0.0.1:3100/12700130004' | jq 
       "val": 1014189896
     },
 ```
+
+## Alarms
+
+The optional field `alarms` turns on the alarm service. An alarm is a one-shot event: a rule, a severity and a summary, with no acknowledged or resolved state. Alarms come from three sources:
+
+1. **Producers**, such as a Hermod ReCon bridge, post alarms to an HTTP endpoint.
+2. **Trace rules** raise an alarm for trace messages at or above a severity.
+3. **Timeseries rules** evaluate a query against the timeseries store.
+
+`cardano-tracer` stores every alarm in a history that readers can query, and passes it on to the configured consumers: the log, a webhook, or PagerDuty. The design is described in [alarm-system-concept.md](alarm-system-concept.md).
+
+`cardano-tracer` checks every key in `alarms` when it starts. An unknown key stops it with the location of the key, for example:
+
+```
+Invalid tracer's configuration: AesonException "Error in $.alarms.alConsumers[0].filter: unknown key(s) \"minSeverty\"; expected one of \"source\", \"ruleId\", \"minSeverity\", \"scope\", \"labels\""
+```
+
+### Example
+
+```
+"alarms": {
+  "alEndpoint": {
+    "epHost": "0.0.0.0",
+    "epPort": 3210,
+    "epForceSSL": true
+  },
+  "alRetention": {
+    "arcMaxAgeSeconds": 604800,
+    "arcMaxEvents": 100000
+  },
+  "alAuthentication": {
+    "aacProducers": [
+      {
+        "pcName": "hermod-mainnet",
+        "pcTokenFile": "/run/secrets/hermod-alarm-token",
+        "pcSource": "hermod-recon"
+      }
+    ],
+    "aacReaders": [
+      {
+        "rcName": "dashboard",
+        "rcTokenFile": "/run/secrets/dashboard-alarm-token",
+        "rcAllowHistory": true,
+        "rcFilter": { "minSeverity": "warning" }
+      }
+    ]
+  },
+  "alConsumers": [
+    { "type": "log", "name": "audit-log" },
+    {
+      "type": "pagerduty",
+      "name": "oncall",
+      "filter": { "minSeverity": "error" },
+      "routingKeyFile": "/run/secrets/pagerduty-routing-key"
+    }
+  ],
+  "alTraceRules": [
+    { "ruleId": "error-traces", "threshold": "error" }
+  ]
+}
+```
+
+`epForceSSL` needs the top-level field `tlsCertificate`:
+
+```
+"tlsCertificate": {
+  "certificateFile": "/etc/cardano-tracer/cert.pem",
+  "certificateKeyFile": "/etc/cardano-tracer/key.pem"
+}
+```
+
+The file [`configuration/alarms-example.json`](../configuration/alarms-example.json) is a smaller, local demo configuration with an open producer.
+
+### Endpoint and TLS
+
+The required field `alEndpoint` gives the host and port of the alarm HTTP endpoint. Its port must differ from the ports of the other services.
+
+| `epForceSSL` | `tlsCertificate` | `alAllowInsecure` | Result |
+| --- | --- | --- | --- |
+| absent or `false` | any | any | plain HTTP |
+| `true` | set | any | HTTPS |
+| `true` | not set | absent or `false` | the alarm endpoint does not start (`Tracer.AlarmRejected`); rules and consumers still run |
+| `true` | not set | `true` | plain HTTP, with a `Tracer.MissingCertificate` warning |
+
+With plain HTTP, bearer tokens cross the network in clear text. Use it only on `127.0.0.1` or behind a reverse proxy that terminates TLS.
+
+### Credentials
+
+The required field `alAuthentication` lists producers (`aacProducers`) and readers (`aacReaders`). At least one of the two lists must have an entry.
+
+A producer has:
+
+- `pcName`: a name for the logs;
+- `pcTokenFile`: a file holding its bearer token;
+- `pcSource`: the source recorded on every alarm it posts. A request cannot choose its own source. Do not use `trace` or `timeseries`, which the built-in rules use.
+
+A reader has:
+
+- `rcName`: a name for the logs;
+- `rcTokenFile`: a file holding its bearer token;
+- `rcAllowHistory`: whether it may read the history (default `false`);
+- `rcFilter`: an optional [filter](#filters) that limits what it may read.
+
+Token files are read once at startup and stripped of surrounding whitespace. A missing or empty file stops `cardano-tracer`. Clients send the token as `Authorization: Bearer <token>`.
+
+**Open producer.** A producer without `pcTokenFile` (absent or `null`) is the open producer: requests with no `Authorization` header are accepted as coming from it. Only one producer may be open, and only with `"alAllowInsecure": true`. A request that carries a wrong token is still rejected.
+
+### Retention and limits
+
+The history is kept in memory.
+
+- `alRetention` limits it by age (`arcMaxAgeSeconds`, counted from when `cardano-tracer` received the alarm) and by count (`arcMaxEvents`). Pruning runs every 60 seconds, so the count can briefly exceed `arcMaxEvents`. **Without `alRetention`, nothing is pruned**, and the history grows until `cardano-tracer` restarts.
+- `alLimits.alcMaxEventBytes` limits the size of a posted alarm (default 262144 bytes). A larger request gets `400`.
+
+### Filters
+
+Consumers (`filter`) and readers (`rcFilter`) use the same filter. Every field is optional, and an alarm must match all the fields that are given:
+
+- `source`: the alarm's source;
+- `ruleId`: the alarm's rule;
+- `minSeverity`: the lowest severity that matches;
+- `scope`, `labels`: maps that the alarm's `scope` or `labels` must contain.
+
+A filter with no fields matches every alarm. Severities are `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert` and `emergency`, in lowercase.
+
+### Consumers
+
+The required field `alConsumers` lists the consumers; the list may be empty. Every consumer has a `type`, a unique `name`, an optional `filter`, and `enabled` (default `true`).
+
+| `type` | Fields | What it does |
+| --- | --- | --- |
+| `log` | — | traces each matching alarm as `Tracer.AlarmDispatched` |
+| `webhook` | `url` (required), `bearerTokenFile`, `queueCapacity` (default 1000), `maxBackoffSecs` (default 60) | POSTs the alarm's JSON to `url`, with `Authorization: Bearer` and the token from `bearerTokenFile` if given |
+| `pagerduty` | `routingKeyFile` (required), `url` (default `https://events.pagerduty.com/v2/enqueue`), `queueCapacity` (default 1000), `maxBackoffSecs` (default 300) | sends a PagerDuty Events API v2 `trigger`, as described in [alarm-pagerduty-sync.md](alarm-pagerduty-sync.md) |
+
+`webhook` and `pagerduty` deliver through a bounded queue per consumer, one alarm at a time and in order:
+
+- any `2xx` response counts as delivered;
+- `429`, `5xx` and network errors are retried, waiting 1 second and then twice as long each time, up to `maxBackoffSecs`. There is no limit on the number of retries;
+- other `4xx` responses drop the alarm;
+- when the queue is full, new alarms are dropped.
+
+Retries and drops are reported on standard error only. `Tracer.AlarmDispatched` means the alarm was queued, not that it was delivered.
+
+A webhook's token goes into the file named by `bearerTokenFile`; a `bearerToken` field stops `cardano-tracer`, because the configuration is traced at startup. Token and routing-key files are read at startup, even for a consumer with `"enabled": false`.
+
+### Trace rules
+
+The optional field `alTraceRules` lists rules over the trace messages that nodes forward:
+
+- `ruleId` (required);
+- `threshold` (required): the lowest severity that raises an alarm;
+- `summary`: the alarm's summary;
+- `suppressForSecs`: the length of the suppression window (default 300);
+- `labels`: added to every alarm of the rule.
+
+The alarm has source `trace` and the message's own severity. Its `scope.nodeId` is the node's name, and `labels.namespace` the message's namespace. All matches from one node and namespace within one window become a single alarm.
+
+### Timeseries rules
+
+The optional field `alTimeseriesRules` lists rules over the timeseries store. **They only run when `hasTimeseries` is configured**; otherwise they are ignored without a warning.
+
+- `ruleId` (required);
+- `severity` (required);
+- `query` (required): a `cardano-timeseries-io` query that returns booleans, or a comparison such as `m now > 200` that returns the series for which it holds;
+- `evaluateEvery` (required): seconds between evaluations;
+- `for`: seconds the condition must hold before the first alarm (default 0);
+- `repeatEvery`: seconds between reminder alarms while the condition still holds (default: no reminders);
+- `summary`, `labels`.
+
+Each series alarms on its own, and its labels are added to the alarm's `labels`. The alarm has source `timeseries`. When the condition stops holding and later holds again, a new alarm is raised. All durations are whole seconds. [grafana-alerts-as-timeseries-rules.md](grafana-alerts-as-timeseries-rules.md) has example rules.
+
+The optional field `alTimeseriesStatePath` names a JSON file in which the rules keep their state, so that a restart does not raise the same alarms again. Errors while evaluating a rule or writing this file are traced as `Tracer.AlarmTimeseriesEvalFailed`.
+
+### HTTP API
+
+A producer posts an alarm:
+
+```
+$ curl -H "Authorization: Bearer $(cat producer.token)" \
+       -H 'Content-Type: application/json' \
+       -d '{"sourceEventId": "chain-growth-42:1765101600",
+            "raisedAt": "2026-12-07T10:00:00Z",
+            "ruleId": "chain-growth-42",
+            "severity": "critical",
+            "summary": "Chain did not grow within the expected interval",
+            "labels": {"team": "node-operations"}}' \
+       https://127.0.0.1:3210/alarms/v1/events
+{"created":true,"eventId":"1765101540123-17","receivedAt":"2026-12-07T10:00:00.412Z"}
+```
+
+`sourceEventId`, `raisedAt`, `ruleId`, `severity` and `summary` are required; `scope` and `labels` (string maps) and `details` (any JSON) are optional. Together with the producer's source, `sourceEventId` identifies the alarm, so a producer can safely retry.
+
+| Response | Meaning |
+| --- | --- |
+| `201` | a new alarm; it is passed to the consumers |
+| `200` | this `sourceEventId` was already accepted; it is not passed on again (`"created": false`) |
+| `400` | invalid JSON, a missing field, an unknown severity, or a request larger than `alcMaxEventBytes` |
+| `401` | no token, or a token that is not a producer's |
+
+A reader reads the history:
+
+```
+$ curl -H "Authorization: Bearer $(cat reader.token)" \
+       'https://127.0.0.1:3210/alarms/v1/events?minSeverity=warning&limit=100'
+{"events":[...],"nextCursor":"17"}
+```
+
+The query parameters are `after` (a cursor), `limit` (default 100), `source`, `ruleId` and `minSeverity`. To read the next page, pass `nextCursor` as `after`; it is `null` when the page is empty. Each event has `schemaVersion`, `eventId`, `sourceEventId`, `raisedAt`, `receivedAt`, `source`, `ruleId`, `severity`, `summary`, `scope`, `labels` and `details`.
+
+The request must be at least as narrow as the reader's `rcFilter`: it has to repeat the filter's `source` and `ruleId`, and ask for a `minSeverity` at least as high. Otherwise, or without `rcAllowHistory`, the answer is `403`. Other paths get `404`.
+
+### Startup checks
+
+`cardano-tracer` does not start when the `alarms` configuration has:
+
+- an unknown key;
+- no producer and no reader;
+- more than one open producer, or an open producer without `"alAllowInsecure": true`;
+- two consumers with the same name;
+- an `epHost` that is empty, or a port used by another service;
+- a token, `bearerTokenFile` or `routingKeyFile` that is missing or empty;
+- a webhook with a `bearerToken` field.
+
+### Traces
+
+| Namespace | Severity | Meaning |
+| --- | --- | --- |
+| `Tracer.StartedAlarms` | Info | the alarm endpoint started |
+| `Tracer.AlarmAccepted` | Info | a new alarm was stored |
+| `Tracer.AlarmDuplicate` | Debug | an alarm was posted again |
+| `Tracer.AlarmRejected` | Warning | a request was too large or invalid, or the endpoint did not start |
+| `Tracer.AlarmDispatched` | Info | an alarm was passed to a consumer |
+| `Tracer.AlarmHistoryRead` | Info | a reader read the history |
+| `Tracer.AlarmTimeseriesEvalFailed` | Warning | a timeseries rule could not be evaluated, or its state not saved |
+
+Requests rejected with `401` are not traced.
+
+### Current limitations
+
+- The history is in memory. A restart loses it and restarts the cursors at 0, so a reader that keeps an old cursor misses alarms until the new cursors pass it.
+- Delivery failures of `webhook` and `pagerduty` appear on standard error only, not as traces or metrics.
+- A reader whose `rcFilter` contains `scope` or `labels` always gets `403`, because a history request cannot ask for `scope` or `labels`.
+- There are no request rate limits.
 
 ## Verbosity
 

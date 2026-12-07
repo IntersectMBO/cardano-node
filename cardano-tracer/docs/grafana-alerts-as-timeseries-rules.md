@@ -9,14 +9,14 @@ document shows how the `cardano-node` alerts from that catalogue map onto
 timeseries rules in the new alarm system (Phase 2 of the concept doc) — what
 translates directly, what changes, and what does not carry over.
 
-The comparison is against the four node-related files:
+The comparison is against the five node-related files:
 `cardano-node.nix-import`, `cardano-node-forge.nix-import`,
 `cardano-node-network.nix-import`, `cardano-node-quality.nix-import`, and
 `cardano-node-divergence.nix-import`.
 
 ## Rule anatomy: Grafana vs. alarm system
 
-| Grafana / Prometheus rule | Alarm system `timeseriesRules` entry |
+| Grafana / Prometheus rule | Alarm system `alTimeseriesRules` entry |
 | --- | --- |
 | `alert` (name) | `ruleId` |
 | `expr` (PromQL) | `query` (`cardano-timeseries-io` language) |
@@ -71,10 +71,13 @@ with the `metrics` query before deploying (see caveats).
 
 Durations (`evaluateEvery`, `for`) are plain integer seconds. Instant
 selectors are applied to `now`; range windows take the metric unapplied.
+Timeseries rules only run when `hasTimeseries` is configured; the other keys
+of the `alarms` section are described in the
+[Alarms section of cardano-tracer.md](cardano-tracer.md#alarms).
 
 ```yaml
 alarms:
-  timeseriesRules:
+  alTimeseriesRules:
     # --- cardano-node.nix-import -------------------------------------------
     - ruleId: blockheight-unchanged            # cardano_node_blockheight_unchanged
       summary: "Blockheight unchanged for more than 7 minutes"
@@ -265,14 +268,16 @@ fallback disappears.
 - **Labels.** The store's series label is `node_name` (set by the acceptor),
   not Prometheus's `instance`/`environment`. Rules that filter on
   `environment` need that label to exist in the store, or need the filter
-  dropped. Alarm routing dimensions come from the rule's `labels`/scope
-  config plus the series key, not from annotation templates.
+  dropped. Alarm routing dimensions come from the rule's `labels` plus the
+  series labels, not from annotation templates (timeseries alarms have no
+  `scope` yet).
 - **Metric names.** Names pass through `sanitiseMetricName` on ingestion.
   Before writing a rule, list what the store actually holds:
   `GET /timeseries/query?query=metrics`.
 - **Delivery.** Grafana pages via its contact points; here, delivery is the
-  consumer configuration (today `log`; `webhook`/`email` planned). Porting
-  the rules is independent of porting the paging integration.
+  consumer configuration: `log`, `webhook`, and `pagerduty` for paging
+  (`alarm-pagerduty-sync.md`). Porting the rules is independent of porting
+  the paging integration.
 - **Testing.** Each ported rule should get a Level-1 test as described in
   `timeseries-alarm-testing.md`: insert samples that straddle the threshold
   and the `for` window, evaluate at fixed timestamps, assert exactly one
