@@ -1,5 +1,8 @@
 { pkgs
-, haskellProject
+  # The workbench's curated dependency list (../default.nix).
+  # This file names what it needs; the list says where that lives. No package
+  # path is ever spelled out here, so the list stays the single place to look.
+, workbenchDependencies
 , backend
 , profile
 , nodeSpecs
@@ -8,6 +11,18 @@
 with pkgs.lib;
 
 let
+
+  # What the `start` script this module emits needs at run time: every external
+  # command it calls, picked by name from the workbench's curated list
+  # (nix/workbench/default.nix). Exported so a reader knows what this script
+  # has to find, without reading the script.
+  # The tracer's own shell comes from `pkgs.stdenv.shell` further down, as it
+  # always has.
+  runtimeDeps =
+    { cardano = { inherit (workbenchDependencies.runtime.cardano) cardano-tracer; };
+    }
+  ;
+
   # For testing the transition from cardano-tracer-service-workbench to
   # cardano-tracer-service.
   useWorkbenchTracerService = true;
@@ -27,12 +42,11 @@ let
           networkMagic = profile.genesis.network_magic;
           configFile     = "config.json";
           metricsHelp    = "../../../cardano-tracer/configuration/metrics_help.json";
-        # Decide where the executable comes from:
+        # Where the executable comes from: the list answers both cases, since
+        # under `--cabal` it carries the bare name lib-cabal.sh's functions take.
         #########################################
-        } // optionalAttrs (!backend.useCabalRun) {
-          executable     = "${haskellProject.exes.cardano-tracer}/bin/cardano-tracer";
-        } // optionalAttrs   backend.useCabalRun  {
-          executable     = "cardano-tracer";
+        } // {
+          executable     = runtimeDeps.cardano.cardano-tracer.exe;
         #########################################
         } // optionalAttrs (profile.tracer.timeseries or false) {
           timeseries     = {
@@ -116,5 +130,6 @@ let
     nodeSpecs;
 in
 {
+  inherit runtimeDeps;
   inherit tracer-service;
 }

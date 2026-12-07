@@ -1,5 +1,8 @@
 { pkgs
-, haskellProject
+  # The workbench's curated dependency list (../../default.nix).
+  # This file names nothing from it; it hands the whole list to ../nomad.nix
+  # below, which is where every package the Nomad job names comes from.
+, workbenchDependencies
 , stateDir
 , basePort # ignored, just passed to the runner (unlike `supervisor.nix`).
 ## `useCabalRun` overridden parameter (unlike `supervisor.nix`).
@@ -35,7 +38,7 @@ let
   materialise-profile =
     let params = {
       inherit pkgs;
-      inherit haskellProject;
+      inherit workbenchDependencies;
       inherit stateDir;
       subBackendName = "exec";
     };

@@ -1,6 +1,14 @@
 {
   pkgs,
-  workbenchNix,
+  # The workbench's curated dependency list (../default.nix).
+  # This file names what it needs; the list says where that lives. No package
+  # path is ever spelled out here, so the list stays the single place to look.
+  workbenchDependencies,
+  # The workbench derivation: the one thing here that is not a dependency of
+  # what this file EMITS. `topologiesJsonPaths` below runs `wb topology
+  # projection-for`, so it is an input of a derivation, not of a generated
+  # script -- as is the `build` group of the list above, used there.
+  workbench,
   ## The cardano-node config used as baseline:
   baseNodeConfig,
   backend,
@@ -13,6 +21,16 @@
   topologyJsonPath,
 }:
 with pkgs.lib; let
+
+  # What the `start` script this module emits needs at run time: every external
+  # command it calls, picked by name from the workbench's curated list
+  # (nix/workbench/default.nix). The node's own shell comes from
+  # `pkgs.stdenv.shell` further down, as it always has.
+  runtimeDeps =
+    { cardano = { inherit (workbenchDependencies.runtime.cardano) cardano-node; };
+    }
+  ;
+
   readJSONMay = fp: let
     fv = __tryEval (__readFile fp);
   in
@@ -288,11 +306,12 @@ with pkgs.lib; let
     # Decide where the executable comes from:
     #########################################
     // optionalAttrs (!backend.useCabalRun) {
-      package = workbenchNix.haskellProject.exes.cardano-node;
+      package = runtimeDeps.cardano.cardano-node.package;
     }
     // optionalAttrs backend.useCabalRun {
-      # Allow the shell function to take precedence.
-      executable = "cardano-node";
+      # Allow the shell function to take precedence: under `--cabal` the list
+      # carries the bare name, which is what walks into lib-cabal.sh's functions.
+      executable = runtimeDeps.cardano.cardano-node.exe;
     }
     #########################################
     // optionalAttrs isProducer {
@@ -368,13 +387,13 @@ with pkgs.lib; let
     projections =
       pkgs.runCommand "workbench-profile-files-${profileName}-topologies"
       {
-        nativeBuildInputs = with pkgs;
         # A workbench with only the dependencies needed for this command.
-          [
-            workbenchNix.workbench
-            jq
-            workbenchNix.haskellProject.exes.cardano-topology
-          ];
+        # No `with`: every reference has to be spelled out.
+        nativeBuildInputs = [
+          workbench
+          workbenchDependencies.runtime.pkgs.jq.package
+          workbenchDependencies.build.cardano-topology.package
+        ];
       }
       ''
         mkdir "$out"
@@ -446,5 +465,6 @@ with pkgs.lib; let
   ##
   node-services = mapAttrs (_: nodeService) nodeSpecs;
 in {
+  inherit runtimeDeps;
   inherit node-services;
 }

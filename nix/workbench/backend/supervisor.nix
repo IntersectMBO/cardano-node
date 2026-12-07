@@ -1,5 +1,4 @@
 { pkgs
-, haskellProject
 , stateDir
 , basePort
 , useCabalRun

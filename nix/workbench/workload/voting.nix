@@ -1,5 +1,8 @@
 { pkgs
-, haskellProject
+  # The workbench's curated dependency list (../default.nix).
+  # This file names what it needs; the list says where that lives. No package
+  # path is ever spelled out here, so the list stays the single place to look.
+, workbenchDependencies
 , profile
 , nodeSpecs
 , workload
@@ -10,11 +13,20 @@ let
   # Packages
   ##########
 
-  bashInteractive    = pkgs.bashInteractive;
-  coreutils          = pkgs.coreutils;
-  jq                 = pkgs.jq;
+  # What this script needs at run time: every external command it calls, picked
+  # by name from the workbench's curated list (nix/workbench/default.nix). This
+  # module returns the script itself, so nothing is exported alongside it.
+  runtimeDeps =
+    { pkgs    = { inherit (workbenchDependencies.runtime.pkgs) coreutils jq; };
+      cardano = { inherit (workbenchDependencies.runtime.cardano) cardano-cli; };
+    }
+  ;
+  # Helpers / shortcuts to use inside the script. No `bash`: unlike the other
+  # workloads this script carries no shebang, whoever runs it picks one.
+  coreutils   = runtimeDeps.pkgs.coreutils.package;
+  jq          = runtimeDeps.pkgs.jq.package;
   # Avoid rebuilding on every commit because of `set-git-rev`.
-  cardano-cli        = haskellProject.hsPkgs.cardano-cli.components.exes.cardano-cli;
+  cardano-cli = runtimeDeps.cardano.cardano-cli.exe;
 
   # Script params!
   ################
@@ -172,12 +184,12 @@ function calculate_next_utxo {
   local tx_id
   # Prints a transaction identifier (a JSON object with a "txhash" property).
   tx_id="$( \
-      ${cardano-cli}/bin/cardano-cli conway transaction txid  \
+      ${cardano-cli} conway transaction txid  \
         --tx-file "''${tx_signed}"                            \
     | ${jq}/bin/jq --raw-output .txhash                       \
   )"
   # View transaction as JSON and get index of FIRST output containing "$addr".
-    ${cardano-cli}/bin/cardano-cli debug transaction view \
+    ${cardano-cli} debug transaction view \
       --output-json                                       \
       --tx-file "''${tx_signed}"                          \
   | ${jq}/bin/jq --raw-output                             \
@@ -272,11 +284,11 @@ function is_tx_in_mempool {
 
   local tx_id
   tx_id="$( \
-      ${cardano-cli}/bin/cardano-cli conway transaction txid  \
+      ${cardano-cli} conway transaction txid  \
         --tx-file "''${tx_signed}"                            \
     | ${jq}/bin/jq --raw-output .txhash                       \
   )"
-    ${cardano-cli}/bin/cardano-cli conway query tx-mempool           \
+    ${cardano-cli} conway query tx-mempool           \
         tx-exists         "''${tx_id}"                               \
       --testnet-magic     ${toString testnet_magic}                  \
       --socket-path       "''${socket_path}"                         \
@@ -317,7 +329,7 @@ function funds_submit_retry {
       ${coreutils}/bin/echo "funds_submit_retry: submit: ''${tx_signed} (''${submit_tries})"
 
       # (Re)Submit transaction ignoring errors.
-        ${cardano-cli}/bin/cardano-cli conway transaction submit              \
+        ${cardano-cli} conway transaction submit              \
           --testnet-magic         ${toString testnet_magic}                   \
           --socket-path           "''${socket_path}"                          \
           --tx-file               "''${tx_signed}"                            \
@@ -340,7 +352,7 @@ function funds_submit_retry {
         # Some debugging.
         ${coreutils}/bin/echo "funds_submit_retry: wait_utxo_id: ''${utxo_id} (''${utxo_tries})"
         contains_addr="$(                                      \
-            ${cardano-cli}/bin/cardano-cli conway query utxo   \
+            ${cardano-cli} conway query utxo   \
               --testnet-magic     ${toString testnet_magic}    \
               --socket-path       "''${socket_path}"           \
               --address           "''${addr}"                  \
@@ -380,14 +392,14 @@ function funds_from_to {
   # Get the "in" address and its first UTxO only once we have the lock.
   local funds_addr
   funds_addr="$( \
-    ${cardano-cli}/bin/cardano-cli address build       \
+    ${cardano-cli} address build       \
       --testnet-magic ${toString testnet_magic}        \
       --payment-verification-key-file "''${utxo_vkey}" \
   )"
   # This three only needed for the first batch and to calculate funds per node.
   local funds_json funds_tx funds_lovelace
   funds_json="$( \
-    ${cardano-cli}/bin/cardano-cli conway query utxo \
+    ${cardano-cli} conway query utxo \
       --testnet-magic ${toString testnet_magic}      \
       --socket-path "''${socket_path}"               \
       --address "''${funds_addr}"                    \
@@ -475,7 +487,7 @@ function funds_from_to {
       # Send this batch to each node!
       # Build transaction.
       tx_filename=./funds_from_to."''${funds_addr}"."''${i}"
-      ${cardano-cli}/bin/cardano-cli conway transaction build               \
+      ${cardano-cli} conway transaction build               \
         --testnet-magic         ${toString testnet_magic}                   \
         --socket-path           "''${socket_path}"                          \
         --tx-in                 "''${tx_in}"                                \
@@ -484,7 +496,7 @@ function funds_from_to {
         --change-address        "''${funds_addr}"                           \
         --out-file              "''${tx_filename}.raw"
       # Sign transaction.
-      ${cardano-cli}/bin/cardano-cli conway transaction sign                \
+      ${cardano-cli} conway transaction sign                \
         --testnet-magic         ${toString testnet_magic}                   \
         --signing-key-file      "''${utxo_skey}"                            \
         --tx-body-file          "''${tx_filename}.raw"                      \
@@ -541,7 +553,7 @@ function wait_any_utxo {
       exit 1
     fi
     utxos_json="$( \
-      ${cardano-cli}/bin/cardano-cli conway query utxo     \
+      ${cardano-cli} conway query utxo     \
         --testnet-magic     ${toString testnet_magic}      \
         --socket-path       "''${socket_path}"             \
         --address           "''${addr}"                    \
@@ -572,7 +584,7 @@ function wait_proposal_id {
   # Get proposal's "txId" from the "--tx-file".
   local tx_id
   tx_id="$( \
-      ${cardano-cli}/bin/cardano-cli conway transaction txid  \
+      ${cardano-cli} conway transaction txid  \
         --tx-file   "''${tx_signed}"                          \
     | ${jq}/bin/jq --raw-output .txhash                       \
   )"
@@ -589,7 +601,7 @@ function wait_proposal_id {
     else
       # No "--output-json" needed.
       contains_proposal="$(                                       \
-          ${cardano-cli}/bin/cardano-cli conway query gov-state   \
+          ${cardano-cli} conway query gov-state   \
             --testnet-magic     ${toString testnet_magic}         \
             --socket-path       "''${socket_path}"                \
         | ${jq}/bin/jq --raw-output                               \
@@ -624,7 +636,7 @@ function wait_proposals_count {
   do
     # No "--output-json" needed.
     contains_proposals="$(                                      \
-        ${cardano-cli}/bin/cardano-cli conway query gov-state   \
+        ${cardano-cli} conway query gov-state   \
           --testnet-magic     ${toString testnet_magic}         \
           --socket-path       "''${socket_path}"                \
       | ${jq}/bin/jq --raw-output                               \
@@ -704,7 +716,7 @@ function create_node_prop_drep_key_files {
           }
         ' \
     > "''${skey}"
-    ${cardano-cli}/bin/cardano-cli conway key verification-key         \
+    ${cardano-cli} conway key verification-key         \
       --signing-key-file      "''${skey}"                              \
       --verification-key-file "''${vkey}"
   fi
@@ -729,7 +741,7 @@ function build_node_prop_drep_address {
   if ! test -f "''${addr}"
   then
     local vkey="''${filename}".vkey
-      ${cardano-cli}/bin/cardano-cli address build  \
+      ${cardano-cli} address build  \
         --testnet-magic ${toString testnet_magic}   \
         --payment-verification-key-file "''${vkey}" \
     > "''${addr}"
@@ -906,7 +918,7 @@ function governance_create_constitution {
 
   local node_addr
   node_addr="$( \
-    ${cardano-cli}/bin/cardano-cli address build  \
+    ${cardano-cli} address build  \
       --testnet-magic ${toString testnet_magic}   \
       --payment-verification-key-file "''${utxo_vkey}"
   )"
@@ -922,7 +934,7 @@ function governance_create_constitution {
   funds_tx="$(get_address_utxo_expected_id "''${node_addr}")"
 
   # Show current gov-state.
-    ${cardano-cli}/bin/cardano-cli conway query gov-state            \
+    ${cardano-cli} conway query gov-state            \
       --testnet-magic ${toString testnet_magic}                      \
       --socket-path "''${socket_path}"                               \
   | ${jq}/bin/jq -r                                                  \
@@ -932,7 +944,7 @@ function governance_create_constitution {
     ${coreutils}/bin/echo "My Constitution: free mate and asado"     \
   > ./constitution.txt
   # Calculate constitution hash.
-  ${cardano-cli}/bin/cardano-cli hash anchor-data                    \
+  ${cardano-cli} hash anchor-data                    \
     --file-text ./constitution.txt                                   \
     --out-file  ./constitution.hash
   # Copy guardrails-script.
@@ -940,13 +952,13 @@ function governance_create_constitution {
     ../../genesis/guardrails-script.plutus                           \
     ./guardrails-script.plutus
   # Calculate guardrails-script hash.
-  ${cardano-cli}/bin/cardano-cli hash script                         \
+  ${cardano-cli} hash script                         \
     --script-file ./guardrails-script.plutus                         \
     --out-file    ./guardrails-script.hash
 
   # Create action.
   local tx_filename=./create-constitution
-  ${cardano-cli}/bin/cardano-cli conway governance action create-constitution \
+  ${cardano-cli} conway governance action create-constitution \
     --testnet \
     --anchor-url "https://raw.githubusercontent.com/cardano-foundation/CIPs/master/CIP-0100/cip-0100.common.schema.json" \
     --anchor-data-hash "9d99fbca260b2d77e6d3012204e1a8658f872637ae94cdb1d8a53f4369400aa9" \
@@ -957,7 +969,7 @@ function governance_create_constitution {
     --deposit-return-stake-verification-key-file ../../genesis/stake-delegators/delegator1/staking.vkey \
     --out-file "''${tx_filename}".action
   # Build transaction.
-  ${cardano-cli}/bin/cardano-cli conway transaction build            \
+  ${cardano-cli} conway transaction build            \
     --testnet-magic ${toString testnet_magic}                        \
     --socket-path "''${socket_path}"                                 \
     --tx-in "''${funds_tx}"                                          \
@@ -966,13 +978,13 @@ function governance_create_constitution {
     --out-file      "''${tx_filename}".raw                           \
   > /dev/null
   # Sign transaction.
-  ${cardano-cli}/bin/cardano-cli conway transaction sign             \
+  ${cardano-cli} conway transaction sign             \
     --testnet-magic ${toString testnet_magic}                        \
     --signing-key-file "''${utxo_skey}"                              \
     --tx-body-file "''${tx_filename}".raw                            \
     --out-file     "''${tx_filename}".signed
   # Submit transaction.
-  ${cardano-cli}/bin/cardano-cli conway transaction submit           \
+  ${cardano-cli} conway transaction submit           \
     --testnet-magic ${toString testnet_magic}                        \
     --socket-path "''${socket_path}"                                 \
     --tx-file     "''${tx_filename}".signed                          \
@@ -1021,7 +1033,7 @@ function governance_create_withdrawal {
 
   local tx_filename=./create-withdrawal."''${node_str}"."''${drep_i}"
   # Create action.
-  ${cardano-cli}/bin/cardano-cli conway governance action create-treasury-withdrawal \
+  ${cardano-cli} conway governance action create-treasury-withdrawal \
     --testnet                                                                                                                    \
     --anchor-url "https://raw.githubusercontent.com/cardano-foundation/CIPs/master/CIP-0108/examples/treasury-withdrawal.jsonld" \
     --anchor-data-hash "311b148ca792007a3b1fee75a8698165911e306c3bc2afef6cf0145ecc7d03d4"                                        \
@@ -1031,7 +1043,7 @@ function governance_create_withdrawal {
     --funds-receiving-stake-verification-key-file ../../genesis/stake-delegators/"delegator$((node_i + 1))"/staking.vkey \
     --out-file "''${tx_filename}".action
   # Build transaction.
-  ${cardano-cli}/bin/cardano-cli conway transaction build            \
+  ${cardano-cli} conway transaction build            \
     --testnet-magic ${toString testnet_magic}                        \
     --socket-path "''${socket_path}"                                 \
     --tx-in "''${funds_tx}"                                          \
@@ -1040,13 +1052,13 @@ function governance_create_withdrawal {
     --out-file      "''${tx_filename}".raw                           \
   > /dev/null
   # Sign transaction.
-  ${cardano-cli}/bin/cardano-cli conway transaction sign             \
+  ${cardano-cli} conway transaction sign             \
     --testnet-magic ${toString testnet_magic}                        \
     --signing-key-file "''${node_drep_skey}"                         \
     --tx-body-file "''${tx_filename}".raw                            \
     --out-file     "''${tx_filename}".signed
   # Submit transaction.
-  ${cardano-cli}/bin/cardano-cli conway transaction submit           \
+  ${cardano-cli} conway transaction submit           \
     --testnet-magic ${toString testnet_magic}                        \
     --socket-path "''${socket_path}"                                 \
     --tx-file     "''${tx_filename}".signed                          \
@@ -1134,7 +1146,7 @@ function governance_vote_all {
   # Don't query the node while voting!
   local txIdsJSON proposal_tx_ids_array
   txIdsJSON="$( \
-      ${cardano-cli}/bin/cardano-cli conway query gov-state          \
+      ${cardano-cli} conway query gov-state          \
         --testnet-magic ${toString testnet_magic}                    \
         --socket-path "''${socket_path}"                             \
     | ${jq}/bin/jq '.proposals | map(.actionId.txId)'                \
@@ -1224,7 +1236,7 @@ function governance_vote_proposal {
       signing_key_file_params_array+=("--signing-key-file ''${node_drep_skey}")
     fi
     local vote_filename=./proposal."''${proposal_tx_id}"."''${drep_i}"
-    ${cardano-cli}/bin/cardano-cli conway governance vote create   \
+    ${cardano-cli} conway governance vote create   \
       --yes                                                        \
       --governance-action-tx-id "''${proposal_tx_id}"              \
       --governance-action-index "0"                                \
@@ -1242,7 +1254,7 @@ function governance_vote_proposal {
   then ''
   local change
   change=$(( $funds_value - 250000 ))
-  ${cardano-cli}/bin/cardano-cli conway transaction build-raw    \
+  ${cardano-cli} conway transaction build-raw    \
     --tx-in "''${funds_tx}"                                      \
     --fee 250000                                                 \
     --tx-out "''${funds_addr}"+"''${change}"                     \
@@ -1250,7 +1262,7 @@ function governance_vote_proposal {
     --out-file "''${tx_filename}".raw
   ''
   else ''
-  ${cardano-cli}/bin/cardano-cli conway transaction build        \
+  ${cardano-cli} conway transaction build        \
     --testnet-magic ${toString testnet_magic}                    \
     --socket-path "''${socket_path}"                             \
     --tx-in "''${funds_tx}"                                      \
@@ -1268,7 +1280,7 @@ function governance_vote_proposal {
   ${if build_vote && sign_vote
   then ''
   # Sign it with the DRep key:
-  ${cardano-cli}/bin/cardano-cli conway transaction sign         \
+  ${cardano-cli} conway transaction sign         \
     --testnet-magic ${toString testnet_magic}                    \
     ''${signing_key_file_params_array[@]}                        \
     --tx-body-file "''${tx_filename}".raw                        \
@@ -1281,7 +1293,7 @@ function governance_vote_proposal {
   ${if build_vote && sign_vote && submit_vote
   then ''
   # Submit the transaction:
-  ${cardano-cli}/bin/cardano-cli conway transaction submit       \
+  ${cardano-cli} conway transaction submit       \
     --testnet-magic ${toString testnet_magic}                    \
     --socket-path "''${socket_path}"                             \
     --tx-file "''${tx_filename}".signed                          \
@@ -1308,7 +1320,7 @@ function workflow_generator_log_proposals {
   socket_path="$(get_socket_path "''${node_str}")"
   while true
   do
-        ${cardano-cli}/bin/cardano-cli conway query gov-state                \
+        ${cardano-cli} conway query gov-state                \
           --testnet-magic ${toString testnet_magic}                          \
           --socket-path "''${socket_path}"                                   \
       | ${jq}/bin/jq '.proposals'                                            \
@@ -1397,7 +1409,7 @@ function workflow_producer_deployed {
   local socket_path
   socket_path="$(get_socket_path "''${node_str}")"
   # Store actual gov-state
-    ${cardano-cli}/bin/cardano-cli conway query gov-state            \
+    ${cardano-cli} conway query gov-state            \
       --testnet-magic ${toString testnet_magic}                      \
       --socket-path "''${socket_path}"                               \
   > "./gov-state.start.json"
@@ -1406,7 +1418,7 @@ function workflow_producer_deployed {
   ${coreutils}/bin/echo "governance_vote_all:             End:   $(${coreutils}/bin/date --rfc-3339=seconds)"
   socket_path="$(get_socket_path "''${node_str}")"
   # Store actual gov-state
-    ${cardano-cli}/bin/cardano-cli conway query gov-state            \
+    ${cardano-cli} conway query gov-state            \
       --testnet-magic ${toString testnet_magic}                      \
       --socket-path "''${socket_path}"                               \
   > "./gov-state.end.json"

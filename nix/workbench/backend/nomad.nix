@@ -1,5 +1,10 @@
 { pkgs
-, haskellProject
+  # The workbench's curated dependency list (../default.nix).
+  # The cardano executables in `installables` below are named out of it, and
+  # the whole list goes on to ./nomad-job.nix for its `ssh` service. The plain
+  # nixpkgs installables are NOT off the list yet: `cacert` and `wget` have no
+  # entry in it, so that group still spells `pkgs.<name>` out by hand.
+, workbenchDependencies
 , stateDir
 , subBackendName
 , ...
@@ -147,7 +152,7 @@ let
       # the one used to enter the shell.
       cardano-node = rec {
         # Local reference only used if not "cloud".
-        nix-store-path = haskellProject.exes.cardano-node;
+        nix-store-path = workbenchDependencies.runtime.cardano.cardano-node.package;
         flake-reference = "github:intersectmbo/cardano-node";
         # Where to fetch the binary from during "cloud" runs.
         # Avoid nix cache misses on every commit because of `set-git-rev`.
@@ -156,7 +161,7 @@ let
       };
       cardano-cli = rec {
         # Local reference only used if not "cloud".
-        nix-store-path = haskellProject.hsPkgs.cardano-cli.components.exes.cardano-cli;
+        nix-store-path = workbenchDependencies.runtime.cardano.cardano-cli.package;
         flake-reference = "github:input-output-hk/cardano-cli";
         # Where to fetch the binary from during "cloud" runs.
         # Avoid nix cache misses on every commit because of `set-git-rev`.
@@ -164,13 +169,13 @@ let
       };
       cardano-tracer = rec {
         # Local reference only used if not "cloud".
-        nix-store-path = haskellProject.exes.cardano-tracer;
+        nix-store-path = workbenchDependencies.runtime.cardano.cardano-tracer.package;
         flake-reference = "github:intersectmbo/cardano-node";
         flake-output = "cardanoNodePackages.cardano-tracer";
       };
       tx-generator = rec {
         # Local reference only used if not "cloud".
-        nix-store-path = haskellProject.exes.tx-generator;
+        nix-store-path = workbenchDependencies.runtime.cardano.tx-generator.package;
         flake-reference = "github:intersectmbo/cardano-node";
         # Where to fetch the binary from during "cloud" runs.
         # Avoid nix cache misses on every commit because of `set-git-rev`.
@@ -193,7 +198,7 @@ let
         exec = {
           # TODO: oneTracerPerGroup
           oneTracerPerCluster = import ./nomad-job.nix
-            { inherit pkgs stateDir;
+            { inherit pkgs workbenchDependencies stateDir;
               inherit profileBundle;
               inherit generatorTaskName;
               inherit installables;
@@ -201,7 +206,7 @@ let
               withSsh = false;
             };
           oneTracerPerNode = import ./nomad-job.nix
-            { inherit pkgs stateDir;
+            { inherit pkgs workbenchDependencies stateDir;
               inherit profileBundle;
               inherit generatorTaskName;
               inherit installables;
@@ -216,7 +221,7 @@ let
           # Always "oneTracerPerNode"
           # TODO: oneTracerPerCluster and oneTracerPerGroup
           nomadExec = import ./nomad-job.nix
-            { inherit pkgs stateDir;
+            { inherit pkgs workbenchDependencies stateDir;
               inherit profileBundle;
               inherit generatorTaskName;
               inherit installables;
@@ -224,7 +229,7 @@ let
               withSsh = false;
             };
           ssh = import ./nomad-job.nix
-            { inherit pkgs stateDir;
+            { inherit pkgs workbenchDependencies stateDir;
               inherit profileBundle;
               inherit generatorTaskName;
               inherit installables;
