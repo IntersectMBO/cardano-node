@@ -7,7 +7,9 @@ set -euo pipefail
 work=$(mktemp -d)
 prod=secret-producer
 rdr=secret-reader
-url=http://127.0.0.1:3210/alarms/v1/events
+# A random port, so that parallel runs on one CI builder do not collide.
+port=${ALARMS_SMOKE_PORT:-$((20000 + RANDOM % 20000))}
+url=http://127.0.0.1:$port/alarms/v1/events
 
 printf '%s' "$prod" > "$work/p.token"
 printf '%s' "$rdr"  > "$work/r.token"
@@ -26,7 +28,7 @@ networkMagic: 42
 network: {tag: AcceptAt, contents: "$work/forwarder.sock"}
 logging: [{logRoot: "$work/logs", logMode: FileMode, logFormat: ForMachine}]
 alarms:
-  alEndpoint: {epHost: "127.0.0.1", epPort: 3210, epForceSSL: false}
+  alEndpoint: {epHost: "127.0.0.1", epPort: $port, epForceSSL: false}
   alAllowInsecure: true
   alAuthentication:
     aacProducers: [{pcName: p, pcTokenFile: "$work/p.token", pcSource: hermod-recon}]
@@ -37,10 +39,20 @@ EOF
 
 "${CARDANO_TRACER:-cardano-tracer}" --config "$work/tracer.yaml" &>"$work/tracer.log" &
 pid=$!
-trap 'kill "$pid" 2>/dev/null; rm -rf "$work"' EXIT
+cleanup() {
+  local rc=$?
+  kill "$pid" 2>/dev/null || true
+  if (( rc != 0 )); then
+    echo "--- last lines of tracer.log"
+    tail -n 40 "$work/tracer.log" || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 
 for _ in {1..60}; do
   curl -sSo /dev/null -m1 "$url" 2>/dev/null && break
+  kill -0 "$pid" 2>/dev/null || { echo "cardano-tracer exited during startup"; exit 1; }
   sleep 0.25
 done
 

@@ -35,8 +35,8 @@ import qualified Data.Text.Encoding.Error as TE
 import           Network.HTTP.Types (hAuthorization)
 import           Network.Wai (Request, requestHeaders)
 
-data ProducerCredential = ProducerCredential
-  { pcrSource :: !AlarmSource
+newtype ProducerCredential = ProducerCredential
+  { pcrSource :: AlarmSource
   }
   deriving stock (Eq, Show)
 

@@ -1,5 +1,4 @@
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 
@@ -195,8 +194,8 @@ handleHistory registry request send =
 
 runAlarms :: TracerEnv -> IO ()
 runAlarms tracerEnv =
-  for_ ((,) <$> alarms (teConfig tracerEnv) <*> teAlarmRegistry tracerEnv) \(cfg, registry) ->
-    runAlarmsServer tracerEnv cfg registry
+  for_ ((,) <$> alarms (teConfig tracerEnv) <*> teAlarmRegistry tracerEnv)
+       (uncurry (runAlarmsServer tracerEnv))
 
 -- | Unlike the existing Prometheus\/EKG\/Timeseries servers -- which fall
 --   back to plaintext with just a warning trace if TLS was requested but no
