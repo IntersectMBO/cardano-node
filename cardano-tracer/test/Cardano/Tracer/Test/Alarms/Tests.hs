@@ -31,6 +31,7 @@ import           Control.Exception (IOException, bracket, try)
 import           Data.Aeson (decode, encode)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as KeyMap
+import           Data.Aeson.Types (parseEither)
 import           Data.ByteString (ByteString)
 import           Data.Either (isLeft)
 import           Data.Foldable (traverse_)
@@ -45,6 +46,7 @@ import           Data.Time.Clock (UTCTime, addUTCTime, getCurrentTime)
 import           Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import           Network.HTTP.Types (hAuthorization)
 import           Network.Wai (Request, defaultRequest, requestHeaders)
+import           Paths_cardano_tracer (getDataFileName)
 import           System.Directory (getTemporaryDirectory, removeFile)
 import           System.IO (hClose, openTempFile)
 
@@ -105,6 +107,11 @@ tests = testGroup "Test.Alarms"
       , testProperty "consumer config parses and round-trips"        propPdConsumerConfig
       , testProperty "empty routing key file stops startup"          propPdEmptyKeyRejected
       , testProperty "duplicate name across consumer types rejected" propPdDuplicateName
+      ]
+  , testGroup "config strictness"
+      [ testProperty "every alarm config object rejects an unknown key" propUnknownKeysRejected
+      , testProperty "an unknown key in alEndpoint is rejected"         propUnknownEndpointKeyRejected
+      , testProperty "configuration/alarms-example.json is valid"      propExampleConfigValid
       ]
   ]
 
@@ -832,3 +839,148 @@ jsonAt :: [Aeson.Key] -> Aeson.Value -> Maybe Aeson.Value
 jsonAt []       v                  = Just v
 jsonAt (k : ks) (Aeson.Object obj) = KeyMap.lookup k obj >>= jsonAt ks
 jsonAt _        _                  = Nothing
+
+--------------------------------------------------------------------------------
+-- Config strictness
+--------------------------------------------------------------------------------
+
+-- | Every object of the @alarms@ section, with all optional fields set,
+--   survives a JSON round trip, and the same object with an extra key is
+--   rejected naming that key. aeson ignores unknown keys by default, so a
+--   misspelled optional key would otherwise be dropped silently.
+propUnknownKeysRejected :: Property
+propUnknownKeysRejected = once $ conjoin
+  [ strictRoundTrip "filter"              sampleFilter
+  , strictRoundTrip "producer"            sampleProducer
+  , strictRoundTrip "reader"              sampleReader
+  , strictRoundTrip "authentication"      sampleAuth
+  , strictRoundTrip "retention"           (AlarmsRetentionConfig (Just 600) (Just 1000))
+  , strictRoundTrip "limits"              (AlarmsLimitsConfig (Just 4096))
+  , strictRoundTrip "log consumer"        sampleLogConsumer
+  , strictRoundTrip "webhook consumer"    sampleWebhookConsumer
+  , strictRoundTrip "pagerduty consumer"  samplePagerDutyConsumer
+  , strictRoundTrip "trace rule"          sampleTraceRule
+  , strictRoundTrip "timeseries rule"     sampleTimeseriesRule
+  , strictRoundTrip "alarms"              sampleAlarmsConfig
+  ]
+
+-- | 'Endpoint' is shared with the rest of the configuration, which stays
+--   lenient; inside @alarms@ its keys are checked as well.
+propUnknownEndpointKeyRejected :: Property
+propUnknownEndpointKeyRejected = once $
+  let json = case Aeson.toJSON sampleAlarmsConfig of
+        Aeson.Object o
+          | Just endpoint <- KeyMap.lookup "alEndpoint" o ->
+              Aeson.Object (KeyMap.insert "alEndpoint" (insertKey "epFroceSSL" endpoint) o)
+        other -> other
+  in case parseEither (Aeson.parseJSON @AlarmsConfig) json of
+       Left err -> counterexample err (property ("epFroceSSL" `List.isInfixOf` err))
+       Right _  -> counterexample "an unknown endpoint key was accepted" False
+
+-- | The example configuration shipped with the package parses and passes
+--   'wellFormed'.
+propExampleConfigValid :: Property
+propExampleConfigValid = once $ ioProperty do
+  path   <- getDataFileName "configuration/alarms-example.json"
+  parsed <- Aeson.eitherDecodeFileStrict path
+  pure $ case parsed of
+    Left err  -> counterexample err False
+    Right cfg -> wellFormed cfg === Right ()
+
+-- | The value survives a JSON round trip, and the same object with an extra
+--   key is rejected with an error naming that key.
+strictRoundTrip :: forall a. (Aeson.FromJSON a, Aeson.ToJSON a, Eq a, Show a) => String -> a -> Property
+strictRoundTrip name x = counterexample name $ case Aeson.toJSON x of
+  Aeson.Object o -> conjoin
+    [ counterexample "round trip" (parseEither Aeson.parseJSON (Aeson.Object o) === Right x)
+    , case parseEither (Aeson.parseJSON @a) (insertKey "bogusKey" (Aeson.Object o)) of
+        Left err -> counterexample err (property ("bogusKey" `List.isInfixOf` err))
+        Right _  -> counterexample "an unknown key was accepted" False
+    ]
+  other -> counterexample ("not an object: " <> show other) False
+
+-- | Add a key to a JSON object; other values are left alone.
+insertKey :: Aeson.Key -> Aeson.Value -> Aeson.Value
+insertKey k (Aeson.Object o) = Aeson.Object (KeyMap.insert k (Aeson.Number 1) o)
+insertKey _ other            = other
+
+sampleFilter :: AlarmFilterConfig
+sampleFilter = AlarmFilterConfig
+  { afcSource      = Just "hermod-recon"
+  , afcRuleId      = Just "chain-growth"
+  , afcMinSeverity = Just Warning
+  , afcScope       = Just (Map.fromList [("nodeId", "relay-1")])
+  , afcLabels      = Just (Map.fromList [("team", "node-operations")])
+  }
+
+sampleProducer :: ProducerCredentialConfig
+sampleProducer = ProducerCredentialConfig
+  { pcName = "hermod", pcTokenFile = Just "/run/p.token", pcSource = "hermod-recon" }
+
+sampleReader :: ReaderCredentialConfig
+sampleReader = ReaderCredentialConfig
+  { rcName = "dashboard", rcTokenFile = "/run/r.token"
+  , rcAllowHistory = Just True, rcFilter = Just sampleFilter }
+
+sampleAuth :: AlarmsAuthConfig
+sampleAuth = AlarmsAuthConfig { aacProducers = [sampleProducer], aacReaders = [sampleReader] }
+
+sampleLogConsumer :: AlarmsConsumerConfig
+sampleLogConsumer = AlarmsConsumerLog
+  { aclName = "audit", aclEnabled = True, aclFilter = Just sampleFilter }
+
+sampleWebhookConsumer :: AlarmsConsumerConfig
+sampleWebhookConsumer = AlarmsConsumerWebhook
+  { acwName            = "hook"
+  , acwEnabled         = False
+  , acwFilter          = Just sampleFilter
+  , acwUrl             = "https://example.org/hook"
+  , acwBearerTokenFile = Just "/run/hook.token"
+  , acwQueueCap        = Just 10
+  , acwMaxBackoff      = Just 30
+  }
+
+samplePagerDutyConsumer :: AlarmsConsumerConfig
+samplePagerDutyConsumer = AlarmsConsumerPagerDuty
+  { acpName           = "oncall"
+  , acpEnabled        = True
+  , acpFilter         = Just sampleFilter
+  , acpRoutingKeyFile = "/run/pd.key"
+  , acpUrl            = Just "https://events.eu.pagerduty.com/v2/enqueue"
+  , acpQueueCap       = Just 10
+  , acpMaxBackoff     = Just 300
+  }
+
+sampleTraceRule :: AlarmsTraceRuleConfig
+sampleTraceRule = AlarmsTraceRuleConfig
+  { atrRuleId          = "error-traces"
+  , atrSummary         = Just "A trace message with severity error or above"
+  , atrThreshold       = Error
+  , atrSuppressForSecs = Just 60
+  , atrLabels          = Just (Map.fromList [("team", "node-operations")])
+  }
+
+sampleTimeseriesRule :: AlarmsTimeseriesRuleConfig
+sampleTimeseriesRule = AlarmsTimeseriesRuleConfig
+  { atsRuleId        = "mempool-high"
+  , atsSummary       = Just "More than 200 transactions in mempool"
+  , atsSeverity      = Warning
+  , atsQuery         = "cardano_node_metrics_txsInMempool_int now > 200"
+  , atsEvaluateEvery = 30
+  , atsFor           = Just 600
+  , atsRepeatEvery   = Just 3600
+  , atsLabels        = Just (Map.fromList [("team", "node-operations")])
+  }
+
+sampleAlarmsConfig :: AlarmsConfig
+sampleAlarmsConfig = AlarmsConfig
+  { alEndpoint            = Endpoint "127.0.0.1" 3210 (Just False)
+  , alAllowInsecure       = Just True
+  , alRetention           = Just (AlarmsRetentionConfig (Just 600) (Just 1000))
+  , alLimits              = Just (AlarmsLimitsConfig (Just 4096))
+  , alAuthentication      = sampleAuth
+  , alConsumers           = [sampleLogConsumer, sampleWebhookConsumer, samplePagerDutyConsumer]
+  , alTraceRules          = Just [sampleTraceRule]
+  , alTimeseriesRules     = Just [sampleTimeseriesRule]
+  , alTimeseriesStatePath = Just "/var/lib/cardano-tracer/alarm-state.json"
+  }

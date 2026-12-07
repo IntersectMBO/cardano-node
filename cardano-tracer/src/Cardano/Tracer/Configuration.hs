@@ -55,6 +55,10 @@ import           Control.Applicative ((<|>))
 import           Control.Monad (when)
 import           Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, (.:), (.:?), (.=))
 import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KeyMap
+import           Data.Aeson.Types (Options, Parser, defaultOptions, explicitParseFieldMaybe,
+                   genericParseJSON, rejectUnknownFields)
 import           Data.Fixed (Pico)
 import           Data.Function ((&))
 import           Data.Functor ((<&>))
@@ -143,6 +147,7 @@ data AlarmFilterConfig = AlarmFilterConfig
 
 instance FromJSON AlarmFilterConfig where
   parseJSON = withObject "AlarmFilterConfig" \o -> do
+    onlyKeys ["source", "ruleId", "minSeverity", "scope", "labels"] o
     afcSource          <- o .:? "source"
     afcRuleId          <- o .:? "ruleId"
     afcMinSeverityText <- o .:? "minSeverity"
@@ -196,17 +201,20 @@ instance FromJSON AlarmsConsumerConfig where
   parseJSON = withObject "AlarmsConsumerConfig" \o -> do
     consumerType :: Text <- o .: "type"
     case consumerType of
-      "log" -> AlarmsConsumerLog
-                 <$> o .: "name"
-                 <*> (fromMaybe True <$> o .:? "enabled")
-                 <*> o .:? "filter"
+      "log" -> do
+        onlyKeys ["type", "name", "enabled", "filter"] o
+        AlarmsConsumerLog
+          <$> o .: "name"
+          <*> (fromMaybe True <$> o .:? "enabled")
+          <*> o .:? "filter"
       "webhook" -> do
         -- The configuration is traced at startup, so a token must not be
-        -- part of it. Rejected rather than ignored, so that a webhook does
-        -- not silently lose its authentication.
+        -- part of it. Checked before the other keys, for a clearer message.
         inlineToken :: Maybe Aeson.Value <- o .:? "bearerToken"
         when (isJust inlineToken) $
           fail "webhook consumer: bearerToken is not supported, put the token in a file and use bearerTokenFile"
+        onlyKeys [ "type", "name", "enabled", "filter", "url", "bearerTokenFile"
+                 , "queueCapacity", "maxBackoffSecs" ] o
         AlarmsConsumerWebhook
           <$> o .:  "name"
           <*> (fromMaybe True <$> o .:? "enabled")
@@ -215,14 +223,17 @@ instance FromJSON AlarmsConsumerConfig where
           <*> o .:? "bearerTokenFile"
           <*> o .:? "queueCapacity"
           <*> o .:? "maxBackoffSecs"
-      "pagerduty" -> AlarmsConsumerPagerDuty
-                       <$> o .:  "name"
-                       <*> (fromMaybe True <$> o .:? "enabled")
-                       <*> o .:? "filter"
-                       <*> o .:  "routingKeyFile"
-                       <*> o .:? "url"
-                       <*> o .:? "queueCapacity"
-                       <*> o .:? "maxBackoffSecs"
+      "pagerduty" -> do
+        onlyKeys [ "type", "name", "enabled", "filter", "routingKeyFile", "url"
+                 , "queueCapacity", "maxBackoffSecs" ] o
+        AlarmsConsumerPagerDuty
+          <$> o .:  "name"
+          <*> (fromMaybe True <$> o .:? "enabled")
+          <*> o .:? "filter"
+          <*> o .:  "routingKeyFile"
+          <*> o .:? "url"
+          <*> o .:? "queueCapacity"
+          <*> o .:? "maxBackoffSecs"
       other -> fail ("unknown alarm consumer type: " <> Text.unpack other)
 
 instance ToJSON AlarmsConsumerConfig where
@@ -272,7 +283,10 @@ data ProducerCredentialConfig = ProducerCredentialConfig
   , pcSource    :: !Text
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON)
+  deriving anyclass ToJSON
+
+instance FromJSON ProducerCredentialConfig where
+  parseJSON = genericParseJSON strictAlarmOptions
 
 -- | A reader credential: a bearer token that grants history access, capped
 --   by an allowed (ceiling) filter that a caller's requested filter may
@@ -284,27 +298,39 @@ data ReaderCredentialConfig = ReaderCredentialConfig
   , rcFilter       :: !(Maybe AlarmFilterConfig)
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON)
+  deriving anyclass ToJSON
+
+instance FromJSON ReaderCredentialConfig where
+  parseJSON = genericParseJSON strictAlarmOptions
 
 data AlarmsAuthConfig = AlarmsAuthConfig
   { aacProducers :: ![ProducerCredentialConfig]
   , aacReaders   :: ![ReaderCredentialConfig]
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON)
+  deriving anyclass ToJSON
+
+instance FromJSON AlarmsAuthConfig where
+  parseJSON = genericParseJSON strictAlarmOptions
 
 data AlarmsRetentionConfig = AlarmsRetentionConfig
   { arcMaxAgeSeconds :: !(Maybe Word64)
   , arcMaxEvents     :: !(Maybe Word64)
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON)
+  deriving anyclass ToJSON
+
+instance FromJSON AlarmsRetentionConfig where
+  parseJSON = genericParseJSON strictAlarmOptions
 
 newtype AlarmsLimitsConfig = AlarmsLimitsConfig
   { alcMaxEventBytes :: Maybe Word64
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON)
+  deriving anyclass ToJSON
+
+instance FromJSON AlarmsLimitsConfig where
+  parseJSON = genericParseJSON strictAlarmOptions
 
 -- | A rule that raises an alarm for every received trace message whose
 --   severity is at or above @threshold@. @suppressForSecs@ (default 300)
@@ -322,6 +348,7 @@ data AlarmsTraceRuleConfig = AlarmsTraceRuleConfig
 
 instance FromJSON AlarmsTraceRuleConfig where
   parseJSON = withObject "AlarmsTraceRuleConfig" \o -> do
+    onlyKeys ["ruleId", "summary", "threshold", "suppressForSecs", "labels"] o
     atrRuleId          <- o .: "ruleId"
     atrSummary         <- o .:? "summary"
     thresholdText      <- o .: "threshold"
@@ -362,6 +389,8 @@ data AlarmsTimeseriesRuleConfig = AlarmsTimeseriesRuleConfig
 
 instance FromJSON AlarmsTimeseriesRuleConfig where
   parseJSON = withObject "AlarmsTimeseriesRuleConfig" \o -> do
+    onlyKeys [ "ruleId", "summary", "severity", "query", "evaluateEvery", "for"
+             , "repeatEvery", "labels" ] o
     atsRuleId        <- o .: "ruleId"
     atsSummary       <- o .:? "summary"
     severityText     <- o .: "severity"
@@ -405,7 +434,35 @@ data AlarmsConfig = AlarmsConfig
     --   restarts. 'Nothing' disables persistence.
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON)
+  deriving anyclass ToJSON
+
+instance FromJSON AlarmsConfig where
+  parseJSON v = do
+    -- 'Endpoint' is shared with the rest of the configuration, which stays
+    -- lenient; inside @alarms@ its keys are checked here.
+    _ <- withObject "AlarmsConfig"
+           (\o -> explicitParseFieldMaybe
+                    (withObject "Endpoint" (onlyKeys ["epHost", "epPort", "epForceSSL"]))
+                    o "alEndpoint")
+           v
+    genericParseJSON strictAlarmOptions v
+
+-- | Options for the generic 'FromJSON' instances of the @alarms@ section.
+--   Unknown keys are an error. aeson ignores them by default, so a
+--   misspelled optional key (@alRetention@, @alTraceRules@, …) would be
+--   dropped without notice.
+strictAlarmOptions :: Options
+strictAlarmOptions = defaultOptions { rejectUnknownFields = True }
+
+-- | The same check for the hand-written parsers of the @alarms@ section:
+--   fail on any key outside the given list. A misspelled filter key, for
+--   one, would otherwise widen the filter to match every alarm.
+onlyKeys :: [Aeson.Key] -> Aeson.Object -> Parser ()
+onlyKeys known o = case filter (`notElem` known) (KeyMap.keys o) of
+  []      -> pure ()
+  unknown -> fail $ "unknown key(s) " <> keyList unknown <> "; expected one of " <> keyList known
+ where
+  keyList = intercalate ", " . map (show . Key.toString)
 
 -- | The alarm envelope's wire form uses lowercase severity names (e.g.
 --   @"critical"@), unlike 'SeverityS'\'s own derived 'FromJSON'\/'ToJSON'
