@@ -19,7 +19,7 @@ import           Ouroboros.Network.IOManager (withIOManager)
 import           Ouroboros.Network.Magic (NetworkMagic (..))
 import           Ouroboros.Network.Mux (MiniProtocol (..), MiniProtocolLimits (..),
                    MiniProtocolNum (..), OuroborosApplication (..),
-                   OuroborosApplicationWithMinimalCtx, RunMiniProtocol (..), miniProtocolLimits,
+                   OuroborosApplicationWithMinimalCtx, RunMiniProtocol (..), miniProtocolLimits, symmetricLimits,
                    miniProtocolNum, miniProtocolRun)
 import           Ouroboros.Network.Protocol.Handshake.Codec (codecHandshake,
                    mkVersionedCodecCBORTerm, noTimeLimitsHandshake, timeLimitsHandshake)
@@ -99,7 +99,7 @@ runAcceptorsClient tracerEnv howToConnect (ekgConfig, tfConfig, dpfConfig) = wit
       [ MiniProtocol
          { miniProtocolNum    = MiniProtocolNum num
          , miniProtocolStart  = Mux.StartEagerly
-         , miniProtocolLimits = MiniProtocolLimits { maximumIngressQueue = maxBound }
+         , miniProtocolLimits = symmetricLimits MiniProtocolLimits { maximumIngressQueue = maxBound }
          , miniProtocolRun    = protocol
          }
       | (protocol, num) <- protocolsWithNums
