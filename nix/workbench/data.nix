@@ -50,8 +50,8 @@ let
     let
       profileValue = __fromJSON (__readFile profileJsonPath);
       nodeSpecs = __fromJSON (__readFile nodeSpecsJsonPath);
-      inherit
-        (import
+      node-services =
+        import
           ./service/nodes.nix
           { inherit pkgs;
             workbenchDependencies = dependencies;
@@ -72,19 +72,15 @@ let
               haskellProject.pkgs.cardanoLib.defaultLogConfig
             ;
           }
-        )
-        node-services
       ;
-      inherit
-        (import
+      generator-service =
+        import
           ./service/generator.nix
           { inherit pkgs;
             workbenchDependencies = dependencies;
             inherit backend eraName nodeSpecs; profile = profileValue;
             inherit node-services;
           }
-        )
-        generator-service
       ;
       workloads-service = builtins.map
         (workload: rec {
@@ -103,24 +99,21 @@ let
         })
         profileValue.workloads
       ;
-      inherit
-        (import
+      tracer-service =
+        import
           ./service/tracer.nix
           { inherit pkgs;
             workbenchDependencies = dependencies;
             inherit backend nodeSpecs; profile = profileValue;
           }
-        )
-        tracer-service
       ;
       healthcheck-service =
-        (import
+        import
           ./service/healthcheck.nix
           { inherit pkgs;
             workbenchDependencies = dependencies;
             inherit backend nodeSpecs; profile = profileValue;
           }
-        )
       ;
     in {
       inherit eraName;
