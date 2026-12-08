@@ -107,29 +107,24 @@ let
       eval.config.services.cardano-tracer;
 
   ##
-  ## generator-service :: (TracerConfig, NixosServiceConfig, Config, StartScript)
+  ## The tracer service: its start script and the config file it reads.
   ##
-  tracer-service =
-    (nodeSpecs:
-    let
-      nixosServiceConfig    = tracerConfigServiceConfig;
-      execConfig            = if useWorkbenchTracerService
-                              then nixosServiceConfig.configJSONfn nixosServiceConfig
-                              else nixosServiceConfig.tracerConfig;
-    in {
-      start =
-        ''
-        #!${pkgs.stdenv.shell}
+  nixosServiceConfig = tracerConfigServiceConfig;
 
-        ${nixosServiceConfig.script}
-        ''
-      ;
-
-      config = execConfig;
-    })
-    nodeSpecs;
+  execConfig = if useWorkbenchTracerService
+               then nixosServiceConfig.configJSONfn nixosServiceConfig
+               else nixosServiceConfig.tracerConfig;
 in
 {
   inherit runtimeDeps;
-  inherit tracer-service;
+
+  start =
+    ''
+    #!${pkgs.stdenv.shell}
+
+    ${nixosServiceConfig.script}
+    ''
+  ;
+
+  config = execConfig;
 }
