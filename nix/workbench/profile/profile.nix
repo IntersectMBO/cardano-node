@@ -85,8 +85,8 @@ let
             build = workbenchNix.dependencies.build;
           }
       ;
-      inherit
-        (import
+      node-services =
+        import
           ../service/nodes.nix
           { inherit pkgs;
             inherit workbenchDependencies;
@@ -107,19 +107,15 @@ let
               workbenchNix.haskellProject.pkgs.cardanoLib.defaultLogConfig
             ;
           }
-        )
-        node-services
       ;
-      inherit
-        (import
+      generator-service =
+        import
           ../service/generator.nix
           { inherit pkgs;
             inherit workbenchDependencies;
             inherit backend profile eraName nodeSpecs;
             inherit node-services;
           }
-        )
-        generator-service
       ;
       workloads-service = builtins.map
         (workload: rec {
@@ -138,24 +134,21 @@ let
         })
         profile.workloads
       ;
-      inherit
-        (import
+      tracer-service =
+        import
           ../service/tracer.nix
           { inherit pkgs;
             inherit workbenchDependencies;
             inherit backend profile nodeSpecs;
           }
-        )
-        tracer-service
       ;
       healthcheck-service =
-        (import
+        import
           ../service/healthcheck.nix
           { inherit pkgs;
             inherit workbenchDependencies;
             inherit backend profile nodeSpecs;
           }
-        )
       ;
     in {
       inherit eraName;

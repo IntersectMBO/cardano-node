@@ -447,6 +447,9 @@ with pkgs.lib; let
     in
       val;
   in {
+    # Defined as the first thing in the file, so it stays visible here too.
+    inherit runtimeDeps;
+
     start = ''
       #!${pkgs.stdenv.shell}
 
@@ -460,11 +463,9 @@ with pkgs.lib; let
     inherit topology;
   };
 
+in
+
   ##
-  ## node-services :: Map NodeName (NodeSpec, ServiceConfig, Service, NodeConfig, Script)
+  ## node-services :: Map NodeName (Service, NodeConfig, Topology, Script)
   ##
-  node-services = mapAttrs (_: nodeService) nodeSpecs;
-in {
-  inherit runtimeDeps;
-  inherit node-services;
-}
+  mapAttrs (_: nodeService) nodeSpecs

@@ -158,74 +158,68 @@ let
       in eval.config.services.tx-generator;
 
   ##
-  ## generator-service :: (ServiceConfig, Service, NodeConfig, Script)
+  ## The generator service: its start script, the run-script config file, and
+  ## the two Plutus files the backend deploys next to them.
   ##
-  generator-service =
-    (nodeSpecs:
-    let
-      serviceConfig = generatorServiceConfig nodeSpecs;
-      service       = generatorServiceConfigService serviceConfig;
-    in {
-      start =
-        ''
-        #!${pkgs.stdenv.shell}
-
-        ###########################################
-        # Extra workloads start ###################
-        ###########################################
-        ${builtins.concatStringsSep "" (builtins.map (workload:
-            let workload_name = workload.name;
-                entrypoint = workload.entrypoints.pre_generator;
-                node_name = if profile.composition.with_explorer
-                            then "explorer"
-                            else "node-0"
-                ;
-            in
-                ''
-                ###########################################
-                ########## workload start: ${workload_name}
-                ###########################################
-                ${if entrypoint != null
-                  then
-                    ''
-                    ${import ../workload/${workload_name}.nix
-                      { inherit pkgs profile nodeSpecs workload;
-                        ## The whole list, not this service's slice: a workload
-                        ## picks its own out of it.
-                        inherit workbenchDependencies;
-                      }
-                    }
-                    (cd ../workloads/${workload_name} && ${entrypoint} ${node_name})
-                    ''
-                  else
-                    ''
-                    ''
-                }
-                ###########################################
-                ########## workload end:   ${workload_name}
-                ###########################################
-                ''
-          ) (profile.workloads or []))
-        }
-        #############################################
-        # Extra workloads end #######################
-        #############################################
-
-        ${service.script}
-        ''
-      ;
-
-      config = (service.decideRunScript service);
-
-      # Not present on every profile.
-      # Don't create a derivation to a file containing "null" !!!
-      # The corresponding file is created/deployed by the workbench.
-      inherit plutus-redeemer plutus-datum;
-
-    })
-    nodeSpecs;
+  serviceConfig = generatorServiceConfig nodeSpecs;
+  service       = generatorServiceConfigService serviceConfig;
 in
 {
   inherit runtimeDeps;
-  inherit generator-service;
+
+  start =
+    ''
+    #!${pkgs.stdenv.shell}
+
+    ###########################################
+    # Extra workloads start ###################
+    ###########################################
+    ${builtins.concatStringsSep "" (builtins.map (workload:
+        let workload_name = workload.name;
+            entrypoint = workload.entrypoints.pre_generator;
+            node_name = if profile.composition.with_explorer
+                        then "explorer"
+                        else "node-0"
+            ;
+        in
+            ''
+            ###########################################
+            ########## workload start: ${workload_name}
+            ###########################################
+            ${if entrypoint != null
+              then
+                ''
+                ${import ../workload/${workload_name}.nix
+                  { inherit pkgs profile nodeSpecs workload;
+                    ## The whole list, not this service's slice: a workload
+                    ## picks its own out of it.
+                    inherit workbenchDependencies;
+                  }
+                }
+                (cd ../workloads/${workload_name} && ${entrypoint} ${node_name})
+                ''
+              else
+                ''
+                ''
+            }
+            ###########################################
+            ########## workload end:   ${workload_name}
+            ###########################################
+            ''
+      ) (profile.workloads or []))
+    }
+    #############################################
+    # Extra workloads end #######################
+    #############################################
+
+    ${service.script}
+    ''
+  ;
+
+  config = (service.decideRunScript service);
+
+  # Not present on every profile.
+  # Don't create a derivation to a file containing "null" !!!
+  # The corresponding file is created/deployed by the workbench.
+  inherit plutus-redeemer plutus-datum;
 }
