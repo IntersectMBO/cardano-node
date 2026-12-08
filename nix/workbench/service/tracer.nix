@@ -26,92 +26,90 @@ let
   # cardano-tracer-service.
   useWorkbenchTracerService = true;
 
-  ## Given an env config, evaluate it and produce the service.
-  ##
-  ## tracerConfigServiceConfig :: TracerConfig -> NixosServiceConfig
-  ##
-  tracerConfigServiceConfig =
-    let
-      tracerConfig =
+  ##############################################################################
+  ## The parameters.
+  ##############################################################################
+
+  tracerConfig =
+    {
+      enable = true;
+      ## In both the local and remote scenarios, it's most frequently
+      ## convenient to act as an acceptor.
+      acceptAt = "tracer.socket";
+      networkMagic = profile.genesis.network_magic;
+      configFile     = "config.json";
+      metricsHelp    = "../../../cardano-tracer/configuration/metrics_help.json";
+    # Where the executable comes from: the list answers both cases, since
+    # under `--cabal` it carries the bare name lib-cabal.sh's functions take.
+    #########################################
+    } // {
+      executable     = runtimeDeps.cardano.cardano-tracer.exe;
+    #########################################
+    } // optionalAttrs (profile.tracer.timeseries or false) {
+      timeseries     = {
+        epHost = "127.0.0.1";
+        epPort = 3400;
+      };
+    } // optionalAttrs (profile.tracer.withresources or false) {
+      resourceFreq = 1000;
+    } // optionalAttrs useWorkbenchTracerService {
+      dsmPassthrough = {
+        # rtsOpts = ["-xc"];
+      } // optionalAttrs (profile.tracer.withresources or false) {
+        rtsOpts = [ "-scardano-tracer.gcstats" ];
+      };
+      logRoot    = ".";
+    } // optionalAttrs (!useWorkbenchTracerService) {
+      logging = [
         {
-          enable = true;
-          ## In both the local and remote scenarios, it's most frequently
-          ## convenient to act as an acceptor.
-          acceptAt = "tracer.socket";
-          networkMagic = profile.genesis.network_magic;
-          configFile     = "config.json";
-          metricsHelp    = "../../../cardano-tracer/configuration/metrics_help.json";
-        # Where the executable comes from: the list answers both cases, since
-        # under `--cabal` it carries the bare name lib-cabal.sh's functions take.
-        #########################################
-        } // {
-          executable     = runtimeDeps.cardano.cardano-tracer.exe;
-        #########################################
-        } // optionalAttrs (profile.tracer.timeseries or false) {
-          timeseries     = {
-            epHost = "127.0.0.1";
-            epPort = 3400;
-          };
-        } // optionalAttrs (profile.tracer.withresources or false) {
-          resourceFreq = 1000;
-        } // optionalAttrs useWorkbenchTracerService {
-          dsmPassthrough = {
-            # rtsOpts = ["-xc"];
-          } // optionalAttrs (profile.tracer.withresources or false) {
-            rtsOpts = [ "-scardano-tracer.gcstats" ];
-          };
           logRoot    = ".";
-        } // optionalAttrs (!useWorkbenchTracerService) {
-          logging = [
-            {
-              logRoot    = ".";
-              logMode    = "FileMode";
-              logFormat  = "ForMachine";
-            }
-          ];
-          rtsArgs =
-            # ["-xc"] ++
-            optionals (profile.tracer.withresources or false) ["-scardano-tracer.gcstats"];
-          stateDir = null;
+          logMode    = "FileMode";
+          logFormat  = "ForMachine";
         }
-      ;
-      systemdCompat.options = {
-        systemd.services = mkOption {};
-        systemd.sockets = mkOption {};
-        users = mkOption {};
-        assertions = mkOption {};
-        warnings = mkOption {};
-        environment = mkOption {};
-      };
-      eval = evalModules {
-        prefix = [];
+      ];
+      rtsArgs =
+        # ["-xc"] ++
+        optionals (profile.tracer.withresources or false) ["-scardano-tracer.gcstats"];
+      stateDir = null;
+    }
+  ;
 
-        modules = [
-          (import ../../nixos/cardano-node-service.nix)
-          (import ../../nixos/cardano-submit-api-service.nix)
-          { config._module.args = { inherit pkgs; }; }
-          { services.cardano-tracer = tracerConfig; }
-          systemdCompat
-        ]
-          ++ optionals useWorkbenchTracerService
-            [ (import ../../nixos/cardano-tracer-service-workbench.nix pkgs) ]
-          ++ optionals (!useWorkbenchTracerService)
-            [ (import ../../nixos/cardano-tracer-service.nix) ]
-          ;
+  ##############################################################################
+  ## The service: the NixOS module evaluated against those parameters.
+  ##############################################################################
 
-        # args = { inherit pkgs; };
-      };
-    in
-      eval.config.services.cardano-tracer;
+  systemdCompat.options = {
+    systemd.services = mkOption {};
+    systemd.sockets = mkOption {};
+    users = mkOption {};
+    assertions = mkOption {};
+    warnings = mkOption {};
+    environment = mkOption {};
+  };
 
-  ##
-  ## The tracer service: its start script and the config file it reads.
-  ##
-  nixosServiceConfig = tracerConfigServiceConfig;
+  service =
+    (evalModules {
+      prefix = [];
+      modules = [
+        (import ../../nixos/cardano-node-service.nix)
+        (import ../../nixos/cardano-submit-api-service.nix)
+        { config._module.args = { inherit pkgs; }; }
+        { services.cardano-tracer = tracerConfig; }
+        systemdCompat
+      ]
+        ++ optionals useWorkbenchTracerService
+          [ (import ../../nixos/cardano-tracer-service-workbench.nix pkgs) ]
+        ++ optionals (!useWorkbenchTracerService)
+          [ (import ../../nixos/cardano-tracer-service.nix) ]
+        ;
+    }).config.services.cardano-tracer
+  ;
 
+  ## The config file the start script points `--config` at.
   execConfig = if useWorkbenchTracerService
-               then nixosServiceConfig.configJSONfn nixosServiceConfig
-               else nixosServiceConfig.tracerConfig;
+               then service.configJSONfn service
+               else service.tracerConfig;
+
 in
 {
   inherit runtimeDeps;
@@ -120,7 +118,7 @@ in
     ''
     #!${pkgs.stdenv.shell}
 
-    ${nixosServiceConfig.script}
+    ${service.script}
     ''
   ;
 
