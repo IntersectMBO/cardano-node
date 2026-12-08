@@ -14,7 +14,7 @@ repository cardano-haskell-packages
 -- you need to run if you change them
 index-state:
   , hackage.haskell.org 2026-09-29T11:48:37Z
-  , cardano-haskell-packages 2026-11-18T19:33:14Z
+  , cardano-haskell-packages 2026-12-08T17:20:28Z
 
 constraints:
   -- haskell.nix patch does not work for 1.6.8
