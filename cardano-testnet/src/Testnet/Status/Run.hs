@@ -9,6 +9,7 @@ module Testnet.Status.Run (
     classifyNetwork,
     newestTip,
     forkReference,
+    competingTips,
     onReferenceChain,
     askOnChain,
     renderStatusReportHumanReadable,
@@ -93,11 +94,11 @@ runCheckStatusOptions
 -- | Check the testnet in the given output directory. All nodes are asked for
 -- their tips at the same time. Then, also at the same time, each node that
 -- answered is asked about its mempool, and the node with the best tip is asked
--- where the chain is, and the node with the most blocks whether the tips of
--- the others are on its chain. Each query gets the given number of seconds,
--- so the check takes at most twice that long. It throws when the check itself
--- fails: when the manifest, or the shelley genesis it points to, cannot be
--- read.
+-- where the chain is, and the node with the most blocks ('forkReference'), if
+-- there is one, whether the tips of the others are on its chain. Each query
+-- gets the given number of seconds, so the check takes at most twice that
+-- long. It throws when the check itself fails: when the manifest, or the
+-- shelley genesis it points to, cannot be read.
 checkStatus :: HasCallStack => FilePath -> Nat -> IO StatusReport
 checkStatus outputDir timeoutSeconds = do
   let manifestFile = outputDir </> defaultManifestFile
@@ -345,13 +346,28 @@ blocksBehind tips = map (fmap behind) tips
 
 -- | The rule for the node that the others are compared with, to find forks:
 -- the one with the most blocks, or the first of them when several have as
--- many.
+-- many and the same tip. 'Nothing' when no node has a tip, or when the nodes
+-- with the most blocks do not have the same tip ('competingTips'): then no
+-- chain is longer than the others.
 forkReference :: [(a, Maybe TipInfo)] -> Maybe (a, TipInfo)
-forkReference nodes = foldl pick Nothing [ (node, tip) | (node, Just tip) <- nodes ]
+forkReference nodes
+  | null (competingTips nodes) = foldl pick Nothing [ (node, tip) | (node, Just tip) <- nodes ]
+  | otherwise = Nothing
   where
     pick (Just best) next
       | tipBlockNo (snd next) <= tipBlockNo (snd best) = Just best
     pick _ next = Just next
+
+-- | The nodes with the most blocks, when they do not all have the same tip:
+-- their chains are as long as each other. Empty when the nodes with the most
+-- blocks have the same tip.
+competingTips :: [(a, Maybe TipInfo)] -> [(a, TipInfo)]
+competingTips nodes =
+  case [ (node, tip) | (node, Just tip) <- nodes, tipBlockNo tip == most ] of
+    top@((_, tip) : others) | any ((/= tipHash tip) . tipHash . snd) others -> top
+    _ -> []
+  where
+    most = maximum (BlockNo 0 : [ tipBlockNo tip | (_, Just tip) <- nodes ])
 
 -- | The rule for forks, from the reference node's answers ('askOnChain'):
 -- first about its own tip, then about the tip of each node ('Nothing' for a
@@ -401,7 +417,7 @@ renderStatusReportHumanReadable
     , reportChain = chain
     , reportReferenceNode = referenceNode
     } =
-  pretty ("Network: " <> summary status) <> hardline <> chainLine <> forkLine <> details <> hardline <> errors
+  pretty ("Network: " <> summary status) <> hardline <> chainLine <> tieLine <> forkLine <> details <> hardline <> errors
   where
     notOk = length $ filter ((/= NodeOk) . probeNodeState) nodes
 
@@ -457,18 +473,37 @@ renderStatusReportHumanReadable
         )
         chain
 
+    tieLine :: Doc ann
+    tieLine =
+      case competingTips [ (probeNodeName node, probeNodeTipInfo node) | node <- nodes ] of
+        competing@((_, tip) : _) ->
+          pretty ( "Fork: " <> nameList (map fst competing)
+                     <> " have the most blocks (" <> show (unBlockNo (tipBlockNo tip)) <> ") but not the same tip"
+                 )
+            <> hardline
+        [] -> mempty
+
     forkLine :: Doc ann
     forkLine =
       case ( referenceNode
            , [ probeNodeName node | node <- nodes, probeOnLongestChain node == Just False ]
            ) of
         (Just reference, offChain@(_ : _)) ->
-          pretty ( "Fork: " <> intercalate ", " offChain
+          pretty ( "Fork: " <> nameList offChain
                      <> (if length offChain == 1 then " is" else " are")
                      <> " not on the chain of " <> reference <> ", which has the most blocks"
                  )
             <> hardline
         _ -> mempty
+
+    -- "node1", "node1 and node2", or "node1, node2, and node3".
+    nameList :: [String] -> String
+    nameList names =
+      case reverse names of
+        [] -> ""
+        [one] -> one
+        [b, a] -> a <> " and " <> b
+        lastName : others -> intercalate ", " (reverse others) <> ", and " <> lastName
 
     details :: Doc ann
     details =

@@ -17,8 +17,8 @@ import           Prelude
 import           Data.List.NonEmpty (NonEmpty (..))
 import           System.Exit (ExitCode (..))
 
-import           Testnet.Status.Run (blocksBehind, calcNodeState, classifyNetwork, forkReference,
-                   newestTip, onReferenceChain)
+import           Testnet.Status.Run (blocksBehind, calcNodeState, classifyNetwork, competingTips,
+                   forkReference, newestTip, onReferenceChain)
 import           Testnet.Status.Types
 
 import           Hedgehog ((===))
@@ -105,10 +105,22 @@ unit_fork_reference = H.propertyOnce $ do
   -- The node with the most blocks, even when another one has a newer tip.
   forkReference [('a', Just (tipAt 95 9)), ('b', Just (tipAt 90 10)), ('c', Nothing)]
     === Just ('b', tipAt 90 10)
-  -- The first of the nodes with the most blocks.
+  -- The first of the nodes with the most blocks, when they have the same tip.
   forkReference [('a', Just (tipAt 90 10)), ('b', Just (tipAt 95 10))] === Just ('a', tipAt 90 10)
   forkReference [('a', Nothing :: Maybe TipInfo)] === Nothing
   forkReference ([] :: [(Char, Maybe TipInfo)]) === Nothing
+  -- The nodes with the most blocks do not have the same tip: no chain is
+  -- longer, so there is no reference, in any order.
+  let otherTip = (tipAt 95 10) { tipHash = otherHash }
+  forkReference [('a', Just (tipAt 90 10)), ('b', Just otherTip)] === Nothing
+  forkReference [('b', Just otherTip), ('a', Just (tipAt 90 10))] === Nothing
+  -- Those nodes, in order; none when they have the same tip.
+  map fst (competingTips [('a', Just (tipAt 90 10)), ('c', Just (tipAt 80 9)), ('b', Just otherTip)]) === "ab"
+  competingTips [('a', Just (tipAt 90 10)), ('b', Just (tipAt 95 10))] === []
+  where
+    otherHash =
+      either (\e -> error $ "otherHash: bad fixture hash: " <> show e) id $
+        deserialiseFromRawBytesHex "fd093af74009b557deb08e98727b557d59fc3546a22b32872f8dbd2cb4bd8414"
 
 -- | Execute me with:
 -- @DISABLE_RETRIES=1 cabal test cardano-testnet-test --test-options '-p "/On the reference chain/"'@
