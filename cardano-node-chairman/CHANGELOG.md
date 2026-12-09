@@ -1,4 +1,10 @@
 # Changelog for cardano-node-chairman
+## 11.2.4 -- 2026-12-08
+
+- Bumped `ouroboros-network` to 2.1 and `ouroboros-consensus` to 5.5 in the node the tests run against.
+  (compatible)
+  [PR 6797](https://github.com/IntersectMBO/cardano-node/pull/6797)
+
 ## 11.2.3 -- 2026-11-18
 
 - Bumped `cardano-protocol` to 0.2.0.2 in the node the tests run against.
