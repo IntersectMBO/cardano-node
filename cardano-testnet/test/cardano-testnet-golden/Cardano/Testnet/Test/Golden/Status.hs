@@ -9,7 +9,7 @@ module Cardano.Testnet.Test.Golden.Status
   ) where
 
 import           Cardano.Api (AnyCardanoEra (..), BlockHeader, BlockNo (..), CardanoEra (..),
-                   EpochNo (..), Hash, SlotNo (..), deserialiseFromRawBytesHex)
+                   EpochNo (..), EpochSize (..), Hash, SlotNo (..), deserialiseFromRawBytesHex)
 
 import           Cardano.Testnet.Test.Golden.Util (execDetailCardanoTestnet)
 
@@ -60,7 +60,7 @@ sampleReport = StatusReport
           "logs/node4/stdout.log" "logs/node4/stderr.log" Nothing Nothing Nothing
       ]
   , reportProblemExplanation = Nothing
-  , reportChain              = Just (ChainInfo (AnyCardanoEra ConwayEra) (EpochNo 2) 234 266)
+  , reportChain              = Just (ChainInfo (AnyCardanoEra ConwayEra) (EpochNo 2) 234 (EpochSize 500))
   }
 
 -- | The mempools of the sample nodes that answered: one with a transaction,
@@ -92,7 +92,7 @@ sampleStalledReport :: StatusReport
 sampleStalledReport = sampleReport
   { reportStatus = NetworkStalled
   , reportBestTip = Just oldTip
-  , reportChain = Just (ChainInfo (AnyCardanoEra ConwayEra) (EpochNo 0) 400 100)
+  , reportChain = Just (ChainInfo (AnyCardanoEra ConwayEra) (EpochNo 0) 400 (EpochSize 500))
   , reportNodes =
       [ NodeProbeResult "node1" RoleSpo (Just 12345) (Just True) NodeStalled (Just oldTip) Nothing
           "logs/node1/stdout.log" "logs/node1/stderr.log" (Just 0) (Just emptyMempool) (Just True)

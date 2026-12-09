@@ -7,9 +7,9 @@
     },
     "chain": {
         "epoch": 2,
+        "epochSize": 500,
         "era": "conway",
-        "slotInEpoch": 234,
-        "slotsToEpochEnd": 266
+        "slotInEpoch": 234
     },
     "chainProducingBlocks": true,
     "checkedAt": "2026-01-01T00:01:00Z",

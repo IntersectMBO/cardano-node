@@ -61,7 +61,7 @@
                 { "type": "null" },
                 {
                     "type": "object",
-                    "required": ["era", "epoch", "slotInEpoch", "slotsToEpochEnd"],
+                    "required": ["era", "epoch", "slotInEpoch", "epochSize"],
                     "additionalProperties": false,
                     "properties": {
                         "era": {
@@ -78,10 +78,10 @@
                             "minimum": 0,
                             "description": "Slot of the best tip within its epoch, counted from 0."
                         },
-                        "slotsToEpochEnd": {
+                        "epochSize": {
                             "type": "integer",
-                            "minimum": 0,
-                            "description": "Slots until the end of the epoch: slotInEpoch + slotsToEpochEnd is the length of the epoch."
+                            "minimum": 1,
+                            "description": "How many slots the epoch of the best tip has."
                         }
                     }
                 }
