@@ -1,0 +1,7 @@
+pr: 6797
+kind:
+  - release
+description: |
+  Release 11.2.4, a patch release on top of 11.2.3.
+
+  Picks up ouroboros-network 2.1 and ouroboros-consensus 5.5.
