@@ -61,6 +61,7 @@ sampleReport = StatusReport
       ]
   , reportProblemExplanation = Nothing
   , reportChain              = Just (ChainInfo (AnyCardanoEra ConwayEra) (EpochNo 2) 234 (EpochSize 500))
+  , reportReferenceNode      = Just "node1"
   }
 
 -- | The mempools of the sample nodes that answered: one with a transaction,
@@ -107,6 +108,7 @@ sampleStalledNoBlocksReport = sampleReport
   { reportStatus = NetworkStalled
   , reportBestTip = Nothing
   , reportChain = Nothing
+  , reportReferenceNode = Nothing
   , reportNodes =
       [ NodeProbeResult "node1" RoleSpo (Just 12345) (Just True) NodeStalled Nothing Nothing
           "logs/node1/stdout.log" "logs/node1/stderr.log" Nothing (Just emptyMempool) Nothing
@@ -120,6 +122,7 @@ sampleStoppedReport = sampleReport
   { reportStatus = NetworkStopped
   , reportBestTip = Nothing
   , reportChain = Nothing
+  , reportReferenceNode = Nothing
   , reportNodes =
       [ NodeProbeResult "node1" RoleSpo (Just 12345) (Just False) NodeDown Nothing
           (Just "Network.Socket.connect: <socket: 23>: does not exist (Connection refused)")
@@ -141,6 +144,7 @@ sampleNoTestnetReport = StatusReport
   , reportNodes              = []
   , reportProblemExplanation = Just DirMissing
   , reportChain              = Nothing
+  , reportReferenceNode      = Nothing
   }
 
 -- | Parse a fixture hash, failing loudly on a typo in the literal.

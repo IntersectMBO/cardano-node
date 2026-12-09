@@ -6,6 +6,7 @@
     "exitCode": 5,
     "noTestnetReason": "dir-missing",
     "nodes": [],
+    "referenceNode": null,
     "schemaVersion": 2,
     "status": "no-testnet"
 }

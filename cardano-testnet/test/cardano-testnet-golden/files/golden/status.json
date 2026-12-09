@@ -91,6 +91,7 @@
             "tip": null
         }
     ],
+    "referenceNode": "node1",
     "schemaVersion": 2,
     "status": "degraded"
 }
