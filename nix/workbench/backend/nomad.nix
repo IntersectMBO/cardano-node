@@ -13,7 +13,7 @@ let
   inherit (pkgs) lib;
 
   # Backend-specific Nix bits:
-  materialise-profile = { profileBundle }:
+  materialise-backend = { profileBundle }:
     # Intermediate / workbench-adhoc container specifications
     let containerSpecs = rec {
       ##########################################################################
@@ -184,4 +184,4 @@ let
       }
     ;
 
-in { inherit materialise-profile; }
+in { inherit materialise-backend; }

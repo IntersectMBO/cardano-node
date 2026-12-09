@@ -15,7 +15,7 @@ let
   ;
 
   # Backend-specific Nix bits:
-  materialise-profile = { profileBundle }:
+  materialise-backend = { profileBundle }:
     pkgs.runCommand
       "workbench-backend-data-${profileBundle.profile.value.name}-supervisor"
       { # Create a `supervisord.conf`
@@ -53,7 +53,7 @@ in
   name = "supervisor";
 
   inherit extraShellPkgs;
-  inherit materialise-profile;
+  inherit materialise-backend;
   inherit service-modules;
   inherit stateDir basePort;
 

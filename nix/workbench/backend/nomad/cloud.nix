@@ -37,14 +37,14 @@ let
 
   # Nomad-generic "container-specs.json"
   # Build a Nomad Job specification for this Nomad "sub-backend".
-  materialise-profile =
+  materialise-backend =
     let params = {
       inherit pkgs;
       inherit workbenchDependencies;
       inherit stateDir;
       subBackendName = "cloud";
     };
-    in (import ../nomad.nix params).materialise-profile
+    in (import ../nomad.nix params).materialise-backend
   ;
 
   service-modules = {
@@ -62,7 +62,7 @@ in
   inherit name;
 
   inherit extraShellPkgs;
-  inherit materialise-profile;
+  inherit materialise-backend;
   inherit service-modules;
   inherit stateDir;
 

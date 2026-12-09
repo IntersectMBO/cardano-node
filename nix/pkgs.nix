@@ -35,12 +35,17 @@ in with final;
     , cardano-node-rev   ? null
     }:
     workbench.runner
-      { # To construct the profile attrset with its `materialise-profile` function.
-        inherit profileName;
-        # Era used at runner level (tag name, hardfork params, not in profile).
-        inherit eraName;
-        # To construct backend attrset with its `materialise-profile` function.
-        inherit backendName stateDir basePort useCabalRun profiling;
+      { # The cluster: the profile, the backend, and what they materialise.
+        # `eraName` belongs to this step, not to the profile, which is built
+        # from its name alone.
+        data = workbench.data
+                 { profile = workbench.profile profileName;
+                   backend = workbench.backend
+                               { inherit backendName stateDir basePort;
+                                 inherit useCabalRun profiling;
+                               };
+                   inherit eraName;
+                 };
         # Parameters for the workbench shell `start-cluster` command.
         inherit batchName workbenchStartArgs cardano-node-rev;
       }
@@ -223,20 +228,14 @@ in with final;
                   profiling = {};
                 }
               ;
-              profileBundle = profile.profileBundle
-                { inherit backend eraName; }
-              ;
-              materialisedProfile = profile.materialise-profile
-                { inherit profileBundle; }
-              ;
-              backendDataDir = backend.materialise-profile
-                {inherit profileBundle;}
+              data = workbench.data
+                { inherit profile backend eraName; }
               ;
           in pkgs.runCommand "workbench-data-${profileName}-${eraName}" {}
             ''
             mkdir "$out"
-            ln -s "${materialisedProfile}" "$out"/profileData
-            ln -s "${backendDataDir}"      "$out"/backendData
+            ln -s "${data.profileDataDir}" "$out"/profileData
+            ln -s "${data.backendDataDir}" "$out"/backendData
             ''
         ;
         }
