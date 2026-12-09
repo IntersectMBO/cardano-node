@@ -45,7 +45,9 @@ testnet-manifest-validate: ## Validate manifest golden file (and optionally MANI
 testnet-status-validate: ## Validate status golden files (and optionally STATUS=path) against their schema
 	nix run .#check-jsonschema -- --schemafile cardano-testnet/schemas/status.schema.json \
 	  cardano-testnet/test/cardano-testnet-golden/files/golden/status.json \
-	  cardano-testnet/test/cardano-testnet-golden/files/golden/status_no_testnet.json
+	  cardano-testnet/test/cardano-testnet-golden/files/golden/status_no_testnet.json \
+	  cardano-testnet/test/cardano-testnet-golden/files/golden/status_forks.json \
+	  cardano-testnet/test/cardano-testnet-golden/files/golden/status_tie.json
 	$(if $(STATUS),nix run .#check-jsonschema -- --schemafile cardano-testnet/schemas/status.schema.json $(STATUS),)
 
 ###
