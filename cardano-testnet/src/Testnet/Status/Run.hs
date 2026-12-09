@@ -33,13 +33,14 @@ import           Ouroboros.Network.Protocol.ChainSync.Client (ClientStIdle (..),
 import           Prelude
 
 import           Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
+import           Control.Monad.Trans.Maybe (MaybeT (..), hoistMaybe, runMaybeT)
 import           Data.Aeson (FromJSON, eitherDecodeFileStrict')
 import           Data.Aeson.Encode.Pretty (encodePretty)
 import qualified Data.ByteString.Lazy as LBS
 import           Data.Foldable (maximumBy)
 import           Data.List (intercalate, zip4)
 import           Data.List.NonEmpty (nonEmpty)
-import           Data.Maybe (fromMaybe, isNothing, mapMaybe)
+import           Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
 import           Data.Ord (comparing)
 import           Data.Text (Text)
 import qualified Data.Text as T
@@ -66,7 +67,8 @@ import           Testnet.Status.Types (ChainInfo (..), CheckStatusOptions (..), 
                    exitCodeForStatus)
 import           Testnet.Types (sgSlotLength, sgSystemStart, testnetEpochSlots)
 
-import           RIO (displayException, hFlush, stdout, throwString, tryAny)
+import           RIO (MonadIO, displayException, guard, hFlush, handleAny, liftIO, stdout,
+                   throwString, tryAny)
 import           UnliftIO.Async (forConcurrently, wait, withAsync)
 
 -- | Run the @status@ command: print the report (a table, or JSON) on stdout
@@ -121,18 +123,16 @@ checkNodes outputDir timeoutSeconds manifest@(Manifest{manifestNetwork = Manifes
   let probed = zip (toList $ manifestNodes manifest) (toList nodes)
       tips = map probeNodeTipInfo $ toList nodes
       bestTip = newestTip . mapMaybe probeNodeTipInfo $ toList nodes
-      doAskChain =
-        case [ (node, tip) | (node, probe) <- probed, Just tip <- [probeNodeTipInfo probe], Just tip == bestTip ] of
-          (node, tip) : _ -> askChainInfo timeoutSeconds (connectInfoOf node) (tipSlot tip)
-          [] -> pure Nothing
+      doAskChain = runMaybeT $ do
+        (node, tip) <- hoistMaybe $ listToMaybe
+          [ (node, tip) | (node, probe) <- probed, Just tip <- [probeNodeTipInfo probe], Just tip == bestTip ]
+        askChainInfo timeoutSeconds (connectInfoOf node) (tipSlot tip)
       doAskFork =
         case forkReference [ (node, probeNodeTipInfo probe) | (node, probe) <- probed ] of
           Just (node, reference) -> askOnChain timeoutSeconds (connectInfoOf node) reference tips
           Nothing -> pure $ map (const Nothing) tips
-      doAskMempool (node, probe) =
-        if isNothing (probeError probe)
-          then askMempool timeoutSeconds (connectInfoOf node)
-          else pure Nothing
+      doAskMempool (node, probe) = runMaybeT $
+        guard (isNothing $ probeError probe) *> askMempool timeoutSeconds (connectInfoOf node)
   (chain, onChain, mempools) <-
     withAsync doAskChain $ \chainQuery ->
       withAsync doAskFork $ \forkQuery -> do
@@ -228,42 +228,42 @@ nodeConnectInfo outputDir magic socketPath =
     , localConsensusModeParams = CardanoModeParams testnetEpochSlots
     }
 
+-- | Run an action for at most the given number of seconds. 'Nothing' when it
+-- takes longer, or when it fails.
+withinSeconds :: MonadIO m => Nat -> IO a -> MaybeT m a
+withinSeconds timeoutSeconds =
+  MaybeT . liftIO . handleAny (const $ pure Nothing) . timeout (fromIntegral $ timeoutSeconds * 1_000_000)
+
 -- | Ask a node what is in its mempool, on a connection of its own.
 -- 'Nothing' when it does not answer in time, or fails.
-askMempool :: Nat -> LocalNodeConnectInfo -> IO (Maybe MempoolInfo)
+askMempool :: MonadIO m => Nat -> LocalNodeConnectInfo -> MaybeT m MempoolInfo
 askMempool timeoutSeconds connectInfo = do
-  result <- tryAny . timeout (fromIntegral (timeoutSeconds * 1_000_000)) $
-    queryTxMonitoringLocal connectInfo LocalTxMonitoringMempoolInformation
-  pure $ case result of
-    Right (Just (LocalTxMonitoringMempoolSizeAndCapacity sizes _)) ->
-      Just MempoolInfo
-             { mempoolTxs = numberOfTxs sizes
-             , mempoolBytes = sizeInBytes sizes
-             , mempoolCapacityBytes = capacityInBytes sizes
-             }
-    _ -> Nothing
+  -- In 'MaybeT', a pattern that does not match gives 'Nothing'.
+  LocalTxMonitoringMempoolSizeAndCapacity sizes _ <-
+    withinSeconds timeoutSeconds $ queryTxMonitoringLocal connectInfo LocalTxMonitoringMempoolInformation
+  pure MempoolInfo
+         { mempoolTxs = numberOfTxs sizes
+         , mempoolBytes = sizeInBytes sizes
+         , mempoolCapacityBytes = capacityInBytes sizes
+         }
 
 -- | Ask a node where the chain is: the era it is in, and the epoch of the
 -- given slot. 'Nothing' when it does not answer in time, or cannot tell.
-askChainInfo :: Nat -> LocalNodeConnectInfo -> SlotNo -> IO (Maybe ChainInfo)
+askChainInfo :: MonadIO m => Nat -> LocalNodeConnectInfo -> SlotNo -> MaybeT m ChainInfo
 askChainInfo timeoutSeconds connectInfo slot = do
-  result <- tryAny . timeout (fromIntegral (timeoutSeconds * 1_000_000)) $
-    executeLocalStateQueryExpr connectInfo VolatileTip $ do
+  -- In 'MaybeT', a pattern that does not match gives 'Nothing'.
+  Right (Right (era, eraHistory)) <-
+    withinSeconds timeoutSeconds . executeLocalStateQueryExpr connectInfo VolatileTip $ do
       era <- queryCurrentEra
       eraHistory <- queryEraHistory
       pure $ (,) <$> era <*> eraHistory
-  pure $ case result of
-    Right (Just (Right (Right (era, eraHistory)))) ->
-      case slotToEpoch slot eraHistory of
-        Right (epoch, SlotsInEpoch inEpoch, SlotsToEpochEnd toEnd) ->
-          Just ChainInfo
-                 { chainEra = era
-                 , chainEpoch = epoch
-                 , chainSlotInEpoch = inEpoch
-                 , chainSlotsToEpochEnd = toEnd
-                 }
-        Left _ -> Nothing
-    _ -> Nothing
+  Right (epoch, SlotsInEpoch inEpoch, SlotsToEpochEnd toEnd) <- pure $ slotToEpoch slot eraHistory
+  pure ChainInfo
+         { chainEra = era
+         , chainEpoch = epoch
+         , chainSlotInEpoch = inEpoch
+         , chainSlotsToEpochEnd = toEnd
+         }
 
 -- | Ask the reference node, on a connection of its own, whether the tip of
 -- each node is on its chain. It uses the chain-sync request to find an
@@ -271,10 +271,10 @@ askChainInfo timeoutSeconds connectInfo slot = do
 -- however old the point is. It asks about its own tip first, then about the
 -- tip of each node, in order, and 'onReferenceChain' turns the answers into
 -- one answer per node.
-askOnChain :: Nat -> LocalNodeConnectInfo -> TipInfo -> [Maybe TipInfo] -> IO [Maybe Bool]
-askOnChain timeoutSeconds connectInfo reference tips = do
+askOnChain :: MonadIO m => Nat -> LocalNodeConnectInfo -> TipInfo -> [Maybe TipInfo] -> m [Maybe Bool]
+askOnChain timeoutSeconds connectInfo reference tips = liftIO $ do
   resultVar <- newEmptyMVar
-  result <- tryAny . timeout (fromIntegral (timeoutSeconds * 1_000_000)) $ do
+  answers <- runMaybeT . withinSeconds timeoutSeconds $ do
     connectToLocalNode
       connectInfo
       LocalNodeClientProtocols
@@ -284,9 +284,7 @@ askOnChain timeoutSeconds connectInfo reference tips = do
         , localTxMonitoringClient = Nothing
         }
     takeMVar resultVar
-  pure . onReferenceChain tips $ case result of
-    Right answers -> answers
-    Left _ -> Nothing
+  pure $ onReferenceChain tips answers
   where
     findEach
       :: MVar [Maybe Bool] -- ^ where to put the answers
