@@ -13,7 +13,8 @@
         "bestTip",
         "nodes",
         "noTestnetReason",
-        "chain"
+        "chain",
+        "referenceNode"
     ],
     "additionalProperties": false,
     "properties": {
@@ -85,6 +86,13 @@
                         }
                     }
                 }
+            ]
+        },
+        "referenceNode": {
+            "description": "The name of the node that the others are compared with, to find forks: the node with the most blocks (the first one in the manifest, when several have as many). Null when no node has a tip.",
+            "oneOf": [
+                { "type": "null" },
+                { "type": "string" }
             ]
         },
         "nodes": {
@@ -181,7 +189,7 @@
                         ]
                     },
                     "onLongestChain": {
-                        "description": "Whether the node's tip is on the chain of the node with the most blocks (the first one in the manifest, when several have as many). False means that the node is on a fork. Null when the node did not answer with a tip, or when that could not be told: the node with the most blocks did not answer this question in time, or it switched to another chain during the check.",
+                        "description": "Whether the node's tip is on the chain of referenceNode, the node with the most blocks. False means that the node is on a fork. Null when the node did not answer with a tip, or when that could not be told: the node with the most blocks did not answer this question in time, or it switched to another chain during the check.",
                         "oneOf": [
                             { "type": "null" },
                             { "type": "boolean" }

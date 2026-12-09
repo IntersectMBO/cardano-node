@@ -127,9 +127,10 @@ checkNodes outputDir timeoutSeconds manifest@(Manifest{manifestNetwork = Manifes
         (node, tip) <- hoistMaybe $ listToMaybe
           [ (node, tip) | (node, probe) <- probed, Just tip <- [probeNodeTipInfo probe], Just tip == bestTip ]
         askChainInfo timeoutSeconds (connectInfoOf node) (tipSlot tip)
+      reference = forkReference [ (node, probeNodeTipInfo probe) | (node, probe) <- probed ]
       doAskFork =
-        case forkReference [ (node, probeNodeTipInfo probe) | (node, probe) <- probed ] of
-          Just (node, reference) -> askOnChain timeoutSeconds (connectInfoOf node) reference tips
+        case reference of
+          Just (node, tip) -> askOnChain timeoutSeconds (connectInfoOf node) tip tips
           Nothing -> pure $ map (const Nothing) tips
       doAskMempool (node, probe) = runMaybeT $
         guard (isNothing $ probeError probe) *> askMempool timeoutSeconds (connectInfoOf node)
@@ -151,6 +152,7 @@ checkNodes outputDir timeoutSeconds manifest@(Manifest{manifestNetwork = Manifes
              ]
          , reportProblemExplanation = Nothing
          , reportChain = chain
+         , reportReferenceNode = mnodeName . fst <$> reference
          }
   where
     -- The chain watchdog's threshold for a dead chain: one number for both.
@@ -384,6 +386,7 @@ noTestnetReport outputDir = do
          , reportNodes = []
          , reportProblemExplanation = Just explanation
          , reportChain = Nothing
+         , reportReferenceNode = Nothing
          }
 
 -- | Render a 'StatusReport' in a human readable way.
@@ -396,6 +399,7 @@ renderStatusReportHumanReadable
     , reportOutputDir = outputDir
     , reportProblemExplanation = problemExplanation
     , reportChain = chain
+    , reportReferenceNode = referenceNode
     } =
   pretty ("Network: " <> summary status) <> hardline <> chainLine <> forkLine <> details <> hardline <> errors
   where
@@ -455,10 +459,10 @@ renderStatusReportHumanReadable
 
     forkLine :: Doc ann
     forkLine =
-      case ( forkReference [ (probeNodeName node, probeNodeTipInfo node) | node <- nodes ]
+      case ( referenceNode
            , [ probeNodeName node | node <- nodes, probeOnLongestChain node == Just False ]
            ) of
-        (Just (reference, _), offChain@(_ : _)) ->
+        (Just reference, offChain@(_ : _)) ->
           pretty ( "Fork: " <> intercalate ", " offChain
                      <> (if length offChain == 1 then " is" else " are")
                      <> " not on the chain of " <> reference <> ", which has the most blocks"

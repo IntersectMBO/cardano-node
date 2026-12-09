@@ -205,6 +205,9 @@ data StatusReport = StatusReport
   , reportProblemExplanation :: !(Maybe NoTestnetReason) -- ^ why there is no testnet
   , reportChain              :: !(Maybe ChainInfo)       -- ^ 'Nothing' without a best tip, or when
                                                          -- its node does not tell
+  , reportReferenceNode      :: !(Maybe String)          -- ^ the node that the others are compared
+                                                         -- with, to find forks; 'Nothing' when no
+                                                         -- node has a tip
   } deriving (Eq, Show)
 
 instance ToJSON StatusReport where
@@ -219,6 +222,7 @@ instance ToJSON StatusReport where
     , "nodes"                .= reportNodes r
     , "noTestnetReason"      .= reportProblemExplanation r
     , "chain"                .= reportChain r
+    , "referenceNode"        .= reportReferenceNode r
     ]
     where
       -- Extract code number from 'ExitCode'
