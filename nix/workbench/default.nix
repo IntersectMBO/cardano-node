@@ -175,8 +175,12 @@ in lib.fix (self: {
   # The general idea is:
   # 1. profileName -> profile
   # 2. backendName -> stateDir -> basePort -> useCabalRun -> profiling -> backend
-  # 3. profile -> eraName -> backend -> batchName -> runner
-  runner =
+  # 3. profile -> eraName -> backend -> the materialised data
+  #
+  # Everything the workbench settles before anything runs. A run description
+  # needs it, but so does anyone who only wants to look at what a profile
+  # compiles to, so it stops here and the runner is built on top.
+  data =
     { profiling
     , profileName
     , eraName
@@ -184,9 +188,6 @@ in lib.fix (self: {
     , stateDir
     , basePort
     , useCabalRun
-    , batchName
-    , workbenchStartArgs
-    , cardano-node-rev
     }:
     let
         # Only a name needed to create a profile attrset (no era or backend).
@@ -203,7 +204,34 @@ in lib.fix (self: {
                       inherit useCabalRun profiling;
                     }
         ;
-    in import ./backend/runner.nix
+        profileBundle = profile.profileBundle { inherit eraName backend; };
+    in
+      { inherit profile backend profileBundle;
+        profileDataDir = profile.materialise-profile { inherit profileBundle; };
+        backendDataDir = backend.materialise-profile { inherit profileBundle; };
+      }
+  ;
+
+  # 4. data -> batchName -> runner
+  runner =
+    { profiling
+    , profileName
+    , eraName
+    , backendName
+    , stateDir
+    , basePort
+    , useCabalRun
+    , batchName
+    , workbenchStartArgs
+    , cardano-node-rev
+    # Built from the arguments above unless a caller already has it, so that
+    # asking for the data and then for a runner over it costs one of each.
+    , data ? self.data
+               { inherit profiling profileName eraName backendName;
+                 inherit stateDir basePort useCabalRun;
+               }
+    }:
+    import ./backend/runner.nix
       {
           inherit pkgs;
           inherit workbench;
@@ -212,7 +240,8 @@ in lib.fix (self: {
           # dependency: the CHaP input map, the build plan and the node source.
           # Handed straight over, so nothing else can reach for it.
           inherit haskellProject;
-          inherit profile backend;
+          inherit (data) profile backend profileBundle;
+          inherit (data) profileDataDir backendDataDir;
           inherit eraName;
           inherit batchName workbenchStartArgs;
           inherit cardano-node-rev;

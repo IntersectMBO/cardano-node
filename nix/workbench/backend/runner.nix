@@ -11,6 +11,12 @@
 ## Nix attrset parameters.
 , profile
 , backend
+## The materialised data the runner describes a run over: ../default.nix
+## settles it, because it is worth having on its own and not only as a step
+## towards a run.
+, profileBundle
+, profileDataDir
+, backendDataDir
 ## This run parameters.
 , eraName
 , batchName
@@ -27,11 +33,6 @@ let
 
   backendName = backend.name;
   inherit (backend) stateDir basePort useCabalRun profiling;
-
-  profileBundle  = profile.profileBundle { inherit eraName backend; };
-
-  profileDataDir = profile.materialise-profile { inherit profileBundle; };
-  backendDataDir = backend.materialise-profile { inherit profileBundle; };
 
   # Workbench shell setup.
   ##############################################################################
