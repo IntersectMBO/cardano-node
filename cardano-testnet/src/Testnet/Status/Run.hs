@@ -67,7 +67,7 @@ import           Testnet.Status.Types (ChainInfo (..), CheckStatusOptions (..), 
 import           Testnet.Types (sgSlotLength, sgSystemStart, testnetEpochSlots)
 
 import           RIO (displayException, hFlush, stdout, throwString, tryAny)
-import           UnliftIO.Async (async, forConcurrently, wait)
+import           UnliftIO.Async (forConcurrently, wait, withAsync)
 
 -- | Run the @status@ command: print the report (a table, or JSON) on stdout
 -- and exit with 0 (running or degraded), 3 (stalled), 4 (stopped) or 5 (no
@@ -121,20 +121,25 @@ checkNodes outputDir timeoutSeconds manifest@(Manifest{manifestNetwork = Manifes
   let probed = zip (toList $ manifestNodes manifest) (toList nodes)
       tips = map probeNodeTipInfo $ toList nodes
       bestTip = newestTip . mapMaybe probeNodeTipInfo $ toList nodes
-  chainQuery <- async $
-    case [ (node, tip) | (node, probe) <- probed, Just tip <- [probeNodeTipInfo probe], Just tip == bestTip ] of
-      (node, tip) : _ -> askChainInfo timeoutSeconds (connectInfoOf node) (tipSlot tip)
-      [] -> pure Nothing
-  forkQuery <- async $
-    case forkReference [ (node, probeNodeTipInfo probe) | (node, probe) <- probed ] of
-      Just (node, reference) -> askOnChain timeoutSeconds (connectInfoOf node) reference tips
-      Nothing -> pure $ map (const Nothing) tips
-  mempools <- forConcurrently probed $ \(node, probe) ->
-    if isNothing (probeError probe)
-      then askMempool timeoutSeconds (connectInfoOf node)
-      else pure Nothing
-  chain <- wait chainQuery
-  onChain <- wait forkQuery
+      doAskChain =
+        case [ (node, tip) | (node, probe) <- probed, Just tip <- [probeNodeTipInfo probe], Just tip == bestTip ] of
+          (node, tip) : _ -> askChainInfo timeoutSeconds (connectInfoOf node) (tipSlot tip)
+          [] -> pure Nothing
+      doAskFork =
+        case forkReference [ (node, probeNodeTipInfo probe) | (node, probe) <- probed ] of
+          Just (node, reference) -> askOnChain timeoutSeconds (connectInfoOf node) reference tips
+          Nothing -> pure $ map (const Nothing) tips
+      doAskMempool (node, probe) =
+        if isNothing (probeError probe)
+          then askMempool timeoutSeconds (connectInfoOf node)
+          else pure Nothing
+  (chain, onChain, mempools) <-
+    withAsync doAskChain $ \chainQuery ->
+      withAsync doAskFork $ \forkQuery -> do
+        mempools <- forConcurrently probed doAskMempool
+        chain <- wait chainQuery
+        onChain <- wait forkQuery
+        pure (chain, onChain, mempools)
   pure StatusReport
          { reportOutputDir = outputDir
          , reportCheckedAt = checkedAt
