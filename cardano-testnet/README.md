@@ -457,6 +457,8 @@ The node with the most blocks is also asked whether the tip of each other node i
 Its name is in the `referenceNode` field.
 A node whose tip is not on that chain is on a fork: its `onLongestChain` field is `false`, and the table has a `Fork:` line that names it.
 This is only a warning: it does not change the state of the node, the state of the network, or the exit code.
+When several nodes have the most blocks but not the same tip, no chain is longer than the others: no node is asked, `referenceNode` and every `onLongestChain` are `null`, and the `Fork:` line names those nodes.
+The fork check is a snapshot: short forks come and go, so the next run can show something else.
 Each question to a node waits at most `--timeout` seconds, and the whole check takes at most twice that long.
 The exit code is 0 while the chain is producing blocks, even when some nodes are not healthy.
 A script that needs every node to be healthy can check the `status` field:

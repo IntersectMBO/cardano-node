@@ -207,7 +207,8 @@ data StatusReport = StatusReport
                                                          -- its node does not tell
   , reportReferenceNode      :: !(Maybe String)          -- ^ the node that the others are compared
                                                          -- with, to find forks; 'Nothing' when no
-                                                         -- node has a tip
+                                                         -- node has a tip, or when the nodes with
+                                                         -- the most blocks do not have the same tip
   } deriving (Eq, Show)
 
 instance ToJSON StatusReport where
