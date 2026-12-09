@@ -5,8 +5,9 @@
   # every other package comes from `pkgs`. Why not `cardanoNodePackages`: see
   # that same file.
   # A parameter, so the caller chooses how those executables are built:
-  # "nix/pkgs.nix" passes the project unchanged, "./data.nix" adds the
-  # `profiledBuild` and `infoTable` options when they are requested.
+  # "nix/pkgs.nix" passes the project unchanged, "./export.nix" passes the one
+  # "./profiling.nix" selects, which adds the `profiledBuild` and `infoTable`
+  # options when they are requested.
 , haskellProject
 }:
 
@@ -113,28 +114,20 @@ let
 # Output
 ################################################################################
 
-in lib.fix (self: {
+in {
 
   inherit workbench;
   inherit dependencies;
-  # TODO: the last reader is ./profile/profile.nix's `baseNodeConfig`, for
-  # `haskellProject.pkgs.cardanoLib.defaultLogConfig` -- not a dependency, and
-  # it goes the moment ./service/tracing.nix owns the whole logging config.
-  inherit haskellProject;
   inherit profile-names-json profile-names;
 
-  # Return a profile attr with a `materialise-profile` function.
+  # Return a profile attr: its name, and the four files it derives.
   # profileName -> profile
   profile = profileName:
-    (import ./profile/profile.nix
-      { inherit pkgs;
-        workbenchNix = self;
-        inherit profileName;
-      }
-    )
+    import ./profile/profile.nix
+      { inherit pkgs workbench dependencies profileName; }
   ;
 
-  # Return a backend attr with a `materialise-profile` function.
+  # Return a backend attr with a `materialise-backend` function.
   # backendName -> stateDir -> basePort -> useCabalRun -> profiling -> backend
   backend =
     let backendRegistry = {
@@ -172,38 +165,45 @@ in lib.fix (self: {
 
   # A conveniently-parametrizable workbench preset.
   # See https://input-output-hk.github.io/haskell.nix/user-guide/development/
-  # The general idea is:
+  # Four steps, each one taking what the step before it returned:
   # 1. profileName -> profile
   # 2. backendName -> stateDir -> basePort -> useCabalRun -> profiling -> backend
-  # 3. profile -> eraName -> backend -> batchName -> runner
-  runner =
-    { profiling
-    , profileName
+  # 3. profile -> backend -> eraName -> the materialised data
+  # 4. data -> batchName -> workbenchStartArgs -> cardano-node-rev -> runner
+  #
+  # Everything the workbench settles before anything runs. A run description
+  # needs it, but so does anyone who only wants to look at what a profile
+  # compiles to, so it stops here and the runner is built on top.
+  #
+  # The `profile` and the `backend` come in already built: a step takes what
+  # it uses and nothing else, so there is no parameter here that only exists
+  # to be passed on, and no way to hand this an era the profile was not built
+  # for. The two directories, and the nine files in the first one, are
+  # ./data.nix.
+  data =
+    { profile
+    , backend
     , eraName
-    , backendName
-    , stateDir
-    , basePort
-    , useCabalRun
+    }:
+    import ./data.nix
+      { inherit pkgs workbench dependencies haskellProject;
+        # TODO: `haskellProject` is read there for one thing that is not a
+        # dependency, `baseNodeConfig`'s logging defaults, and goes the moment
+        # ./service/tracing.nix owns the whole logging config.
+        inherit profile backend eraName;
+      }
+  ;
+
+  # A run over that data. Everything about the cluster is already settled in
+  # `data`; the three parameters beside it are what a run adds: what to call
+  # it, and what to spell into its `start-cluster` command line.
+  runner =
+    { data
     , batchName
     , workbenchStartArgs
     , cardano-node-rev
     }:
-    let
-        # Only a name needed to create a profile attrset (no era or backend).
-        profile = self.profile profileName;
-        backend = self.backend
-                    { inherit backendName stateDir basePort;
-                      # The `useCabalRun` and `profiling` flags final decisions
-                      # belong to the backend. We allow the backend to override
-                      # its attributes that are not `profiling.profiledBuild`,
-                      # this is controlled by the `haskellProject`.
-                      # The runner must use the values returned from the backend
-                      # to prevent having a runner that uses a different value
-                      # than the ones supported by the chosen backend.
-                      inherit useCabalRun profiling;
-                    }
-        ;
-    in import ./backend/runner.nix
+    import ./backend/runner.nix
       {
           inherit pkgs;
           inherit workbench;
@@ -212,10 +212,11 @@ in lib.fix (self: {
           # dependency: the CHaP input map, the build plan and the node source.
           # Handed straight over, so nothing else can reach for it.
           inherit haskellProject;
-          inherit profile backend;
-          inherit eraName;
+          # Whole: what the runner takes out of it is its own business, and
+          # the era included, so a run cannot be tagged with a different one.
+          inherit data;
           inherit batchName workbenchStartArgs;
           inherit cardano-node-rev;
       }
   ;
-})
+}

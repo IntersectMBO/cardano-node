@@ -8,11 +8,12 @@
 ## dependencies -- the CHaP input map, the build plan and the node source.
 , haskellProject
 , workbench # The derivation.
-## Nix attrset parameters.
-, profile
-, backend
+## The materialised data the runner describes a run over: the profile, the
+## backend, the bundle of the two for an era, and the two directories they
+## materialise. ../data.nix settles all of it, because it is worth having on
+## its own and not only as a step towards a run.
+, data
 ## This run parameters.
-, eraName
 , batchName
 , workbenchStartArgs
 ##
@@ -23,15 +24,17 @@ let
   # Profile specification and directory data and "run" description.
   ##############################################################################
 
+  ## Everything this file reads off the data it was handed. Named once here,
+  ## so the rest of the file is written against these and not against `data`.
+  inherit (data) profile backend profileBundle profileDataDir backendDataDir;
+  ## The era the data was built for, off the bundle that was built with it:
+  ## not a parameter of the run, however much it reads like one.
+  inherit (data.profileBundle) eraName;
+
   profileName = profile.name;
 
   backendName = backend.name;
   inherit (backend) stateDir basePort useCabalRun profiling;
-
-  profileBundle  = profile.profileBundle { inherit eraName backend; };
-
-  profileDataDir = profile.materialise-profile { inherit profileBundle; };
-  backendDataDir = backend.materialise-profile { inherit profileBundle; };
 
   # Workbench shell setup.
   ##############################################################################

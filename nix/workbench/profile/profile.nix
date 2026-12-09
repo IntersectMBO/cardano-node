@@ -1,6 +1,10 @@
+## A profile: the three `wb` commands that derive it from its name, and the
+## four files they write. Nothing here knows about backends, eras or
+## services -- joining this with a backend for an era is ../data.nix.
 { pkgs
-# The workbench attrset as it was parametrized.
-, workbenchNix
+## The workbench derivation, and the curated dependency list (../default.nix).
+, workbench
+, dependencies
 , profileName
 }:
 
@@ -16,12 +20,12 @@ let
           { # A workbench with only the dependencies needed for these commands.
             # No `with`: every reference has to be spelled out.
             nativeBuildInputs = [
-              workbenchNix.workbench
-              workbenchNix.dependencies.runtime.pkgs.moreutils.package # sponge
-              workbenchNix.dependencies.runtime.pkgs.jq.package
-              workbenchNix.dependencies.runtime.pkgs.graphviz.package
-              workbenchNix.dependencies.build.cardano-profile.package
-              workbenchNix.dependencies.build.cardano-topology.package
+              workbench
+              dependencies.runtime.pkgs.moreutils.package # sponge
+              dependencies.runtime.pkgs.jq.package
+              dependencies.runtime.pkgs.graphviz.package
+              dependencies.build.cardano-profile.package
+              dependencies.build.cardano-topology.package
             ];
           }
           ''
@@ -49,206 +53,7 @@ let
     nodeSpecsJsonPath
   ;
 
-  # Helper to use around Nix to build the workbench.
-  ##############################################################################
-
-  profileBundle = { backend, eraName }:
-    let
-      profile = __fromJSON (__readFile profileJsonPath);
-      nodeSpecs = __fromJSON (__readFile nodeSpecsJsonPath);
-      ## The dependency list. The choice is made only once here and every
-      ## service gets the same value.
-      workbenchDependencies =
-        # Not derived, when using "cabal mode" (`--cabal`) which components are
-        # supported by lives only in the bash code logic of "lib-cabal.sh".
-        if !backend.useCabalRun
-        then workbenchNix.dependencies
-        else
-          { runtime =
-              { pkgs = workbenchNix.dependencies.runtime.pkgs;
-                ## Bare names, so lib-cabal.sh's shell functions get the call: an
-                ## absolute path would walk straight past them. Hence `dir` empty.
-                ## And no `package`: shipping the derivation would make profile data
-                ## build the executables `--cabal` avoids. Only `exe` is read here.
-                cardano =
-                  # Override what we know `lib-cabal.sh` supports.
-                  workbenchNix.dependencies.runtime.cardano
-                  //
-                  { cardano-node   = { dir = ""; exe = "cardano-node"; };
-                    cardano-tracer = { dir = ""; exe = "cardano-tracer"; };
-                    tx-generator   = { dir = ""; exe = "tx-generator"; };
-                    locli          = { dir = ""; exe = "locli"; };
-                  }
-                ;
-              }
-            ;
-            build = workbenchNix.dependencies.build;
-          }
-      ;
-      inherit
-        (import
-          ../service/nodes.nix
-          { inherit pkgs;
-            inherit workbenchDependencies;
-            inherit (workbenchNix) workbench;
-            inherit backend profile eraName nodeSpecs;
-            inherit (backend) profiling;
-            inherit profileJsonPath topologyJsonPath;
-            ## This ports the (very minimal) config of the deprecated iohk-nix
-            ## testnet environment to workbench, removing the dependency on it.
-            baseNodeConfig =
-              { Protocol              = "Cardano";
-                RequiresNetworkMagic  = "RequiresMagic";
-                LastKnownBlockVersion-Major = 3;
-                LastKnownBlockVersion-Minor = 0;
-                LastKnownBlockVersion-Alt   = 0;
-              }
-              //
-              workbenchNix.haskellProject.pkgs.cardanoLib.defaultLogConfig
-            ;
-          }
-        )
-        node-services
-      ;
-      inherit
-        (import
-          ../service/generator.nix
-          { inherit pkgs;
-            inherit workbenchDependencies;
-            inherit backend profile eraName nodeSpecs;
-            inherit node-services;
-          }
-        )
-        generator-service
-      ;
-      workloads-service = builtins.map
-        (workload: rec {
-          name = workload.name;
-          start =
-            ''
-            ${import ../workload/${name}.nix
-              { inherit pkgs;
-                inherit workbenchDependencies;
-                inherit profile nodeSpecs workload;
-              }
-            }
-            ${workload.entrypoints.producers}
-            ''
-          ;
-        })
-        profile.workloads
-      ;
-      inherit
-        (import
-          ../service/tracer.nix
-          { inherit pkgs;
-            inherit workbenchDependencies;
-            inherit backend profile nodeSpecs;
-          }
-        )
-        tracer-service
-      ;
-      healthcheck-service =
-        (import
-          ../service/healthcheck.nix
-          { inherit pkgs;
-            inherit workbenchDependencies;
-            inherit backend profile nodeSpecs;
-          }
-        )
-      ;
-    in {
-      inherit eraName;
-      profile = {
-        JSON = profileJsonPath;
-        value = profile;
-      };
-      topology = rec {
-        JSON = "${topologyJsonPath}";
-        value = (__fromJSON (__readFile JSON));
-      };
-      node-specs = {
-        JSON = nodeSpecsJsonPath;
-        value = nodeSpecs;
-      };
-      inherit
-        node-services
-        generator-service
-        workloads-service
-        tracer-service
-        healthcheck-service
-      ;
-    };
-
-  # Profile output to expose to the profile run directory.
-  ##############################################################################
-
-  materialise-profile = { profileBundle }:
-    # Output (node-services + generator-service) depends on the era.
-    pkgs.runCommand "workbench-profile-data-${profileName}-${profileBundle.eraName}"
-      { buildInputs = [];
-        inherit profileJsonPath;
-        inherit topologyJsonPath topologyDotPath;
-        inherit nodeSpecsJsonPath;
-        nodeServices = __toJSON
-          (pkgs.lib.mapAttrs
-            (name: node-service:
-              { inherit name;
-                inherit (node-service) start config;
-                topology = node-service.topology.JSON;
-              }
-            )
-            profileBundle.node-services
-          )
-        ;
-        generatorService = __toJSON
-          { name            = "generator";
-            inherit (profileBundle.generator-service) start config;
-            # Not present on every profile. Can be null.
-            inherit (profileBundle.generator-service) plutus-redeemer;
-            # Not present on every profile. Can be null.
-            inherit (profileBundle.generator-service) plutus-datum;
-          }
-        ;
-        workloadsService = __toJSON (builtins.map (workload:
-          { inherit (workload) name start;
-          }
-        ) profileBundle.workloads-service);
-        tracerService = __toJSON
-          { name = "tracer";
-            inherit (profileBundle.tracer-service) start config;
-          }
-        ;
-        healthcheckService = __toJSON
-          { name = "healthcheck";
-            inherit (profileBundle.healthcheck-service) start;
-          }
-        ;
-        passAsFile =
-          [
-            "nodeServices"
-            "generatorService"
-            "workloadsService"
-            "tracerService"
-            "healthcheckService"
-          ];
-      }
-      ''
-      mkdir $out
-      cp    $profileJsonPath              $out/profile.json
-      cp    $topologyJsonPath             $out/topology.json
-      cp    $topologyDotPath              $out/topology.dot
-      cp    $nodeSpecsJsonPath            $out/node-specs.json
-      cp    $nodeServicesPath             $out/node-services.json
-      cp    $generatorServicePath         $out/generator-service.json
-      cp    $workloadsServicePath         $out/workloads-service.json
-      cp    $tracerServicePath            $out/tracer-service.json
-      cp    $healthcheckServicePath       $out/healthcheck-service.json
-      ''
-  ;
-
 in {
   name = profileName;
-  inherit profileJsonPath nodeSpecsJsonPath;
-  inherit profileBundle materialise-profile;
+  inherit profileJsonPath topologyJsonPath topologyDotPath nodeSpecsJsonPath;
 }
