@@ -82,6 +82,7 @@ import           Ouroboros.Network.ConnectionId (ConnectionId)
 import qualified Ouroboros.Network.ConnectionManager.Core as ConnectionManager
 import qualified Ouroboros.Network.ConnectionManager.Types as ConnectionManager
 import           Ouroboros.Network.Diffusion (DiffusionTracer)
+import           Ouroboros.Network.Diffusion.EgressStanding (TraceEgressStanding)
 import           Ouroboros.Network.Diffusion.PoolRelays (TracePoolRelays)
 import           Ouroboros.Network.Driver.Simple (TraceSendRecv)
 import qualified Ouroboros.Network.Driver.Stateful as Stateful (TraceSendRecv)
@@ -367,6 +368,8 @@ getAllNamespaces =
                              (allNamespaces :: [Namespace Mux.CountersTrace])
         dtPoolRelaysNS = map (nsGetTuple . nsReplacePrefix ["Net", "Peers", "PoolRelays"])
                              (allNamespaces :: [Namespace TracePoolRelays])
+        dtEgressStandingNS = map (nsGetTuple . nsReplacePrefix ["Net", "Egress", "Standing"])
+                             (allNamespaces :: [Namespace (TraceEgressStanding RemoteAddress)])
         dtHandshakeNS = map (nsGetTuple . nsReplacePrefix
                                 ["Net", "Handshake", "Remote"])
                             (allNamespaces :: [Namespace
@@ -539,6 +542,7 @@ getAllNamespaces =
             <> dtLocalMuxChannelNS
             <> dtMuxCountersNS
             <> dtPoolRelaysNS
+            <> dtEgressStandingNS
             <> dtHandshakeNS
             <> dtLocalHandshakeNS
             <> dtDiffusionInitializationNS

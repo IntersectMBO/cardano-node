@@ -133,6 +133,7 @@ import           Data.Time (getZonedTime)
 import           Data.Version (showVersion)
 import qualified Network.Mux as Mux
 import           Network.Mux.Tracing ()
+import           Ouroboros.Network.Diffusion.EgressStanding (TraceEgressStanding)
 import           Ouroboros.Network.Diffusion.PoolRelays (TracePoolRelays)
 import qualified Network.Socket as Socket
 import qualified Options.Applicative as Opt
@@ -729,6 +730,13 @@ docTracersFirstPhase condConfigFileName = do
     dtPoolRelaysTrDoc <- documentTracer (dtPoolRelaysTr ::
       Logging.Trace IO TracePoolRelays)
 
+    dtEgressStandingTr   <-  mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Net", "Egress", "Standing"]
+    configureTracers configReflection trConfig [dtEgressStandingTr]
+    dtEgressStandingTrDoc <- documentTracer (dtEgressStandingTr ::
+      Logging.Trace IO (TraceEgressStanding RemoteAddress))
+
     dtDiffusionInitializationTr   <-  mkCardanoTracer
                 trBase trForward mbTrEKG
                 ["Startup", "DiffusionInit"]
@@ -944,6 +952,7 @@ docTracersFirstPhase condConfigFileName = do
             <> dtLocalMuxTrDoc
             <> dtMuxCountersTrDoc
             <> dtPoolRelaysTrDoc
+            <> dtEgressStandingTrDoc
             <> dtDiffusionInitializationTrDoc
             <> dtLedgerPeersTrDoc
 -- DiffusionTracersExtra P2P

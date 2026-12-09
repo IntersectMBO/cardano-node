@@ -777,6 +777,11 @@ mkDiffusionTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
       ["Net", "Peers", "PoolRelays"]
     configureTracers configReflection trConfig [dtPoolRelaysTr]
 
+    !dtEgressStandingTr  <- mkCardanoTracer
+      trBase trForward mbTrEKG
+      ["Net", "Egress", "Standing"]
+    configureTracers configReflection trConfig [dtEgressStandingTr]
+
     pure $ Diffusion.Tracers
        { Diffusion.dtMuxTracer = mkTracer $
            traceWith dtMuxTr
@@ -832,4 +837,6 @@ mkDiffusionTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
            traceWith dtLedgerPeersTr
        , Diffusion.dtDnsTracer = mkTracer $
            traceWith dtDnsTr
+       , Diffusion.dtEgressStandingTracer = mkTracer $
+           traceWith dtEgressStandingTr
        }

@@ -205,23 +205,24 @@ source-repository-package
     eras/conway/impl
     eras/dijkstra/impl
 
--- ouroboros-network leios-main: main with the egress scheduler and the bounded sweep
+-- ouroboros-network karknu/leios-main: main with the egress scheduler
+-- (karknu/egress_scheduler.main) and the bounded sweep (karknu/txsub-bounded-sweep)
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-network
-  tag: 7732e7ec55aebe14248b4958fd58050a7d723d71
-  --sha256: sha256-cPrAnoLH9AQ8ZJxCjnnsLFxGM61LYL58Ax/vPCvP9Cc=
+  tag: 88216d804edca2cf5ff9d6c43f20a047bfcd6f54
+  --sha256: sha256-qBgArAfhH+0lxsqpBXnB0mKtCjqjR3a9nSIF+wQBJ3Y=
   subdir:
     network-mux
     ouroboros-network
     cardano-diffusion
 
--- ouroboros-consensus leios-main
+-- ouroboros-consensus karknu/leios-main: leios-main on the network above
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 9a86feebb6e95625f5f0acf8d60a82a989ead3a4
-  --sha256: sha256-wZlQXy9CSAe2yZY9fP99gAh9Pn7cM/72FEcCmKupkyY=
+  tag: 351521f4e67342394512f3ccd8c6ac65b0501c28
+  --sha256: sha256-ZIb7ntyYMoDR6Fcm+3qjbmDg0F1q3H38KtQeDt9c4W4=
 
 -- cardano-api leios-main
 source-repository-package
