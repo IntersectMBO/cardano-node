@@ -8,8 +8,8 @@ module Cardano.Testnet.Test.Status
   ) where
 
 import           Cardano.Api (AnyCardanoEra (..), BlockHeader, BlockNo (..), CardanoEra (..),
-                   ChainTip (..), EpochNo (..), Hash, SlotNo (..), deserialiseFromRawBytesHex,
-                   getLocalChainTip)
+                   ChainTip (..), EpochNo (..), EpochSize (..), Hash, SlotNo (..),
+                   deserialiseFromRawBytesHex, getLocalChainTip)
 
 import           Cardano.Testnet (TestnetNode (..), TestnetRuntime (..), createAndRunTestnet,
                    defaultManifestFile, isTestnetNodeSpo, mkConfig)
@@ -67,7 +67,7 @@ hprop_status = integrationRetryWorkspace 2 "status" $ \tmpDir -> H.runWithDefaul
   chainEra chain === AnyCardanoEra ConwayEra
   -- The testnet has one era, so every epoch has the same length.
   bestTip <- H.evalMaybe $ reportBestTip running
-  let epochLength = chainSlotInEpoch chain + chainSlotsToEpochEnd chain
+  let epochLength = unEpochSize (chainEpochSize chain)
   unEpochNo (chainEpoch chain) * epochLength + chainSlotInEpoch chain === unSlotNo (tipSlot bestTip)
   forM_ (reportNodes running) $ \node -> do
     H.assertFileExists $ tmpDir </> probeStdoutFile node

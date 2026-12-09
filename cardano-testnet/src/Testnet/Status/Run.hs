@@ -16,7 +16,7 @@ module Testnet.Status.Run (
 
 import           Cardano.Api (BlockInMode, BlockNo (..), CardanoEra (..), ChainPoint (..),
                    ChainSyncClient (..), ChainTip (..), ConsensusModeParams (..), EpochNo (..),
-                   LocalChainSyncClient (..), LocalNodeClientProtocols (..),
+                   EpochSize (..), LocalChainSyncClient (..), LocalNodeClientProtocols (..),
                    LocalNodeConnectInfo (..), LocalTxMonitoringQuery (..),
                    LocalTxMonitoringResult (..), MempoolSizeAndCapacity (..), NetworkId (..),
                    NetworkMagic (..), ShelleyGenesis, SlotNo (..), SlotsInEpoch (..),
@@ -262,7 +262,7 @@ askChainInfo timeoutSeconds connectInfo slot = do
          { chainEra = era
          , chainEpoch = epoch
          , chainSlotInEpoch = inEpoch
-         , chainSlotsToEpochEnd = toEnd
+         , chainEpochSize = EpochSize (inEpoch + toEnd)
          }
 
 -- | Ask the reference node, on a connection of its own, whether the tip of
@@ -443,11 +443,11 @@ renderStatusReportHumanReadable
             { chainEra = era
             , chainEpoch = epoch
             , chainSlotInEpoch = inEpoch
-            , chainSlotsToEpochEnd = toEnd
+            , chainEpochSize = size
             } -> pretty ( "Chain: era " <> anyEraToString era
                             <> ", epoch " <> show (unEpochNo epoch)
                             <> ", slot " <> show inEpoch
-                            <> " of " <> show (inEpoch + toEnd)
+                            <> " of " <> show (unEpochSize size)
                         )
                    <> hardline
         )

@@ -16,8 +16,8 @@ module Testnet.Status.Types
   , exitCodeForStatus
   ) where
 
-import           Cardano.Api (AnyCardanoEra, BlockHeader, BlockNo (..), EpochNo (..), Hash,
-                   SlotNo (..), ToJSON (..))
+import           Cardano.Api (AnyCardanoEra, BlockHeader, BlockNo (..), EpochNo (..), EpochSize,
+                   Hash, SlotNo (..), ToJSON (..))
 
 import           Cardano.Prelude (ExitCode (..), Nat)
 
@@ -183,16 +183,16 @@ data ChainInfo = ChainInfo
   { chainEra             :: !AnyCardanoEra -- ^ the era the node is in
   , chainEpoch           :: !EpochNo       -- ^ the epoch of the best tip
   , chainSlotInEpoch     :: !Word64        -- ^ the slot of the best tip in its epoch, from 0
-  , chainSlotsToEpochEnd :: !Word64        -- ^ slots until the end of that epoch
+  , chainEpochSize       :: !EpochSize     -- ^ how many slots that epoch has
   } deriving (Eq, Show)
 
 instance ToJSON ChainInfo where
   toJSON :: ChainInfo -> Value
   toJSON c = object
     [ "era"             .= anyEraToString (chainEra c)
-    , "epoch"           .= unEpochNo (chainEpoch c)
+    , "epoch"           .= chainEpoch c
     , "slotInEpoch"     .= chainSlotInEpoch c
-    , "slotsToEpochEnd" .= chainSlotsToEpochEnd c
+    , "epochSize"       .= chainEpochSize c
     ]
 
 -- | Output of status command
