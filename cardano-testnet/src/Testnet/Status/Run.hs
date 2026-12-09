@@ -397,7 +397,7 @@ renderStatusReportHumanReadable
     , reportProblemExplanation = problemExplanation
     , reportChain = chain
     } =
-  pretty (T.pack ("Network: " <> summary status)) <> hardline <> chainLine <> forkLine <> details <> hardline <> errors
+  pretty ("Network: " <> summary status) <> hardline <> chainLine <> forkLine <> details <> hardline <> errors
   where
     notOk = length $ filter ((/= NodeOk) . probeNodeState) nodes
 
@@ -444,11 +444,11 @@ renderStatusReportHumanReadable
             , chainEpoch = epoch
             , chainSlotInEpoch = inEpoch
             , chainSlotsToEpochEnd = toEnd
-            } -> pretty (T.pack ( "Chain: era " <> anyEraToString era
-                                    <> ", epoch " <> show (unEpochNo epoch)
-                                    <> ", slot " <> show inEpoch
-                                    <> " of " <> show (inEpoch + toEnd)
-                                ))
+            } -> pretty ( "Chain: era " <> anyEraToString era
+                            <> ", epoch " <> show (unEpochNo epoch)
+                            <> ", slot " <> show inEpoch
+                            <> " of " <> show (inEpoch + toEnd)
+                        )
                    <> hardline
         )
         chain
@@ -459,10 +459,10 @@ renderStatusReportHumanReadable
            , [ probeNodeName node | node <- nodes, probeOnLongestChain node == Just False ]
            ) of
         (Just (reference, _), offChain@(_ : _)) ->
-          pretty (T.pack ( "Fork: " <> intercalate ", " offChain
-                             <> (if length offChain == 1 then " is" else " are")
-                             <> " not on the chain of " <> reference <> ", which has the most blocks"
-                         ))
+          pretty ( "Fork: " <> intercalate ", " offChain
+                     <> (if length offChain == 1 then " is" else " are")
+                     <> " not on the chain of " <> reference <> ", which has the most blocks"
+                 )
             <> hardline
         _ -> mempty
 
@@ -524,9 +524,9 @@ renderStatusReportHumanReadable
     -- also with the default directory "./testnet".
     errors :: Doc ann
     errors = mconcat
-      [ pretty (T.pack ( nodeName <> ": " <> err
-                           <> " (logs: " <> normalise (outputDir </> stdoutFile) <> ", " <> normalise (outputDir </> stderrFile) <> ")"
-                       ))
+      [ pretty ( nodeName <> ": " <> err
+                   <> " (logs: " <> normalise (outputDir </> stdoutFile) <> ", " <> normalise (outputDir </> stderrFile) <> ")"
+               )
           <> hardline
       | NodeProbeResult
           { probeNodeName = nodeName
