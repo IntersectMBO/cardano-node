@@ -212,6 +212,17 @@ profilesCloud =
                               . P.plutusType "FixedLoop" . P.plutusScript "LoopV3" . P.redeemerInt 1000000
                               . P.txFee 600000 . P.tps 4
                               . P.descAdd "+ blocks full of reference scripts, error-spine padding"
+      -- refScript1MiBDense with the loop running 393 iterations, so that the
+      -- 65 transactions also fill the block's memory budget: each takes
+      -- about 952,000 units of memory, within (62M / 66, 62M / 65], and a
+      -- 66th transaction would exceed both limits. Calibrated for the
+      -- PlutusV3 cost model of epoch 537 with
+      --   calibrate-script run LoopV3 txperblock_65 --param <pparams>
+      -- and only valid for it: FixedLoop checks the budget per transaction,
+      -- not per block.
+      refScript1MiBDenseLoopV3 =
+                   refScript1MiBDense & P.redeemerInt 1000393
+                              . P.descAdd ", 393 loop iterations"
       -- steps-constrained
       ecdsa    = plutus     & plutusSecpBase   . V.plutusTypeECDSA    . P.analysisSizeModerate
       schnorr  = plutus     & plutusSecpBase   . V.plutusTypeSchnorr  . P.analysisSizeModerate
@@ -292,6 +303,7 @@ profilesCloud =
   , loopV3Script15k Types.ScriptInWitness   & P.name "plutusv3-volt-script15k-nomadperf"    . P.dreps 10000
   , loopV3Script15k Types.ScriptByReference & P.name "plutusv3-volt-refscript15k-nomadperf" . P.dreps 10000
   , refScript1MiBDense & P.name "refscript-1mib-dense-volt-nomadperf"      . P.dreps  10000
+  , refScript1MiBDenseLoopV3 & P.name "refscript-1mib-dense-loopv3-volt-nomadperf" . P.dreps 10000
   , loopVolt    & P.name "plutus-volt-memx15-nomadperf"                    . P.dreps  10000 . blockMem15x
   , loopVolt    & P.name "plutus-volt-memx2-nomadperf"                     . P.dreps  10000 . blockMem2x
   , loopVolt    & P.name "plutus-volt-lsmt-nomadperf"                      . P.dreps  10000 . ephemeral . P.lsmt
