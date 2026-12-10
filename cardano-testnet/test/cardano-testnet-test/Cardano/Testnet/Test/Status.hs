@@ -67,7 +67,9 @@ hprop_status = integrationRetryWorkspace 2 "status" $ \tmpDir -> H.runWithDefaul
   chainEra chain === AnyCardanoEra DijkstraEra
   -- The testnet has one era, so every epoch has the same length.
   bestTip <- H.evalMaybe $ reportBestTip running
-  let epochLength = unEpochSize (chainEpochSize chain)
+  shelleyGenesis <- H.readJsonFileOk $ tmpDir </> defaultGenesisFilepath ShelleyEra
+  epochLength <- H.evalMaybe $ (shelleyGenesis :: Value) ^? key "epochLength" . _Integral
+  unEpochSize (chainEpochSize chain) === epochLength
   unEpochNo (chainEpoch chain) * epochLength + chainSlotInEpoch chain === unSlotNo (tipSlot bestTip)
   forM_ (reportNodes running) $ \node -> do
     H.assertFileExists $ tmpDir </> probeStdoutFile node
@@ -78,7 +80,6 @@ hprop_status = integrationRetryWorkspace 2 "status" $ \tmpDir -> H.runWithDefaul
   -- The answers that the fork check relies on: a node finds a block of its
   -- chain that is deeper than the security parameter, so it is in the node's
   -- immutable database, and it does not find a made-up block.
-  shelleyGenesis <- H.readJsonFileOk $ tmpDir </> defaultGenesisFilepath ShelleyEra
   securityParam <- H.evalMaybe $ (shelleyGenesis :: Value) ^? key "securityParam" . _Integral
   connectInfo <- nodeConnectionInfo runtime 0
   oldTip <- H.evalIO $ getLocalChainTip connectInfo
