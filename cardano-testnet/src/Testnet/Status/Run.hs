@@ -241,7 +241,6 @@ withinSeconds timeoutSeconds =
 -- 'Nothing' when it does not answer in time, or fails.
 askMempool :: MonadIO m => Nat -> LocalNodeConnectInfo -> MaybeT m MempoolInfo
 askMempool timeoutSeconds connectInfo = do
-  -- In 'MaybeT', a pattern that does not match gives 'Nothing'.
   LocalTxMonitoringMempoolSizeAndCapacity sizes _ <-
     withinSeconds timeoutSeconds $ queryTxMonitoringLocal connectInfo LocalTxMonitoringMempoolInformation
   pure MempoolInfo
@@ -254,7 +253,6 @@ askMempool timeoutSeconds connectInfo = do
 -- given slot. 'Nothing' when it does not answer in time, or cannot tell.
 askChainInfo :: MonadIO m => Nat -> LocalNodeConnectInfo -> SlotNo -> MaybeT m ChainInfo
 askChainInfo timeoutSeconds connectInfo slot = do
-  -- In 'MaybeT', a pattern that does not match gives 'Nothing'.
   Right (Right (era, eraHistory)) <-
     withinSeconds timeoutSeconds . executeLocalStateQueryExpr connectInfo VolatileTip $ do
       era <- queryCurrentEra
