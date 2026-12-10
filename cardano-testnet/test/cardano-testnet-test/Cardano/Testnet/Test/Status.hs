@@ -64,7 +64,7 @@ hprop_status = integrationRetryWorkspace 2 "status" $ \tmpDir -> H.runWithDefaul
   H.assertWith (map probeBlocksBehind (reportNodes running)) (all isJust)
   H.assertWith (map probeMempool (reportNodes running)) (all isJust)
   chain <- H.evalMaybe $ reportChain running
-  chainEra chain === AnyCardanoEra ConwayEra
+  chainEra chain === AnyCardanoEra DijkstraEra
   -- The testnet has one era, so every epoch has the same length.
   bestTip <- H.evalMaybe $ reportBestTip running
   let epochLength = unEpochSize (chainEpochSize chain)
@@ -102,7 +102,7 @@ hprop_status = integrationRetryWorkspace 2 "status" $ \tmpDir -> H.runWithDefaul
   manifest <- H.readJsonFileOk manifestFile
   H.lbsWriteFile manifestFile . Aeson.encode $ (manifest :: Value) & key "network" . key "era" .~ String "babbage"
   otherEra <- H.evalIO $ checkStatus tmpDir 5
-  fmap chainEra (reportChain otherEra) === Just (AnyCardanoEra ConwayEra)
+  fmap chainEra (reportChain otherEra) === Just (AnyCardanoEra DijkstraEra)
 
   relay <- H.evalMaybe $ find (not . isTestnetNodeSpo) testnetNodes
   H.evalIO $ do
