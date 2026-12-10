@@ -9,7 +9,7 @@ module Cardano.Testnet.Test.Status
 
 import           Cardano.Api (AnyCardanoEra (..), BlockHeader, BlockNo (..), CardanoEra (..),
                    ChainTip (..), EpochNo (..), EpochSize (..), Hash, SlotNo (..),
-                   deserialiseFromRawBytesHex, getLocalChainTip)
+                   deserialiseFromRawBytesHex, getLocalChainTip, toCardanoEra)
 
 import           Cardano.Testnet (TestnetNode (..), TestnetRuntime (..), createAndRunTestnet,
                    defaultManifestFile, isTestnetNodeSpo, mkConfig)
@@ -29,7 +29,7 @@ import           Lens.Micro ((&), (.~), (^?))
 import           System.FilePath ((</>))
 import qualified System.Process as Process
 
-import           Testnet.Defaults (defaultGenesisFilepath)
+import           Testnet.Defaults (defaultEra, defaultGenesisFilepath)
 import           Testnet.Property.Util (integrationRetryWorkspace)
 import           Testnet.Signal (hardKillProcess)
 import           Testnet.Status.Run (askOnChain, checkStatus)
@@ -64,7 +64,7 @@ hprop_status = integrationRetryWorkspace 2 "status" $ \tmpDir -> H.runWithDefaul
   H.assertWith (map probeBlocksBehind (reportNodes running)) (all isJust)
   H.assertWith (map probeMempool (reportNodes running)) (all isJust)
   chain <- H.evalMaybe $ reportChain running
-  chainEra chain === AnyCardanoEra DijkstraEra
+  chainEra chain === AnyCardanoEra (toCardanoEra defaultEra)
   -- The testnet has one era, so every epoch has the same length.
   bestTip <- H.evalMaybe $ reportBestTip running
   shelleyGenesis <- H.readJsonFileOk $ tmpDir </> defaultGenesisFilepath ShelleyEra
@@ -103,7 +103,7 @@ hprop_status = integrationRetryWorkspace 2 "status" $ \tmpDir -> H.runWithDefaul
   manifest <- H.readJsonFileOk manifestFile
   H.lbsWriteFile manifestFile . Aeson.encode $ (manifest :: Value) & key "network" . key "era" .~ String "babbage"
   otherEra <- H.evalIO $ checkStatus tmpDir 5
-  fmap chainEra (reportChain otherEra) === Just (AnyCardanoEra DijkstraEra)
+  fmap chainEra (reportChain otherEra) === Just (AnyCardanoEra (toCardanoEra defaultEra))
 
   relay <- H.evalMaybe $ find (not . isTestnetNodeSpo) testnetNodes
   H.evalIO $ do
