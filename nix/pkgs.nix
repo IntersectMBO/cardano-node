@@ -2,7 +2,7 @@
 final: prev:
 
 let
-  inherit (builtins) foldl' fromJSON listToAttrs map readFile;
+  inherit (builtins) foldl' map readFile;
   inherit (final) pkgs;
   inherit (prev) lib;
   inherit (prev) customConfig;
@@ -196,59 +196,6 @@ in with final;
     };
 
   all-profiles-json = workbench.profile-names-json;
-
-  # The profile data and backend data of the cloud / "*-nomadperf" profiles.
-  # Useful to mix workbench and cardano-node commits, mostly because of scripts.
-  profile-data-nomadperf = listToAttrs (
-    map
-    (profileName:
-      # Era is a workbench-level parameter (not anymore part of profile name).
-      # These flake outputs pin Conway as the era so consumers can refer to
-      # `profile-data-nomadperf.<profile>-coay`. `eraName` is the full ledger
-      # era name used internally; `eraShort` is the 4-letter code embedded in
-      # the public attribute name (matches the run tag).
-      let eraName  = "conway";
-          eraShort = "coay";
-      in {
-        name = "${profileName}-${eraShort}";
-        value =
-          let
-              # Default values only ("run/current", 30000, profiling "none").
-              profile = workbench.profile profileName;
-              backend = workbench.backend
-                { backendName = "nomadcloud";
-                  stateDir    = customConfig.localCluster.stateDir;
-                  basePort    = customConfig.localCluster.basePort;
-                  useCabalRun = customConfig.localCluster.useCabalRun;
-                  profiling = {};
-                }
-              ;
-              profileBundle = profile.profileBundle
-                { inherit backend eraName; }
-              ;
-              materialisedProfile = profile.materialise-profile
-                { inherit profileBundle; }
-              ;
-              backendDataDir = backend.materialise-profile
-                {inherit profileBundle;}
-              ;
-          in pkgs.runCommand "workbench-data-${profileName}-${eraName}" {}
-            ''
-            mkdir "$out"
-            ln -s "${materialisedProfile}" "$out"/profileData
-            ln -s "${backendDataDir}"      "$out"/backendData
-            ''
-        ;
-        }
-    )
-    # Fetch all "*-nomadperf" profiles.
-    (fromJSON (readFile
-      (pkgs.runCommand "cardano-profile-names-cloud" {} ''
-        ${cardanoNodePackages.cardano-profile}/bin/cardano-profile names-cloud > $out
-      ''
-      )
-    ))
-  );
 
   # Disable failing python uvloop tests
   python311 = prev.python311.override {
