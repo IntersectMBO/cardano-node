@@ -1,0 +1,115 @@
+{
+    "bestTip": {
+        "ageSeconds": 0.5,
+        "blockNo": 56,
+        "hash": "cc061706c16ad2b35450f1528f5652ff172f9b0acabcdc29284e2363d3bebb2a",
+        "slot": 1234
+    },
+    "chain": {
+        "epoch": 2,
+        "epochSize": 500,
+        "era": "conway",
+        "slotInEpoch": 234
+    },
+    "chainProducingBlocks": true,
+    "checkedAt": "2026-01-01T00:01:00Z",
+    "exitCode": 0,
+    "noTestnetReason": null,
+    "nodes": [
+        {
+            "blocksBehind": 0,
+            "error": null,
+            "mempool": {
+                "bytes": 239,
+                "capacityBytes": 129024,
+                "txs": 1
+            },
+            "name": "node1",
+            "onLongestChain": null,
+            "pid": 12345,
+            "pidAlive": true,
+            "role": "spo",
+            "state": "ok",
+            "stderrFile": "logs/node1/stderr.log",
+            "stdoutFile": "logs/node1/stdout.log",
+            "tip": {
+                "ageSeconds": 0.5,
+                "blockNo": 56,
+                "hash": "cc061706c16ad2b35450f1528f5652ff172f9b0acabcdc29284e2363d3bebb2a",
+                "slot": 1234
+            }
+        },
+        {
+            "blocksBehind": 0,
+            "error": null,
+            "mempool": {
+                "bytes": 239,
+                "capacityBytes": 129024,
+                "txs": 1
+            },
+            "name": "node2",
+            "onLongestChain": null,
+            "pid": 12346,
+            "pidAlive": true,
+            "role": "spo",
+            "state": "ok",
+            "stderrFile": "logs/node2/stderr.log",
+            "stdoutFile": "logs/node2/stdout.log",
+            "tip": {
+                "ageSeconds": 0.5,
+                "blockNo": 56,
+                "hash": "a45e9894c22a658b3eff032661cf4458cc80dfa34385ae3b94635faf11c082f7",
+                "slot": 1234
+            }
+        },
+        {
+            "blocksBehind": 0,
+            "error": null,
+            "mempool": {
+                "bytes": 239,
+                "capacityBytes": 129024,
+                "txs": 1
+            },
+            "name": "node3",
+            "onLongestChain": null,
+            "pid": 12347,
+            "pidAlive": true,
+            "role": "relay",
+            "state": "ok",
+            "stderrFile": "logs/node3/stderr.log",
+            "stdoutFile": "logs/node3/stdout.log",
+            "tip": {
+                "ageSeconds": 0.5,
+                "blockNo": 56,
+                "hash": "cc061706c16ad2b35450f1528f5652ff172f9b0acabcdc29284e2363d3bebb2a",
+                "slot": 1234
+            }
+        },
+        {
+            "blocksBehind": 1,
+            "error": null,
+            "mempool": {
+                "bytes": 0,
+                "capacityBytes": 129024,
+                "txs": 0
+            },
+            "name": "node4",
+            "onLongestChain": null,
+            "pid": 12348,
+            "pidAlive": true,
+            "role": "relay",
+            "state": "ok",
+            "stderrFile": "logs/node4/stderr.log",
+            "stdoutFile": "logs/node4/stdout.log",
+            "tip": {
+                "ageSeconds": 1,
+                "blockNo": 55,
+                "hash": "ee147cc4165294cce2431db4855b612a65fb504e3a94f4d134c1f36acabcf81b",
+                "slot": 1229
+            }
+        }
+    ],
+    "referenceNode": null,
+    "schemaVersion": 2,
+    "status": "running"
+}
