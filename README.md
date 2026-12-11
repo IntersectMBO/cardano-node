@@ -23,6 +23,7 @@ This is an approximate diagram of the dependencies among the different component
 ```mermaid
 stateDiagram-v2
     cn: cardano-node
+    rpc: cardano-rpc
     tr: trace-dispatcher
     ca: cardano-api
     co: ouroboros-consensus
@@ -30,7 +31,9 @@ stateDiagram-v2
     cl: cardano-ledger
     p: plutus
     cn --> ca
+    cn --> rpc
     cn --> tr
+    rpc --> ca
     ca --> co
     ca --> on
     co --> on
