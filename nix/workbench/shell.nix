@@ -143,7 +143,8 @@ project.shellFor {
        pkgs.cabal-plan
      ])
   )
-  ++ [ dependencies.runtime.cardano.cardano-cli.package
+  ++ [ dependencies.runtime.cardano.cardano-config.package
+       dependencies.runtime.cardano.cardano-cli.package
        dependencies.runtime.cardano.db-analyser.package
      ]
   ++ (with workbench-runner; [

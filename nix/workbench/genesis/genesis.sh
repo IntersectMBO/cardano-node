@@ -11,6 +11,101 @@ if   [[ ${WB_GENESIS_RIPPER:-0} -eq 1 ]]; then genesis_backend=ripper
 else                                           genesis_backend=jq
 fi
 
+## The Blake2b-256 of a file's raw bytes, in hex: the hash an enveloped
+## configuration pins every genesis file but Byron's to
+## (cardano-config's `Cardano.Configuration.Genesis`, `hashWith id bytes`).
+genesis_raw_bytes_hash() {
+  local file=${1:?} hash
+  test -f "$file" || fatal "genesis: no such genesis file: $file"
+  hash=$(b2sum --length 256 "$file" | cut -d ' ' -f 1)
+  [[ $hash =~ ^[0-9a-f]{64}$ ]] ||
+    fatal "genesis: not a hash of $file: '$hash'"
+  echo "$hash"
+}
+
+## Adds the genesis hashes to the node configurations of a run, in place.
+## $1: the run's genesis directory (e.g. run/current/genesis). The node
+##     configurations are the "config.yaml" files of the same run, one
+##     directory up: "../<node>/config.yaml" for every node in
+##     "../node-specs.json".
+##
+## Called by each genesis backend, as the last step of its `derive-from-cache`.
+## That is when the genesis files of a run get their final bytes: two of them
+## carry the start time.
+##
+## Only the enveloped config ("config.yaml") needs this: it requires a
+## `*GenesisHash` beside every `*GenesisFile` it is given, where the legacy
+## config lets the node compute them.
+##
+## Which key goes where, and how each file is hashed, is cardano-config's
+## own `refreshGenesisHashes` (`Cardano/Configuration/Edit.hs`,
+## `genesisReferences`), the function cardano-testnet calls for this:
+##  - every era but Byron pins the Blake2b-256 of the file's raw bytes,
+##    which is what `b2sum --length 256` prints;
+##  - Byron pins the hash of the genesis' canonical-JSON rendering, which
+##    only the ledger's own reader produces. Hence cardano-cli.
+genesis_add_config_hashes() {
+  local genesis_dir=${1:?}
+  local run_dir
+  run_dir=$(dirname "$genesis_dir")
+
+  # The node configurations this machine has. None means nothing to do.
+  local node configs=()
+  if test -f "$run_dir"/node-specs.json
+  then for node in $(jq -r 'keys[]' "$run_dir"/node-specs.json)
+       do if test -f "$run_dir"/"$node"/config.yaml
+          then configs+=("$run_dir"/"$node"/config.yaml)
+          fi
+       done
+  fi
+  test ${#configs[@]} -gt 0 || return 0
+
+  local byron_hash shelley_hash alonzo_hash conway_hash dijkstra_hash
+  test -f "$genesis_dir"/genesis.byron.json ||
+    fatal "genesis: no such genesis file: $genesis_dir/genesis.byron.json"
+  byron_hash=$(
+    cardano-cli byron genesis print-genesis-hash            \
+        --genesis-json "$genesis_dir"/genesis.byron.json    \
+    | tail -n 1)
+  ## Whatever cardano-cli prints that is not a hash (a warning, a version
+  ## banner) fails here, and is not written down as one to surface much later
+  ## as a node hash mismatch.
+  [[ $byron_hash =~ ^[0-9a-f]{64}$ ]] ||
+    fatal "genesis: cardano-cli printed no hash for $genesis_dir/genesis.byron.json: '$byron_hash'"
+  shelley_hash=$( genesis_raw_bytes_hash "$genesis_dir"/genesis.shelley.json)
+  alonzo_hash=$(  genesis_raw_bytes_hash "$genesis_dir"/genesis.alonzo.json)
+  conway_hash=$(  genesis_raw_bytes_hash "$genesis_dir"/genesis.conway.json)
+  # The experimental era is the one genesis the format leaves optional.
+  # Hashed when it is there, left out when it is not: a configuration that
+  # names the file without it is the node's complaint to make, not ours.
+  dijkstra_hash=
+  if test -f "$genesis_dir"/genesis.dijkstra.json
+  then dijkstra_hash=$(genesis_raw_bytes_hash "$genesis_dir"/genesis.dijkstra.json)
+  fi
+
+  # Each hash goes under the section of the configuration that holds it.
+  local config
+  for config in "${configs[@]}"
+  do jq --arg byron    "$byron_hash"    \
+        --arg shelley  "$shelley_hash"  \
+        --arg alonzo   "$alonzo_hash"   \
+        --arg conway   "$conway_hash"   \
+        --arg dijkstra "$dijkstra_hash" \
+        '.Configuration.Protocol +=
+           { ByronGenesisHash:    $byron
+           , ShelleyGenesisHash:  $shelley
+           , AlonzoGenesisHash:   $alonzo
+           , ConwayGenesisHash:   $conway
+           }
+         | if $dijkstra == ""
+           then .
+           else .Configuration.Testing += { DijkstraGenesisHash: $dijkstra }
+           end'                         \
+        "$config"                       \
+     | sponge "$config"
+  done
+}
+
 usage_genesis() {
   usage "genesis" "Genesis" <<EOF
     $(helpcmd prepare-cache-entry '[--force]' PROFILE-JSON '[CACHEDIR]')

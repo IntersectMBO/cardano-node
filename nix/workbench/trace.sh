@@ -87,7 +87,7 @@ trace_check_namespaces() {
          local svcs="$data"/node-services.json
          test -f "$svcs" || fatal "trace check-namespaces: no $svcs"
          cfg="$tmp"/config.json; cfg_label="node-0 of $svcs"
-         jq -e '.["node-0"].config' "$svcs" > "$cfg" ||
+         jq -e '.["node-0"]["config-json"]' "$svcs" > "$cfg" ||
              fatal "trace check-namespaces: no node-0 config in $svcs"
     fi
 
