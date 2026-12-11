@@ -3,9 +3,7 @@
   # This file names what it needs; the list says where that lives. No package
   # path is ever spelled out here, so the list stays the single place to look.
 , workbenchDependencies
-, backend
 , profile
-, nodeSpecs
 }:
 
 with pkgs.lib;
