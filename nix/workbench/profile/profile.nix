@@ -13,14 +13,15 @@ let
     (let
       profileDerivedFiles =
         pkgs.runCommand "workbench-profile-files-${profileName}"
-          { nativeBuildInputs = with pkgs;
-            # A workbench with only the dependencies needed for these commands.
-            [ workbenchNix.workbench
-              moreutils # sponge
-              jq
-              graphviz
-              workbenchNix.haskellProject.exes.cardano-profile
-              workbenchNix.haskellProject.exes.cardano-topology
+          { # A workbench with only the dependencies needed for these commands.
+            # No `with`: every reference has to be spelled out.
+            nativeBuildInputs = [
+              workbenchNix.workbench
+              workbenchNix.dependencies.runtime.pkgs.moreutils.package # sponge
+              workbenchNix.dependencies.runtime.pkgs.jq.package
+              workbenchNix.dependencies.runtime.pkgs.graphviz.package
+              workbenchNix.dependencies.build.cardano-profile.package
+              workbenchNix.dependencies.build.cardano-topology.package
             ];
           }
           ''
@@ -55,11 +56,41 @@ let
     let
       profile = __fromJSON (__readFile profileJsonPath);
       nodeSpecs = __fromJSON (__readFile nodeSpecsJsonPath);
-      inherit
-        (import
+      ## The dependency list. The choice is made only once here and every
+      ## service gets the same value.
+      workbenchDependencies =
+        # Not derived, when using "cabal mode" (`--cabal`) which components are
+        # supported by lives only in the bash code logic of "lib-cabal.sh".
+        if !backend.useCabalRun
+        then workbenchNix.dependencies
+        else
+          { runtime =
+              { pkgs = workbenchNix.dependencies.runtime.pkgs;
+                ## Bare names, so lib-cabal.sh's shell functions get the call: an
+                ## absolute path would walk straight past them. Hence `dir` empty.
+                ## And no `package`: shipping the derivation would make profile data
+                ## build the executables `--cabal` avoids. Only `exe` is read here.
+                cardano =
+                  # Override what we know `lib-cabal.sh` supports.
+                  workbenchNix.dependencies.runtime.cardano
+                  //
+                  { cardano-node   = { dir = ""; exe = "cardano-node"; };
+                    cardano-tracer = { dir = ""; exe = "cardano-tracer"; };
+                    tx-generator   = { dir = ""; exe = "tx-generator"; };
+                    locli          = { dir = ""; exe = "locli"; };
+                  }
+                ;
+              }
+            ;
+            build = workbenchNix.dependencies.build;
+          }
+      ;
+      node-services =
+        import
           ../service/nodes.nix
           { inherit pkgs;
-            inherit workbenchNix;
+            inherit workbenchDependencies;
+            inherit (workbenchNix) workbench;
             inherit backend profile eraName nodeSpecs;
             inherit (backend) profiling;
             inherit profileJsonPath topologyJsonPath;
@@ -76,19 +107,14 @@ let
               workbenchNix.haskellProject.pkgs.cardanoLib.defaultLogConfig
             ;
           }
-        )
-        node-services
       ;
-      inherit
-        (import
+      generator-service =
+        import
           ../service/generator.nix
           { inherit pkgs;
-            inherit (workbenchNix) haskellProject;
+            inherit workbenchDependencies;
             inherit backend profile eraName nodeSpecs;
-            inherit node-services;
           }
-        )
-        generator-service
       ;
       workloads-service = builtins.map
         (workload: rec {
@@ -97,7 +123,7 @@ let
             ''
             ${import ../workload/${name}.nix
               { inherit pkgs;
-                inherit (workbenchNix) haskellProject;
+                inherit workbenchDependencies;
                 inherit profile nodeSpecs workload;
               }
             }
@@ -107,24 +133,21 @@ let
         })
         profile.workloads
       ;
-      inherit
-        (import
+      tracer-service =
+        import
           ../service/tracer.nix
           { inherit pkgs;
-            inherit (workbenchNix) haskellProject;
-            inherit backend profile nodeSpecs;
+            inherit workbenchDependencies;
+            inherit backend profile;
           }
-        )
-        tracer-service
       ;
       healthcheck-service =
-        (import
+        import
           ../service/healthcheck.nix
           { inherit pkgs;
-            inherit (workbenchNix) haskellProject;
-            inherit backend profile nodeSpecs;
+            inherit workbenchDependencies;
+            inherit profile;
           }
-        )
       ;
     in {
       inherit eraName;
@@ -163,7 +186,11 @@ let
           (pkgs.lib.mapAttrs
             (name: node-service:
               { inherit name;
-                inherit (node-service) start config;
+                inherit (node-service) start;
+                ## Legacy: the flat document, which the node no longer reads.
+                inherit (node-service) config-json;
+                ## cardano-config: the enveloped document, and the file it names.
+                inherit (node-service) config-yaml hermod-tracing;
                 topology = node-service.topology.JSON;
               }
             )

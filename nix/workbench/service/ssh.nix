@@ -1,12 +1,31 @@
 { pkgs
-, bashInteractive
-, coreutils
+  # The workbench's curated dependency list (../default.nix).
+  # This file names what it needs; the list says where that lives. No package
+  # path is ever spelled out here, so the list stays the single place to look.
+, workbenchDependencies
+  # NOT from the list: the patched OpenSSH only the Nomad backend knows about
+  # (backend/nomad.nix's `openssh_hacks`, off its own flake), as "<path>/bin/sshd".
 , sshdExecutable
 }:
 
 with pkgs.lib;
 
 let
+
+  # What the `start` script this module emits needs at run time: every external
+  # command it calls, picked by name from the workbench's curated list
+  # (nix/workbench/default.nix). Exported so a reader knows what this script
+  # has to find, without reading the script.
+  runtimeDeps =
+    { pkgs = { inherit (workbenchDependencies.runtime.pkgs)
+                 bashInteractive coreutils;
+             };
+    }
+  ;
+  # Helpers / shortcuts to use inside the script.
+  bashInteractive = runtimeDeps.pkgs.bashInteractive.package;
+  coreutils       = runtimeDeps.pkgs.coreutils.package;
+
   pid_file             = "/local/run/current/ssh/sshd.pid";
   listen_address       = "0.0.0.0";
   port                 = 32000;
@@ -20,6 +39,9 @@ let
   user                 = "nobody";
   authorized_keys_file = "/local/run/current/ssh/%u.id_ed25519.pub";
 in {
+
+  # Defined as first thing in the file so they stay visible.
+  inherit runtimeDeps;
 
   start =
     ''

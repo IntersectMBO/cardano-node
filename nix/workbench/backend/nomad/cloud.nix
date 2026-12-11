@@ -1,5 +1,8 @@
 { pkgs
-, haskellProject
+  # The workbench's curated dependency list (../../default.nix).
+  # This file names nothing from it; it hands the whole list to ../nomad.nix
+  # below, which is where every package the Nomad job names comes from.
+, workbenchDependencies
 , stateDir
 , basePort # ignored, just passed to the runner (unlike `supervisor.nix`).
 ## `useCabalRun` overridden parameter (unlike `supervisor.nix`).
@@ -37,22 +40,12 @@ let
   materialise-profile =
     let params = {
       inherit pkgs;
-      inherit haskellProject;
+      inherit workbenchDependencies;
       inherit stateDir;
       subBackendName = "cloud";
     };
     in (import ../nomad.nix params).materialise-profile
   ;
-
-  service-modules = {
-    node = { config, ... }:
-      let selfCfg = config.services.cardano-node;
-          i       = toString selfCfg.nodeId;
-      in {
-          services.cardano-node.stateDir = stateDir + "/node-${i}";
-        }
-    ;
-  };
 
 in
 {
@@ -60,7 +53,6 @@ in
 
   inherit extraShellPkgs;
   inherit materialise-profile;
-  inherit service-modules;
   inherit stateDir;
 
   # Returns something only to be compatible with what `runner.nix` expects.

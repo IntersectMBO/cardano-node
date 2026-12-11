@@ -4,6 +4,10 @@
 # To make it easier to improve and debug the almighty workbench!
 ################################################################################
 { pkgs
+  # The workbench's curated dependency list (../default.nix).
+  # This file names nothing from it; it hands the whole list to ../service/
+  # ssh.nix below, which picks what it needs the way every service does.
+, workbenchDependencies
 , stateDir
 , profileBundle
 , generatorTaskName
@@ -825,12 +829,34 @@ let
               error_on_missing_key = true;
               perms = "744"; # Only for every "start.sh" script. Default: "644"
             }
-            ## Node configuration file.
+            ## Node configuration file: the flat (old) node config, for the
+            ## tools that still need it.
             {
               env = false;
               destination = "local/${stateDir}/${nodeSpec.name}/config.json";
               data = escapeTemplate (lib.generators.toJSON {}
-                profileBundle.node-services."${nodeSpec.name}".config);
+                profileBundle.node-services."${nodeSpec.name}".config-json);
+              change_mode = "noop";
+              error_on_missing_key = true;
+            }
+            ## Node configuration file: the enveloped node config, the one
+            ## the node reads.
+            {
+              env = false;
+              destination = "local/${stateDir}/${nodeSpec.name}/config.yaml";
+              data = escapeTemplate (lib.generators.toJSON {}
+                profileBundle.node-services."${nodeSpec.name}".config-yaml);
+              change_mode = "noop";
+              error_on_missing_key = true;
+            }
+            ## Node tracing configuration file: the one the enveloped node
+            ## config references by path, instead of carrying it inline.
+            {
+              env = false;
+              destination =
+                "local/${stateDir}/${nodeSpec.name}/hermod-tracing.json";
+              data = escapeTemplate (lib.generators.toJSON {}
+                profileBundle.node-services."${nodeSpec.name}".hermod-tracing);
               change_mode = "noop";
               error_on_missing_key = true;
             }
@@ -973,8 +999,7 @@ let
                   ../service/ssh.nix
                   {
                     inherit pkgs;
-                    bashInteractive = installables.bashInteractive.nix-store-path;
-                    coreutils = installables.coreutils.nix-store-path;
+                    inherit workbenchDependencies;
                     sshdExecutable = "${installables.openssh_hacks.nix-store-path}/bin/sshd";
                   }
               ;

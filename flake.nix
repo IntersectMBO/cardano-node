@@ -310,7 +310,7 @@
             workbenchStartArgs = ["--trace"];
           };
 
-          inherit (pkgs) all-profiles-json profile-data-nomadperf;
+          inherit (pkgs) all-profiles-json;
 
           system-tests = pkgs.writeShellApplication {
             name = "system-tests";
