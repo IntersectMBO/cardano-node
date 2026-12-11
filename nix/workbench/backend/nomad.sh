@@ -2909,6 +2909,12 @@ backend_nomad() {
         run/current/"${node}"/config.json                 \
       > "${dir}"/"${node}"/config.json
       backend_nomad task-file-contents "${dir}" "${node}" \
+        run/current/"${node}"/config.yaml                 \
+      > "${dir}"/"${node}"/config.yaml
+      backend_nomad task-file-contents "${dir}" "${node}" \
+        run/current/"${node}"/hermod-tracing.json         \
+      > "${dir}"/"${node}"/hermod-tracing.json
+      backend_nomad task-file-contents "${dir}" "${node}" \
         run/current/"${node}"/topology.json               \
       > "${dir}"/"${node}"/topology.json
     ;;

@@ -186,7 +186,11 @@ let
           (pkgs.lib.mapAttrs
             (name: node-service:
               { inherit name;
-                inherit (node-service) start config;
+                inherit (node-service) start;
+                ## Legacy: the flat document, which the node no longer reads.
+                inherit (node-service) config-json;
+                ## cardano-config: the enveloped document, and the file it names.
+                inherit (node-service) config-yaml hermod-tracing;
                 topology = node-service.topology.JSON;
               }
             )
