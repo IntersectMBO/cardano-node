@@ -41,8 +41,8 @@ jobs:
         # If you edit these versions, make sure the version in the lonely macos-latest job below is updated accordingly
         # GHC 9.14 pinned to 9.14.1: 9.14.2 bundles containers 0.8.1, and nonempty-containers-0.3.6.0
         # (at the pinned Hackage index-state) does not build with it. Unpin after an index-state bump.
-        ghc: [&ghc-stable "9.6", &ghc-latest "9.12", "9.14.1"]
-        cabal: [&cabal-version "3.16"]
+        ghc: [&ghc-stable "9.6.7", &ghc-latest "9.12.4", "9.14.1"]
+        cabal: [&cabal-version "3.16.1.0"]
         os: [ubuntu-latest]
         include:
           # Using include, to make sure there will only be one macOS job, even if the matrix gets expanded later on.
