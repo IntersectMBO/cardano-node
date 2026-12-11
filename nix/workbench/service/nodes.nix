@@ -144,7 +144,7 @@ with pkgs.lib; let
     ...
   } @ nodeSpec: valency:
     {
-      inherit isProducer port;
+      inherit port;
       inherit (profile.node) rts_flags_override;
 
       nodeId = i;
@@ -326,26 +326,6 @@ with pkgs.lib; let
       tracerSocketPathConnect = mkDefault "../tracer/tracer.socket";
     };
 
-  time_fmtstr =
-    "{ " + escape [''"''] (concatStringsSep ''\n, '' time_entries) + " }";
-  time_entries = [
-    ''"wall_clock_s":       %e''
-    ''"user_cpu_s":         %U''
-    ''"sys_cpu_s":          %S''
-    ''"avg_cpu_pct":       "%P"''
-    ''"rss_peak_kb":        %M''
-    ''"signals_received":   %k''
-    ''"ctxsw_involuntary":  %c''
-    ''"ctxsw_volunt_waits": %w''
-    ''"pageflt_major":      %F''
-    ''"pageflt_minor":      %R''
-    ''"swaps":              %W''
-    ''"io_fs_reads":        %I''
-    ''"io_fs_writes":       %O''
-    ''"cmdline":           "%C"''
-    ''"exit_code":          %x''
-  ];
-
   ## Given an env config, evaluate it and produce the node service.
   ## Call the given function on this service.
   ##
@@ -378,7 +358,7 @@ with pkgs.lib; let
             extra
             {config._module.args = {inherit pkgs;};}
           ]
-          ++ [backend.service-modules.node or {}];
+        ;
       };
   in
     eval.config.services.cardano-node;
@@ -423,13 +403,8 @@ with pkgs.lib; let
   nodeService = {
     name,
     i,
-    mode ? null,
     ...
   } @ nodeSpec: let
-    modeIdSuffix =
-      if mode == null
-      then ""
-      else "." + mode;
     serviceConfig = nodeServiceConfig nodeSpec valency;
     service = evalServiceConfigToService serviceConfig;
 

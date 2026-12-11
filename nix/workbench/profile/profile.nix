@@ -114,7 +114,6 @@ let
           { inherit pkgs;
             inherit workbenchDependencies;
             inherit backend profile eraName nodeSpecs;
-            inherit node-services;
           }
       ;
       workloads-service = builtins.map
@@ -139,7 +138,7 @@ let
           ../service/tracer.nix
           { inherit pkgs;
             inherit workbenchDependencies;
-            inherit backend profile nodeSpecs;
+            inherit backend profile;
           }
       ;
       healthcheck-service =
@@ -147,7 +146,7 @@ let
           ../service/healthcheck.nix
           { inherit pkgs;
             inherit workbenchDependencies;
-            inherit backend profile nodeSpecs;
+            inherit profile;
           }
       ;
     in {

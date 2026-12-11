@@ -5,7 +5,6 @@
 , workbenchDependencies
 , backend
 , profile
-, nodeSpecs
 }:
 
 with pkgs.lib;
@@ -94,7 +93,6 @@ let
           { services.cardano-tracer = tracerConfig; }
           systemdCompat
         ]
-          ++ [ backend.service-modules.tracer or {} ]
           ++ optionals useWorkbenchTracerService
             [ (import ../../nixos/cardano-tracer-service-workbench.nix pkgs) ]
           ++ optionals (!useWorkbenchTracerService)

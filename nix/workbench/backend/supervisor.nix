@@ -37,24 +37,12 @@ let
       ''
   ;
 
-  service-modules = {
-    node =
-      { config, ... }:
-      let selfCfg = config.services.cardano-node;
-          i       = toString selfCfg.nodeId;
-      in
-      { #_file = ./supervisor.nix;
-        services.cardano-node.stateDir = stateDir + "/node-${i}";
-      };
-  };
-
 in
 {
   name = "supervisor";
 
   inherit extraShellPkgs;
   inherit materialise-profile;
-  inherit service-modules;
   inherit stateDir basePort;
 
   inherit useCabalRun profiling;

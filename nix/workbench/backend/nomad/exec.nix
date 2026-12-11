@@ -45,23 +45,12 @@ let
     in (import ../nomad.nix params).materialise-profile
   ;
 
-  service-modules = {
-    node = { config, ... }:
-      let selfCfg = config.services.cardano-node;
-          i       = toString selfCfg.nodeId;
-      in {
-          services.cardano-node.stateDir = stateDir + "/node-${i}";
-        }
-    ;
-  };
-
 in
 {
   inherit name;
 
   inherit extraShellPkgs;
   inherit materialise-profile;
-  inherit service-modules;
   inherit stateDir;
 
   # Returns something only to be compatible with what `runner.nix` expects.

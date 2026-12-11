@@ -8,7 +8,6 @@
 ## Workbench's long-form ledger era name (`conway`, `babbage`, ...).
 , eraName
 , nodeSpecs
-, node-services
 }:
 
 with pkgs.lib;
@@ -32,9 +31,6 @@ let
     then "explorer"
     else "node-0"
   ;
-
-  # We're reusing configuration from a cluster node.
-  exemplarNode = node-services."node-0";
 
   nodePublicIP =
     { i, name, ... }@nodeSpec:
@@ -87,18 +83,6 @@ let
   ##
   generatorServiceConfig =
     nodeSpecs:
-    let
-      generatorNodeConfigDefault =
-        (__fromJSON (__readFile ../../../bench/tx-generator-config-base.json))
-        // { inherit (exemplarNode.config)
-               Protocol
-               ByronGenesisFile
-               ShelleyGenesisFile
-               AlonzoGenesisFile
-               ConwayGenesisFile
-               ;
-           };
-    in
         finaliseGeneratorService profile
         {
           # tx-generator's NixOS service module accepts the long lowercase
@@ -151,7 +135,6 @@ let
                               systemdCompat extra
                               {config._module.args = {inherit pkgs;};}
                          ]
-                      ++ [ backend.service-modules.generator or {} ]
                       ;
             # args = { inherit pkgs; };
           };
