@@ -127,7 +127,8 @@ with pkgs.lib;
        pkgs.cabal-plan
      ])
   )
-  ++ [ dependencies.runtime.cardano.cardano-cli.package
+  ++ [ dependencies.runtime.cardano.cardano-config.package
+       dependencies.runtime.cardano.cardano-cli.package
        dependencies.runtime.cardano.db-analyser.package
      ]
   ++ (with runner; [

@@ -29,7 +29,7 @@
 #             `useCabalRun`, and spells `exe` out rather than joining.
 # - exe:      the whole invocation, for the groups where the package name IS
 #             the command, so the caller concatenates nothing.
-# - runNeeds: false on the three a `wb start` / `wb analyse` run never reaches.
+# - runNeeds: false on the four a `wb start` / `wb analyse` run never reaches.
 #             Absent means true. Carried per entry so a reader can tell an
 #             optional tool from a required one.
 #
@@ -226,6 +226,17 @@
               exe      = "${dir}/cardano-cli";
               flake-reference = "github:input-output-hk/cardano-cli";
               flake-output    = "cardanoNodePackages.cardano-cli.passthru.noGitRev";
+            }
+          ;
+          cardano-config = rec
+            { # Under `hsPkgs.<pkg>`, cardano-node brings it from an external repo.
+              # No workbench script calls it: it is in the shell for manual use.
+              package  = haskellProject.hsPkgs.cardano-config.components.exes.cardano-config;
+              dir      = "${package}/bin";
+              exe      = "${dir}/cardano-config";
+              runNeeds = false;
+              flake-reference = "github:intersectmbo/cardano-node";
+              flake-output    = "cardanoNodeProject.hsPkgs.cardano-config.components.exes.cardano-config";
             }
           ;
           cardano-tracer = rec

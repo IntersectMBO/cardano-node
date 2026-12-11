@@ -64,11 +64,13 @@ case "$op" in
 
         for node in $(jq_tolist 'keys' "$dir"/node-specs.json)
         do local node_dir="$dir"/$node
-           mkdir -p                                     "$node_dir"
-           jq ".[\"$node\"].start"           -r $svcs > "$node_dir"/start.sh
-           chmod +x                                     "$node_dir"/start.sh
-           jq ".[\"$node\"].config"             $svcs > "$node_dir"/config.json
-           jq ".[\"$node\"].topology"            $svcs > "$node_dir"/topology.json
+           mkdir -p                                       "$node_dir"
+           jq ".[\"$node\"].start"           -r  $svcs  > "$node_dir"/start.sh
+           chmod +x                                       "$node_dir"/start.sh
+           ## cardano-config: the enveloped document, and the file it names.
+           jq ".[\"$node\"].config"              $svcs  > "$node_dir"/config.json
+           jq ".[\"$node\"][\"hermod-tracing\"]" $svcs  > "$node_dir"/hermod-tracing.json
+           jq ".[\"$node\"].topology"          $svcs  > "$node_dir"/topology.json
         done
 
         local gen_dir="$dir"/generator

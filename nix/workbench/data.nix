@@ -64,9 +64,6 @@ let
             baseNodeConfig =
               { Protocol              = "Cardano";
                 RequiresNetworkMagic  = "RequiresMagic";
-                LastKnownBlockVersion-Major = 3;
-                LastKnownBlockVersion-Minor = 0;
-                LastKnownBlockVersion-Alt   = 0;
               }
               //
               haskellProject.pkgs.cardanoLib.defaultLogConfig
@@ -152,7 +149,9 @@ let
           (pkgs.lib.mapAttrs
             (name: node-service:
               { inherit name;
-                inherit (node-service) start config;
+                inherit (node-service) start;
+                ## cardano-config: the enveloped document, and the file it names.
+                inherit (node-service) config hermod-tracing;
                 ## Self-contained: The projection VALUE, not its store path.
                 topology = node-service.topology.value;
               }
