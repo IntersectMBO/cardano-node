@@ -7,6 +7,9 @@
   closed. Before, a sample taken while the ChainDB was closing raised
   `ClosedDBError`, and the node exited with status 1.
   ([#6781](https://github.com/IntersectMBO/cardano-node/issues/6781))
+- New configuration key `PerasEnabled` (default `false`). When it is `true`, the
+  node enables the experimental Peras mini-protocols.
+  ([#6773](https://github.com/IntersectMBO/cardano-node/pull/6773))
 
 ## 11.2.3 -- 2026-11-18
 
