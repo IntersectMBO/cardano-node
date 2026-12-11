@@ -336,6 +336,8 @@ getAllNamespaces =
         dtMuxChannelNS = map (nsGetTuple . nsReplacePrefix ["Net", "Mux", "Remote", "Channel"])
                              (allNamespaces :: [Namespace
                                  (Mux.WithBearer (ConnectionId RemoteAddress) Mux.ChannelTrace)])
+        dtMuxCountersNS = map (nsGetTuple . nsReplacePrefix ["Net", "Mux", "Counters"])
+                             (allNamespaces :: [Namespace Mux.CountersTrace])
         dtLocalMuxNS = map (nsGetTuple . nsReplacePrefix ["Net", "Mux", "Local"])
                              (allNamespaces :: [Namespace
                                  (Mux.WithBearer (ConnectionId LocalAddress) Mux.Trace)])
@@ -506,6 +508,7 @@ getAllNamespaces =
             <> dtMuxNS
             <> dtMuxBearerNS
             <> dtMuxChannelNS
+            <> dtMuxCountersNS
             <> dtLocalMuxNS
             <> dtLocalMuxBearerNS
             <> dtLocalMuxChannelNS
