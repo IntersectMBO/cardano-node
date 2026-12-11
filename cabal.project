@@ -14,7 +14,7 @@ repository cardano-haskell-packages
 -- you need to run if you change them
 index-state:
   , hackage.haskell.org 2026-09-29T11:48:37Z
-  , cardano-haskell-packages 2026-12-01T19:19:30Z
+  , cardano-haskell-packages 2026-12-08T17:20:28Z
 
 constraints:
   -- haskell.nix patch does not work for 1.6.8
@@ -205,13 +205,13 @@ source-repository-package
     eras/conway/impl
     eras/dijkstra/impl
 
--- ouroboros-network karknu/leios-main: main with the egress scheduler
--- (karknu/egress_scheduler.main) and the bounded sweep (karknu/txsub-bounded-sweep)
+-- ouroboros-network karknu/leios-main: the egress scheduler
+-- (karknu/egress_scheduler.main) on main, which has the bounded sweep (2.1.1.0)
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-network
-  tag: 88216d804edca2cf5ff9d6c43f20a047bfcd6f54
-  --sha256: sha256-qBgArAfhH+0lxsqpBXnB0mKtCjqjR3a9nSIF+wQBJ3Y=
+  tag: ca66bf53543c27d0191cd6142adf44d234ef1af2
+  --sha256: sha256-fqvhIS7MA+bcYCWellLjI4jP7EMbR2CQU/iSWWq9+0g=
   subdir:
     network-mux
     ouroboros-network
@@ -221,8 +221,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 351521f4e67342394512f3ccd8c6ac65b0501c28
-  --sha256: sha256-ZIb7ntyYMoDR6Fcm+3qjbmDg0F1q3H38KtQeDt9c4W4=
+  tag: a6f0b4d0e8e3a2c121967008552dd756d9e77d92
+  --sha256: sha256-IwzJ5n5nGpA+dNjClPozUda7IWt4/5vCBRkLjql88vs=
 
 -- cardano-api leios-main
 source-repository-package
