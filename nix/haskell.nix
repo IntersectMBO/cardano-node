@@ -27,11 +27,13 @@ let
       # Extra-compilers
       # flake.variants = lib.genAttrs ["ghc$VERSION"] (x: {compiler-nix-name = x;});
       cabalProjectLocal = ''
+        allow-newer: terminfo:base
+      '' + lib.optionalString (builtins.pathExists "${CHaP}/package") ''
+        -- A full CHaP repository (including a local _repo) carries its own tarballs.
         repository cardano-haskell-packages-local
           url: file:${CHaP}
           secure: True
         active-repositories: hackage.haskell.org, cardano-haskell-packages-local
-        allow-newer: terminfo:base
       '' + lib.optionalString pkgs.stdenv.hostPlatform.isWindows ''
         -- When cross compiling we don't have a `ghc` package
         package plutus-tx-plugin
