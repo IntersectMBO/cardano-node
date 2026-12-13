@@ -68,17 +68,18 @@ tests = testGroup "Test.Alarms"
       , testProperty "concurrent submit creates exactly one"         propConcurrentSubmit
       , testProperty "prune then resubmit issues a fresh eventId"    propPruneThenResubmit
       , testProperty "cursor is strictly monotonic across inserts"   propCursorMonotonic
-      , testProperty "retention maxEvents keeps exactly maxN"        propRetentionMaxEvents
-      , testProperty "retention maxAgeSeconds drops older events"    propRetentionMaxAge
-      , testProperty "readHistory after=cursor is exclusive"         propHistoryAfterExclusive
+      , testProperty "retention maxEvents keeps the newest maxN"     propRetentionMaxEvents
+      , testProperty "retention maxAgeSeconds drops only older events" propRetentionMaxAge
+      , testProperty "readHistory after=cursor returns what follows" propHistoryAfterExclusive
       ]
   , testGroup "filter algebra"
       [ testProperty "empty filter accepts every event"              propEmptyFilterAccepts
       , testProperty "scope is submap, not intersection"             propScopeIsSubmap
-      , testProperty "minSeverity is <= (inclusive)"                 propMinSeverityInclusive
+      , testProperty "minSeverity matches exactly the severities >= it" propMinSeverityInclusive
       , testProperty "filterNarrows is reflexive"                    propFilterNarrowsReflexive
       , testProperty "filterNarrows is transitive"                   propFilterNarrowsTransitive
       , testProperty "broader-than-ceiling filter is rejected"       propBroaderRejected
+      , testProperty "relaxing any one ceiling constraint is rejected" propBroadeningRejected
       ]
   , testGroup "trace rules"
       [ testProperty "rule fires only at or above threshold"         propTraceRuleThreshold
@@ -271,49 +272,57 @@ propCursorMonotonic = forAll (chooseInt (2, 16)) \n -> ioProperty do
       pure cursor) [1 .. n]
   pure (cursors === List.sort cursors .&&. length cursors === length (List.nub cursors))
 
--- | Insert N events; configure retention to keep exactly K < N; after
--- 'pruneOnce', exactly K events remain.
+-- | Insert N events; configure retention to keep K < N; after 'pruneOnce'
+--   exactly the newest K remain.
 propRetentionMaxEvents :: Property
 propRetentionMaxEvents =
   forAll (chooseInt (4, 12)) \n ->
   forAll (chooseInt (1, n - 1)) \k -> ioProperty do
-    store <- newAlarmStore (AlarmsRetentionConfig Nothing (Just (fromIntegral k)))
-    now   <- getCurrentTime
-    traverse_ (\i -> do
+    store   <- newAlarmStore (AlarmsRetentionConfig Nothing (Just (fromIntegral k)))
+    now     <- getCurrentTime
+    cursors <- traverse (\i -> do
         req <- mkRequestFromParts (Text.pack ("evt-" <> show i)) Warning
-        insertOrGetExisting store testSource now req) [1 .. n]
+        (cursor, _, _) <- insertOrGetExisting store testSource now req
+        pure cursor) [1 .. n]
     pruneOnce store now
     kept <- readHistory store Nothing 100 emptyAlarmFilter
-    pure (length kept === k)
+    pure $ counterexample "the newest k events must be kept"
+      (map fst kept === drop (n - k) cursors)
 
--- | An event received long ago is dropped by a maxAgeSeconds=1 prune.
+-- | A maxAgeSeconds=1 prune drops an event received long ago and keeps
+--   one received now.
 propRetentionMaxAge :: Property
 propRetentionMaxAge = forAll genShortText \sid -> ioProperty do
   store <- newAlarmStore (AlarmsRetentionConfig (Just 1) Nothing)
   now   <- getCurrentTime
   let long_ago = addUTCTime (negate 3600) now
-  req <- mkRequestFromParts sid Warning
-  _ <- insertOrGetExisting store testSource long_ago req
+  oldReq   <- mkRequestFromParts sid Warning
+  freshReq <- mkRequestFromParts (sid <> "-fresh") Warning
+  _                   <- insertOrGetExisting store testSource long_ago oldReq
+  (freshCursor, _, _) <- insertOrGetExisting store testSource now freshReq
   pruneOnce store now
   kept <- readHistory store Nothing 100 emptyAlarmFilter
-  pure (length kept === 0)
+  pure $ counterexample "only the fresh event must survive"
+    (map fst kept === [freshCursor])
 
--- | 'readHistory's 'after' parameter is exclusive: every returned
---   cursor is strictly greater than 'after'.
+-- | 'readHistory's 'after' parameter is exclusive: reading after the k-th
+--   cursor returns exactly the events that follow it, in order.
 propHistoryAfterExclusive :: Property
-propHistoryAfterExclusive = forAll (chooseInt (2, 8)) \n -> ioProperty do
-  store <- newAlarmStore (AlarmsRetentionConfig Nothing Nothing)
-  now   <- getCurrentTime
-  traverse_ (\i -> do
-      req <- mkRequestFromParts (Text.pack ("evt-" <> show i)) Warning
-      insertOrGetExisting store testSource now req) [1 .. n]
-  all_ <- readHistory store Nothing 100 emptyAlarmFilter
-  case all_ of
-    [] -> pure (property False)
-    ((c, _) : _) -> do
-      rest <- readHistory store (Just c) 100 emptyAlarmFilter
-      pure $ counterexample ("first cursor " <> show c <> " leaked into after-read")
-                            (all ((> c) . fst) rest)
+propHistoryAfterExclusive =
+  forAll (chooseInt (2, 8)) \n ->
+  forAll (chooseInt (0, n - 1)) \k -> ioProperty do
+    store <- newAlarmStore (AlarmsRetentionConfig Nothing Nothing)
+    now   <- getCurrentTime
+    traverse_ (\i -> do
+        req <- mkRequestFromParts (Text.pack ("evt-" <> show i)) Warning
+        insertOrGetExisting store testSource now req) [1 .. n]
+    all_ <- readHistory store Nothing 100 emptyAlarmFilter
+    case drop k all_ of
+      [] -> pure (counterexample ("expected " <> show n <> " events, got " <> show (length all_)) False)
+      (c, _) : following -> do
+        rest <- readHistory store (Just c) 100 emptyAlarmFilter
+        pure $ counterexample ("read after cursor " <> show c)
+          (map fst rest === map fst following)
 
 --------------------------------------------------------------------------------
 -- Filter algebra properties
@@ -335,12 +344,14 @@ propScopeIsSubmap =
         filt = emptyAlarmFilter { afScope = Map.insert "not-in-event" "x" (scope evWithScope) }
     in property (not (matchesFilter filt evWithScope))
 
--- | 'minSeverity' is inclusive: an event whose severity equals the
--- filter's minimum matches.
+-- | 'minSeverity' is inclusive: an event matches exactly when its severity
+-- is at or above the filter's minimum.
 propMinSeverityInclusive :: Property
-propMinSeverityInclusive = forAll genEvent \ev ->
-  let filt = emptyAlarmFilter { afMinSeverity = Just (severity ev) }
-  in property (matchesFilter filt ev)
+propMinSeverityInclusive =
+  forAll genEvent \ev ->
+  forAll genSeverity \minSev ->
+    let filt = emptyAlarmFilter { afMinSeverity = Just minSev }
+    in matchesFilter filt ev === (severity ev >= minSev)
 
 -- | Any filter narrows itself. Reflexivity is the base case of the
 --   ceiling algebra: without it a reader cannot even keep its own
@@ -384,6 +395,39 @@ propFilterNarrowsTransitive =
         , counterexample "generator must narrow: c vs b" (filterNarrows b c)
         , counterexample "transitivity violated: c vs a" (filterNarrows a c)
         ]
+
+-- | Relaxing any single constraint of a ceiling is rejected. Together with
+--   reflexivity this pins 'filterNarrows' down from both sides; without it
+--   @filterNarrows _ _ = True@ would pass every property here.
+propBroadeningRejected :: Property
+propBroadeningRejected =
+  forAll (genFilter `suchThat` (not . null . broadenings)) \ceiling_ ->
+  forAll (oneof (broadenings ceiling_)) \requested ->
+    counterexample ("ceiling=" <> show ceiling_ <> " requested=" <> show requested)
+      (not (filterNarrows ceiling_ requested))
+
+-- | Each generator relaxes one constraint of the ceiling and keeps the
+--   rest: a fixed source or rule is dropped or changed, the minimum
+--   severity is dropped or lowered, or one scope or label entry is removed
+--   or given another value.
+broadenings :: AlarmFilter -> [Gen AlarmFilter]
+broadenings c = concat
+  [ [ (\v -> c { afSource = v }) <$> oneof [pure Nothing, Just <$> genSource `suchThat` (/= s)]
+    | Just s <- [afSource c] ]
+  , [ (\v -> c { afRuleId = v }) <$> oneof [pure Nothing, Just <$> genRule `suchThat` (/= r)]
+    | Just r <- [afRuleId c] ]
+  , [ (\v -> c { afMinSeverity = v }) <$> oneof [pure Nothing, Just <$> elements [minBound .. pred m]]
+    | Just m <- [afMinSeverity c], m > minBound ]
+  , [ (\v -> c { afScope = v }) <$> relaxEntry (afScope c) | not (Map.null (afScope c)) ]
+  , [ (\v -> c { afLabels = v }) <$> relaxEntry (afLabels c) | not (Map.null (afLabels c)) ]
+  ]
+ where
+  relaxEntry :: Map Text Text -> Gen (Map Text Text)
+  relaxEntry m = do
+    (k, v) <- elements (Map.toList m)
+    oneof [ pure (Map.delete k m)
+          , (\v' -> Map.insert k v' m) <$> genShortText `suchThat` (/= v)
+          ]
 
 -- | Broadening is rejected: given a ceiling that fixes 'source', a
 --   requested filter that drops the source field or picks a different
