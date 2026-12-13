@@ -59,6 +59,11 @@ tests = testGroup "Test.Alarms.Timeseries"
       [ testProperty "an unwritable state path is traced, not thrown"   propStateSaveFailureTraced
       , testProperty "concurrent saves of two rules do not fail"        propConcurrentStateSaves
       ]
+  , testGroup "query timeout"
+      [ testProperty "a timed-out query is traced and raises no alarm"  propTimedOutQueryTraced
+      , testProperty "a slow query is abandoned at the timeout"         propSlowQueryCut
+      , testProperty "the timeout comes from alLimits, default 10 s"    propQueryTimeoutConfigured
+      ]
   -- Key Evolving Signatures.
   -- remainingKESPeriods_int now <= 42
   , testGroup "kes-low (QuickCheck-generated multi-node scenarios)"
@@ -151,8 +156,8 @@ setupScenario
   :: Trace IO TracerTrace -> AlarmsConfig -> Text -> [(Word64, Double)]
   -> IO (TimeseriesHandle, AlarmRegistry)
 setupScenario tracer cfg metric samples = do
-  bundle   <- mkTraceBundle (SeverityF (Just Warning))
-  handle   <- Timeseries.create @(Tree Double) (timeseries bundle) (Just testTimeseriesConfig)
+  -- A silent timeseries tracer: the real one prints every query to stdout.
+  handle   <- Timeseries.create @(Tree Double) mempty (Just testTimeseriesConfig)
   registry <- newAlarmRegistry tracer cfg
   for_ samples \(offset, value) ->
     Timeseries.insert handle testSeries (t0 + offset) [(metric, value)]
@@ -363,6 +368,64 @@ withStatePath = bracket acquire release
   release path = do
     exists <- doesFileExist path
     when exists (removeFile path)
+
+--------------------------------------------------------------------------------
+-- Query timeout
+--------------------------------------------------------------------------------
+
+-- | With a zero timeout the query never runs: the rule traces the timeout
+--   and raises no alarm, although the same data raises one without it.
+propTimedOutQueryTraced :: Property
+propTimedOutQueryTraced = once $ ioProperty do
+  (tracer, evalFailures) <- capturingTracer
+  (handle, registry) <-
+    setupScenario tracer (mkAlarmsConfig (kesRuleWith 42)) kesMetric [(1_000, 7)]
+  evaluateTimeseriesRules (registry { arTimeseriesQueryTimeoutMicros = 0 }) handle (roundTime 1)
+  timedOut <- readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+  failures <- evalFailures
+  evaluateTimeseriesRules registry handle (roundTime 1)
+  control  <- readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+  pure $ conjoin
+    [ expectNoAlarm timedOut
+    , failures === ["query timed out after 0.0 s"]
+    , counterexample "without the timeout the same data raises the alarm"
+        (length control === 1)
+    ]
+
+-- | A query that would run for minutes: a range of about 10^8
+--   one-millisecond steps. With a 100 ms timeout the rule gives up at
+--   once; without the timeout the query runs on and 'within' fails the
+--   property.
+propSlowQueryCut :: Property
+propSlowQueryCut = once . within 10_000_000 $ ioProperty do
+  let rule = (kesRuleWith 42)
+        { atsRuleId = "slow-query"
+        , atsQuery  = "sum_over_time (\\t -> " <> kesMetric <> " t)[now - 30h; now : 1ms] > 0"
+        }
+  (tracer, evalFailures) <- capturingTracer
+  (handle, registry) <- setupScenario tracer (mkAlarmsConfig rule) kesMetric [(1_000, 7)]
+  evaluateTimeseriesRules
+    (registry { arTimeseriesQueryTimeoutMicros = 100_000 }) handle (roundTime 1)
+  failures <- evalFailures
+  events   <- readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+  pure $ conjoin
+    [ expectNoAlarm events
+    , failures === ["query timed out after 0.1 s"]
+    ]
+
+propQueryTimeoutConfigured :: Property
+propQueryTimeoutConfigured = once $ ioProperty do
+  bundle     <- mkTraceBundle (SeverityF (Just Warning))
+  byDefault  <- newAlarmRegistry (assorted bundle) (mkAlarmsConfig mempoolRule)
+  configured <- newAlarmRegistry (assorted bundle)
+                  (mkAlarmsConfig mempoolRule)
+                    { alLimits = Just (AlarmsLimitsConfig Nothing (Just 3)) }
+  pure $ conjoin
+    [ arTimeseriesQueryTimeoutMicros byDefault  === 10_000_000
+    , arTimeseriesQueryTimeoutMicros configured === 3_000_000
+    ]
+
+--------------------------------------------------------------------------------
 -- kes-low: multi-node instant threshold.
 -- genKesQuiet: all nodes above threshold, no alarm.
 -- genKesAlarm: one picked node at/below threshold, >=1 alarm.

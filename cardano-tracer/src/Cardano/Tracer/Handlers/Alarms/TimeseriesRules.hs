@@ -22,8 +22,9 @@
 -- key.
 --
 -- Errors and missing data are traced as health information; they never
--- publish false alarms. Query execution is bounded by a timeout so a
--- pathological rule cannot starve normal timeseries ingestion.
+-- publish false alarms. The registry bounds each query with a timeout
+-- (@alcTimeseriesQueryTimeoutSecs@), so a pathological rule cannot keep
+-- its evaluator busy indefinitely.
 module Cardano.Tracer.Handlers.Alarms.TimeseriesRules
   ( TimeseriesAlarmRule
   , tarRuleId

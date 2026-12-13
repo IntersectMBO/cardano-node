@@ -88,9 +88,9 @@ tests = testGroup "Test.Alarms"
   , testGroup "producer auth"
       [ testProperty "open producer resolves for headerless requests"      propOpenProducerHonored
       , testProperty "unrecognised token is rejected despite open producer" propWrongTokenRejectedWithOpenProducer
-      , testProperty "wellFormed accepts a single open producer with allowInsecure" propOpenProducerAllowedWhenWellFormed
+      , testProperty "wellFormed accepts a single open producer with alAllowInsecure" propOpenProducerAllowedWhenWellFormed
       , testProperty "wellFormed rejects more than one open producer"      propRejectsMultipleOpenProducers
-      , testProperty "wellFormed rejects an open producer without allowInsecure" propRejectsOpenProducerWithoutAllowInsecure
+      , testProperty "wellFormed rejects an open producer without alAllowInsecure" propRejectsOpenProducerWithoutAllowInsecure
       , testProperty "empty producer or reader token file stops startup"   propEmptyTokenFileRejected
       , testProperty "an empty bearer value carries no token"              propEmptyBearerIsNoToken
       ]
@@ -112,6 +112,10 @@ tests = testGroup "Test.Alarms"
       [ testProperty "every alarm config object rejects an unknown key" propUnknownKeysRejected
       , testProperty "an unknown key in alEndpoint is rejected"         propUnknownEndpointKeyRejected
       , testProperty "configuration/alarms-example.json is valid"      propExampleConfigValid
+      ]
+  , testGroup "limits"
+      [ testProperty "alLimits without the query timeout still decodes"  propLimitsWithoutTimeout
+      , testProperty "wellFormed bounds the query timeout to 1..86400 s" propQueryTimeoutBounds
       ]
   ]
 
@@ -657,12 +661,12 @@ propRejectsMultipleOpenProducers =
         }
 
 -- | A single open producer still requires an explicit
---   @allowInsecure: true@ acknowledgement; 'Nothing' and 'Just False' are
+--   @alAllowInsecure: true@ acknowledgement; 'Nothing' and 'Just False' are
 --   both rejected.
 propRejectsOpenProducerWithoutAllowInsecure :: Property
 propRejectsOpenProducerWithoutAllowInsecure =
   forAll genShortText \name -> forAll (elements [Nothing, Just False]) \allowInsecure ->
-    expectRejectedContaining "requires allowInsecure" $
+    expectRejectedContaining "requires alAllowInsecure" $
       tracerConfigWithAlarms testAlarmsConfig
         { alAllowInsecure  = allowInsecure
         , alAuthentication = AlarmsAuthConfig [openProducerConfig name] []
@@ -855,7 +859,7 @@ propUnknownKeysRejected = once $ conjoin
   , strictRoundTrip "reader"              sampleReader
   , strictRoundTrip "authentication"      sampleAuth
   , strictRoundTrip "retention"           (AlarmsRetentionConfig (Just 600) (Just 1000))
-  , strictRoundTrip "limits"              (AlarmsLimitsConfig (Just 4096) Nothing)
+  , strictRoundTrip "limits"              (AlarmsLimitsConfig (Just 4096) (Just 10))
   , strictRoundTrip "log consumer"        sampleLogConsumer
   , strictRoundTrip "webhook consumer"    sampleWebhookConsumer
   , strictRoundTrip "pagerduty consumer"  samplePagerDutyConsumer
@@ -886,6 +890,30 @@ propExampleConfigValid = once $ ioProperty do
   pure $ case parsed of
     Left err  -> counterexample err False
     Right cfg -> wellFormed cfg === Right ()
+
+-- | Configurations written before the query timeout existed keep working.
+propLimitsWithoutTimeout :: Property
+propLimitsWithoutTimeout = once $
+  Aeson.eitherDecode "{\"alcMaxEventBytes\":4096}"
+    === Right (AlarmsLimitsConfig (Just 4096) Nothing)
+
+-- | 0 would time out every query, and the value must fit in 'Int' as
+--   microseconds.
+propQueryTimeoutBounds :: Property
+propQueryTimeoutBounds = once $ conjoin
+  [ counterexample ("alcTimeseriesQueryTimeoutSecs = " <> show secs) $
+      case wellFormed (withTimeout secs) of
+        Left msg -> counterexample msg $
+          not accepted && "alcTimeseriesQueryTimeoutSecs" `List.isInfixOf` msg
+        Right () -> counterexample "accepted" accepted
+  | (secs, accepted) <- [(0, False), (1, True), (10, True), (86_400, True), (86_401, False)]
+  ]
+ where
+  -- Otherwise valid: one open producer, allowed by 'testAlarmsConfig'.
+  withTimeout secs = tracerConfigWithAlarms testAlarmsConfig
+    { alAuthentication = AlarmsAuthConfig [openProducerConfig "p"] []
+    , alLimits         = Just (AlarmsLimitsConfig Nothing (Just secs))
+    }
 
 -- | The value survives a JSON round trip, and the same object with an extra
 --   key is rejected with an error naming that key.
@@ -977,7 +1005,7 @@ sampleAlarmsConfig = AlarmsConfig
   { alEndpoint            = Endpoint "127.0.0.1" 3210 (Just False)
   , alAllowInsecure       = Just True
   , alRetention           = Just (AlarmsRetentionConfig (Just 600) (Just 1000))
-  , alLimits              = Just (AlarmsLimitsConfig (Just 4096) Nothing)
+  , alLimits              = Just (AlarmsLimitsConfig (Just 4096) (Just 10))
   , alAuthentication      = sampleAuth
   , alConsumers           = [sampleLogConsumer, sampleWebhookConsumer, samplePagerDutyConsumer]
   , alTraceRules          = Just [sampleTraceRule]

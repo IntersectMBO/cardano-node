@@ -323,9 +323,11 @@ data AlarmsRetentionConfig = AlarmsRetentionConfig
 instance FromJSON AlarmsRetentionConfig where
   parseJSON = genericParseJSON strictAlarmOptions
 
--- | Operator-facing limits for the alarm subsystem. 'alcTimeseriesQueryTimeoutSecs'
---   bounds how long any one timeseries rule's query may run before the
---   evaluator cancels it (default: 10 s). Doc § Producers — Timeseries rules.
+-- | Operator-facing limits for the alarm subsystem. 'alcMaxEventBytes' caps
+--   the body of a submitted alarm (default 256 KiB). 'alcTimeseriesQueryTimeoutSecs'
+--   bounds how long one timeseries rule's query may run, 1 to 86400 s
+--   (default 10 s); an overrunning query is abandoned and traced as an
+--   evaluation failure.
 data AlarmsLimitsConfig = AlarmsLimitsConfig
   { alcMaxEventBytes                 :: Maybe Word64
   , alcTimeseriesQueryTimeoutSecs    :: Maybe Word64
@@ -605,7 +607,8 @@ wellFormed TracerConfig
     , check "alarms: no producer or reader credentials configured" . noCredentials =<< alarms
     , check "alarms: duplicate consumer names" . hasDuplicateConsumerNames =<< alarms
     , check "alarms: more than one open (tokenless) producer configured" . hasMultipleOpenProducers =<< alarms
-    , check "alarms: open (tokenless) producer requires allowInsecure: true" . openProducerWithoutAllowInsecure =<< alarms
+    , check "alarms: open (tokenless) producer requires alAllowInsecure: true" . openProducerWithoutAllowInsecure =<< alarms
+    , check "alarms: alcTimeseriesQueryTimeoutSecs must be between 1 and 86400" . badQueryTimeout =<< alarms
     ]
 
   -- NB. every internal service's endpoint port is included here, including
@@ -632,15 +635,23 @@ wellFormed TracerConfig
 
   -- | An open (tokenless) producer relaxes the alarm ingress endpoint's
   --   default deny-by-default authentication, so it is only accepted once an
-  --   operator has explicitly acknowledged that with @allowInsecure: true@ --
-  --   the same flag that already gates running the alarms HTTP server
-  --   without TLS.
+  --   operator has explicitly acknowledged that with @alAllowInsecure: true@
+  --   -- the same flag that lets the alarms HTTP server fall back to plain
+  --   HTTP when @epForceSSL@ is set but no certificate is configured.
   openProducerWithoutAllowInsecure :: AlarmsConfig -> Bool
   openProducerWithoutAllowInsecure AlarmsConfig{alAuthentication = AlarmsAuthConfig{aacProducers}, alAllowInsecure} =
     any isOpenProducer aacProducers && alAllowInsecure /= Just True
 
   isOpenProducer :: ProducerCredentialConfig -> Bool
   isOpenProducer ProducerCredentialConfig{pcTokenFile} = isNothing pcTokenFile
+
+  -- | 0 would time out every query; the upper bound keeps the value in
+  --   microseconds well inside 'Int'.
+  badQueryTimeout :: AlarmsConfig -> Bool
+  badQueryTimeout AlarmsConfig{alLimits} =
+    case alLimits >>= alcTimeseriesQueryTimeoutSecs of
+      Just secs -> secs < 1 || secs > 86400
+      Nothing   -> False
 
   hasDuplicateConsumerNames :: AlarmsConfig -> Bool
   hasDuplicateConsumerNames AlarmsConfig{alConsumers} =
