@@ -58,7 +58,7 @@ startLedgerMetricsTracer tr everyNThSlot registry nodeKern =
       !current <- waitForDifferentSlot prevSlot
       threadDelay $ 700 * 1000                      -- 700ms; see Note [Interval]
       case current of
-        CurrentSlot slot'
+        CurrentSlot slot' _
           | countdown == 1  -> traceLedgerMetrics nodeKern slot' tr >> go everyNThSlot current
           | otherwise       -> go (countdown - 1) current
         CurrentSlotUnknown  -> go countdown prevSlot
@@ -68,11 +68,11 @@ startLedgerMetricsTracer tr everyNThSlot registry nodeKern =
       atomically $ do
         mSlot <- getCurrentSlot (getBlockchainTime nodeKern)
         case mSlot of
-          current@(CurrentSlot s') | isDifferentSlotNo s' -> return current
+          current@(CurrentSlot s' _) | isDifferentSlotNo s' -> return current
           _ -> retry
       where
         isDifferentSlotNo = case prev of
-          CurrentSlot s       -> (/= s)
+          CurrentSlot s _     -> (/= s)
           CurrentSlotUnknown  -> const True
 
 data LedgerMetrics =
