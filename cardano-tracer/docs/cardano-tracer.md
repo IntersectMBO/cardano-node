@@ -636,7 +636,7 @@ With plain HTTP, bearer tokens cross the network in clear text. Use it only on `
 
 ### Credentials
 
-The required field `alAuthentication` lists producers (`aacProducers`) and readers (`aacReaders`). At least one of the two lists must have an entry.
+The required field `alAuthentication` has two required lists: producers (`aacProducers`) and readers (`aacReaders`). Either list may be empty, but not both.
 
 A producer has:
 
@@ -661,6 +661,7 @@ The history is kept in memory.
 
 - `alRetention` limits it by age (`arcMaxAgeSeconds`, counted from when `cardano-tracer` received the alarm) and by count (`arcMaxEvents`). Pruning runs every 60 seconds, so the count can briefly exceed `arcMaxEvents`. **Without `alRetention`, nothing is pruned**, and the history grows until `cardano-tracer` restarts.
 - `alLimits.alcMaxEventBytes` limits the size of a posted alarm (default 262144 bytes). A larger request gets `400`.
+- `alLimits.alcTimeseriesQueryTimeoutSecs` limits how long one [timeseries rule](#timeseries-rules)'s query may run, from 1 to 86400 seconds (default 10). A query that runs longer is abandoned and traced as `Tracer.AlarmTimeseriesEvalFailed`; the rule tries again at its next evaluation.
 
 ### Filters
 
@@ -720,7 +721,11 @@ The optional field `alTimeseriesRules` lists rules over the timeseries store. **
 
 Each series alarms on its own, and its labels are added to the alarm's `labels`. The alarm has source `timeseries`. When the condition stops holding and later holds again, a new alarm is raised. All durations are whole seconds. [grafana-alerts-as-timeseries-rules.md](grafana-alerts-as-timeseries-rules.md) has example rules.
 
-The optional field `alTimeseriesStatePath` names a JSON file in which the rules keep their state, so that a restart does not raise the same alarms again. Errors while evaluating a rule or writing this file are traced as `Tracer.AlarmTimeseriesEvalFailed`.
+A series without a recent sample counts as "condition does not hold". A metric name that the store has never received, however, makes the query fail with `Undefined name`, at every evaluation until a node forwards that metric; the query `metrics` lists the names the store holds.
+
+The optional field `alTimeseriesStatePath` names a JSON file in which the rules keep their state, so that a restart does not raise the same alarms again. Errors while evaluating a rule or writing this file, and queries that run longer than `alcTimeseriesQueryTimeoutSecs`, are traced as `Tracer.AlarmTimeseriesEvalFailed`.
+
+For local testing, the environment variable `TIMESERIES_PRELOAD` loads a recorded snapshot file into the timeseries store at startup; see [timeseries-alarm-testing.md](timeseries-alarm-testing.md#replaying-recorded-metrics).
 
 ### HTTP API
 
@@ -770,7 +775,8 @@ The request must be at least as narrow as the reader's `rcFilter`: it has to rep
 - two consumers with the same name;
 - an `epHost` that is empty, or a port used by another service;
 - a token, `bearerTokenFile` or `routingKeyFile` that is missing or empty;
-- a webhook with a `bearerToken` field.
+- a webhook with a `bearerToken` field;
+- an `alcTimeseriesQueryTimeoutSecs` outside 1 to 86400.
 
 ### Traces
 
@@ -782,7 +788,7 @@ The request must be at least as narrow as the reader's `rcFilter`: it has to rep
 | `Tracer.AlarmRejected` | Warning | a request was too large or invalid, or the endpoint did not start |
 | `Tracer.AlarmDispatched` | Info | an alarm was passed to a consumer |
 | `Tracer.AlarmHistoryRead` | Info | a reader read the history |
-| `Tracer.AlarmTimeseriesEvalFailed` | Warning | a timeseries rule could not be evaluated, or its state not saved |
+| `Tracer.AlarmTimeseriesEvalFailed` | Warning | a timeseries rule could not be evaluated or timed out, or its state could not be saved |
 
 Requests rejected with `401` are not traced.
 

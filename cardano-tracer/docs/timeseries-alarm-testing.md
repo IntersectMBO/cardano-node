@@ -24,9 +24,12 @@ execute :: TimeseriesHandle -> Timestamp -> Text -> IO (Either ExecutionError Va
   makes tests deterministic: insert samples at chosen times and evaluate the
   query at a chosen `at`, instead of racing the real clock.
 
-There is deliberately **no HTTP insert endpoint** -- the timeseries server only
-serves `query`, `prune`, `config`, and `nodes`. In production, data enters
-only as metrics forwarded from nodes. Test strategies have to respect that.
+There is deliberately **no HTTP insert endpoint** -- the timeseries server
+serves `query`, `prune`, `config`, `nodes` and per-node information
+(`node/<slug>/info`, `startup`, `sync-progress`), but nothing that writes. In
+production, data enters only as metrics forwarded from nodes, or once at
+startup from a recording (see [Replaying recorded
+metrics](#replaying-recorded-metrics)). Test strategies have to respect that.
 
 ## Level 1 (recommended): in-process tests
 
@@ -62,9 +65,9 @@ propHighLatencyRaisesAlarm = once $ ioProperty do
 `evaluateTimeseriesRules :: AlarmRegistry -> TimeseriesHandle -> UTCTime -> IO ()`
 (and its single-rule sibling `evaluateTimeseriesRule`) in
 `Cardano.Tracer.Handlers.Alarms.Registry` **take the evaluation time
-explicitly** (like `pruneOnce` and `traceRuleRequest` already do); only the
-production `evaluatorLoop` supplies `getCurrentTime`. This is what makes the
-rounds above deterministic.
+explicitly** (like `pruneOnce`; `traceRuleRequest` uses the trace message's
+own timestamp); only the production `evaluatorLoop` supplies
+`getCurrentTime`. This is what makes the rounds above deterministic.
 
 The same pattern also works for testing query semantics alone: insert known
 samples, call `execute handle at query`, and assert on the returned `Value`
@@ -97,38 +100,55 @@ Determinism pitfalls, learned the hard way (all verified against
   result keeps the surviving series with their original values, and the
   evaluator treats series *presence* as "condition holds" (exactly PromQL's
   alert semantics).
+- **A broken query raises no alarm either.** Give the registry a capturing
+  tracer and fail the test on any `TracerAlarmTimeseriesEvalFailed`, or every
+  "no alarm" case passes for a query that does not even evaluate.
+  `TimeseriesTests` does this in `runScenario` and `runNodesScenario`.
 
 ## Example test cases
 
 `Cardano.Tracer.Test.Alarms.TimeseriesTests` instantiates this pattern with
-three rules ported from the Grafana catalogue
-(`grafana-alerts-as-timeseries-rules.md`), each driven once with data that
-must not raise an alarm and once with data that must raise exactly one — six
-cases total. Samples arrive every 30 s from `t0`, one evaluation round per
-30 simulated seconds starting at round 1, and the history is read back
-through `readHistoryFiltered` for inspection.
+six rules, plus tests of the state file and the query timeout. In every case
+a rule that fails to evaluate fails the test.
+
+Three rules are ported from the Grafana catalogue
+(`grafana-alerts-as-timeseries-rules.md`). Samples arrive every 30 s from
+`t0`, one evaluation round per 30 simulated seconds starting at round 1, and
+the history is read back through `readHistoryFiltered` for inspection.
 
 | Rule (query construct) | Quiet case — why no alarm | Alarm case — publish round |
 | --- | --- | --- |
 | `mempool-high` — `cardano_node_metrics_txsInMempool_int now > 200`, for 600 s | mempool hovers at 120–180: expression never true | constant 250: true from round 1, `for` satisfied at round 21; extra rounds prove the edge publishes once |
 | `blockheight-unchanged` — `rate (cardano_node_metrics_blockNum_int[now - 5m; now]) == 0`, for 120 s | chain grows by 1 block per sample: rate > 0, series filtered out every round | constant block height: rate exactly 0, publishes at round 5 with severity `critical` |
-| `high-ping-latency` — `avg_over_time (…ping_latency…[now - 5m; now]) > 500`, for 3600 s | 10 min spike at 600 ms, then recovery to 100 ms: expression true far shorter than `for`, pending state resets | constant 800 ms for 62 min: publishes at round 121 |
+| `high-ping-latency` — `avg_over_time (…ping_latency…[now - 5m; now]) > 500`, for 3600 s | a 10 min spike at 600 ms, then recovery to 100 ms; and 40 min high, a 5 min dip, 40 min high again, which only stays quiet if the dip resets the pending state | constant 800 ms for 62 min: publishes at round 121 |
 
-The three quiet cases deliberately cover the three distinct ways a rule stays
-silent: the expression is never true (mempool), the series is filtered out of
-the result (blockheight), and the expression is true for less than the `for`
-duration before recovering (ping latency). The alarm cases assert exactly one
-event and inspect its `ruleId`, `severity`, `source` (`timeseries`), the
-`node_name` label carried over from the series key, and the
-per-series `sourceEventId` prefix (`ts:<ruleId>:node_name=node-1:`).
+The quiet cases cover the distinct ways a rule stays silent: the expression
+is never true (mempool), the series is filtered out of the result
+(blockheight), and the expression is true for less than the `for` duration
+at a time (ping latency). The alarm cases assert exactly one event and
+inspect its `ruleId`, `severity`, `source` (`timeseries`), the `node_name`
+label carried over from the series key, and the per-series `sourceEventId`
+prefix (`ts:<ruleId>:node_name=node-1:`).
+
+Three more rules come from `bench/cardano-timeseries-io/examples/` and run
+with QuickCheck-generated values for several nodes, one sample per node and
+one evaluation round:
+
+| Rule | What is checked |
+| --- | --- |
+| `kes-low` — `remainingKESPeriods_int now <= N` | exactly the nodes at or below the threshold alarm, one alarm each; the threshold itself is drawn often |
+| `density-quantile` — `100 * quantile_by ("node_name") 0.2 (20 * density_real now) < 42` | no alarm for high densities; one alarm per node for low ones (each `node_name` group is a single series, so the rule acts per node) |
+| `block-slot-lag` — blocks behind the fleet maximum by more than 42 and slots by at least 42 | only the lagging node alarms; a node far behind on blocks but not on slots stays quiet; a slot lag of exactly 42 counts |
 
 ## Level 2: end-to-end with a launched `cardano-tracer`
 
-The existing end-to-end test is `test/alarms-smoke.sh`, run by the test suite
-`cardano-tracer-alarms-smoke`. It starts a real `cardano-tracer` and checks
-the alarm endpoint with `curl`: ingress, idempotent replay, history, and the
-`401` and `400` cases. With `PAGERDUTY_ROUTING_KEY_FILE` set, it also sends an
-alarm to PagerDuty (see `alarm-pagerduty-sync.md`).
+The existing end-to-end test is `test/alarms-smoke.hs`, run by the test suite
+`cardano-tracer-alarms-smoke`. It starts a real `cardano-tracer` (the binary
+named by `CARDANO_TRACER`, or the one on the `PATH`) on a free port and checks
+the alarm endpoint with `http-client`: ingress, idempotent replay, history,
+and the `401` and `400` cases. When a check fails or the tracer exits early,
+it prints the end of the tracer's log. A live test against PagerDuty is a
+manual step, described in `alarm-pagerduty-sync.md`.
 
 It does not cover timeseries rules yet. A timeseries smoke test would also
 cover the evaluator thread and needs data in the store. A configuration for it
@@ -195,15 +215,31 @@ curl -H "Authorization: Bearer $(cat reader.token)" \
 In a tasty test, do the same with a few lines of `http-client` and poll until
 the history response contains the expected `ruleId` or a timeout expires.
 
-## What about preloading test data via the configuration?
+## Replaying recorded metrics
 
-A config option like `hasTimeseries: { preloadFile: testdata.json }` -- a file
-of `(labels, timestamp, metric, value)` rows loaded into the store right after
-`Timeseries.create` in `Run.hs` -- would make end-to-end tests fully
-deterministic (fixed timestamps, no forwarder needed) and is cheap to build.
-It does not exist yet. If Level-2 tests become flaky because of the
-"eventually" polling, this is the first improvement to make; until then,
-Level 1 covers determinism and Level 2 covers wiring.
+The environment variable `TIMESERIES_PRELOAD` loads recorded metrics into the
+timeseries store once, when `cardano-tracer` starts:
+
+```
+TIMESERIES_PRELOAD=/tmp/node-6h.cbor cardano-tracer --config tracer.yaml
+```
+
+- The file is a CBOR list of snapshots in the format of
+  `Cardano.Timeseries.Import.PlainCBOR`: a node name, a timestamp and a map
+  from metric names to values. Each snapshot is inserted with the label
+  `node_name`, and metric names are used as recorded, without the clean-up
+  that `sanitiseMetricName` applies to live metrics.
+- All timestamps are shifted by the same amount, so that the newest snapshot
+  lands at the current time and the spacing is kept. Queries over
+  `[now - X; now]` then see the recorded window.
+- It needs `hasTimeseries`; without it the variable is ignored. A file that
+  cannot be read or decoded stops `cardano-tracer`.
+- No recording is shipped in this repository; do not commit recorded data.
+
+Because the shifted timestamps depend on the start time, Level-2 tests that
+use a recording still assert *eventually*. A variant without the time shift
+would make them fully deterministic; until then, Level 1 covers determinism
+and Level 2 covers wiring.
 
 ## Summary
 
@@ -214,6 +250,6 @@ Level 1 covers determinism and Level 2 covers wiring.
 
 Level-1 properties for timeseries rules live in
 `Cardano.Tracer.Test.Alarms.TimeseriesTests` (they need no work directory).
-A timeseries smoke test can extend `test/alarms-smoke.sh`, or follow
+A timeseries smoke test can extend `test/alarms-smoke.hs`, or follow
 `Test.Logs`' `propRunInLogsStructure` pattern if it drives the test forwarder
 in-process.

@@ -51,7 +51,7 @@ covers most of it:
 | History API | implemented; requests can filter by `source`, `ruleId` and `minSeverity`, not by `scope` or `labels` |
 | Alarm store | in memory: lost on restart; retention by age and count |
 | Trace severity rules | implemented |
-| Timeseries rules | implemented, including `for`, `repeatEvery` and optional state persistence; no node scope, no limits on query time, result size or concurrency, missing data not traced |
+| Timeseries rules | implemented, including `for`, `repeatEvery`, optional state persistence and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`, default 10 s); no node scope, no limits on result size or concurrency, missing data not traced |
 | Consumers | `log`, `webhook` and `pagerduty` ([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)); retries are unbounded, queues are in memory, delivery failures go to standard error only |
 | Security | token files, deny by default, source from the credential, body size limit; no rate limits, no limits on labels or JSON depth, no administrator role; plain HTTP unless `epForceSSL` is set |
 | Observability | traces for accepted, duplicate, rejected and dispatched alarms, history reads and evaluation failures; no metrics |
@@ -110,7 +110,7 @@ event is:
 ```json
 {
   "schemaVersion": 1,
-  "eventId": "0198b80a-cad7-7b2d-95cb-37ee0dd3ee81",
+  "eventId": "1752410096123-17",
   "sourceEventId": "hermod-mainnet-42-1731529958123",
   "raisedAt": "2026-07-13T12:34:56.123Z",
   "receivedAt": "2026-07-13T12:34:56.184Z",
@@ -204,7 +204,8 @@ alarm. When `repeatEvery` is configured, a still-true rule may publish reminders
 at that interval.
 
 Each output series must generate a distinct deterministic series key from its
-labels. The series key is included in `sourceEventId` and in the alarm labels.
+labels. The series key is included in `sourceEventId` and in `details.seriesKey`;
+the series' own labels are added to the alarm labels.
 Evaluation errors and missing data are traced as health information, not silently
 interpreted as alarms. A future rule option may explicitly define missing data as
 alarming.
@@ -213,9 +214,13 @@ The evaluator must put limits on query execution time, result cardinality, and
 concurrent evaluations so alarm rules cannot starve normal timeseries ingestion
 and queries.
 
-Today, evaluation errors are traced as `Tracer.AlarmTimeseriesEvalFailed`.
-Missing data is treated as false without a trace, and the evaluator has none of
-these limits yet: each rule runs in its own thread.
+Today, evaluation errors are traced as `Tracer.AlarmTimeseriesEvalFailed`, and
+so is a query that runs longer than `alcTimeseriesQueryTimeoutSecs` (default
+10 s), which is abandoned. Missing samples of a known metric are treated as
+false without a trace; a metric name the store has never received is an
+evaluation error (`Undefined name`).
+There is no limit on result cardinality or on concurrent evaluations: each rule
+runs in its own thread.
 
 ### Trace severity rules
 
@@ -266,6 +271,9 @@ Each configured consumer has:
 - a filter;
 - queue capacity, retry policy, and timeout; and
 - an enabled flag.
+
+Today the HTTP consumers have `queueCapacity` and `maxBackoffSecs`; retries do
+not stop, and there is no per-request timeout setting.
 
 Filters can select `source`, `ruleId`, minimum severity, scope fields, and labels.
 The first implementation should support conjunction only. More complex boolean
@@ -328,8 +336,9 @@ otherwise). Retention is configurable.
 
 ## Configuration sketch
 
-The configuration keys follow the style of the rest of the `cardano-tracer`
-configuration (prefixed field names such as `alEndpoint` and `pcTokenFile`).
+Objects that are decoded field by field use prefixed field names, in the style
+of the rest of the `cardano-tracer` configuration (`alEndpoint`, `pcTokenFile`);
+filters, consumers and rules use plain keys (`type`, `url`, `ruleId`).
 The [Alarms section of cardano-tracer.md](cardano-tracer.md#alarms) is the
 reference for every key and its default. An example in YAML:
 
@@ -507,7 +516,8 @@ The status of each item is given in brackets.
 
 - Add configuration and validation for timeseries rules. [done]
 - Implement edge/`for` state and persistence. [done]
-- Add evaluator safety limits and metrics. [open]
+- Add evaluator safety limits and metrics. [query timeout done; result size,
+  concurrency and metrics open]
 
 ### Phase 3: production consumers
 
