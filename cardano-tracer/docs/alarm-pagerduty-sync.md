@@ -159,7 +159,7 @@ Example for a timeseries alarm:
 {
   "routing_key": "<from routingKeyFile>",
   "event_action": "trigger",
-  "dedup_key": "timeseries/high-ping-latency//node=relay-1,team=node-operations",
+  "dedup_key": "timeseries/high-ping-latency//node_name=relay-1,team=node-operations",
   "client": "cardano-tracer",
   "payload": {
     "summary": "Average node ping latency is above 500 ms",
@@ -170,10 +170,10 @@ Example for a timeseries alarm:
     "class": "high-ping-latency",
     "custom_details": {
       "eventId": "1796038200000-17",
-      "sourceEventId": "ts:high-ping-latency:node=relay-1:1796042096000",
+      "sourceEventId": "ts:high-ping-latency:node_name=relay-1:1796042096000",
       "receivedAt": "2026-11-30T12:34:56Z",
       "scope": {},
-      "labels": { "node": "relay-1", "team": "node-operations" }
+      "labels": { "node_name": "relay-1", "team": "node-operations" }
     }
   }
 }
@@ -205,7 +205,7 @@ This works for every producer without producer-specific code:
 Examples:
 
 ```text
-timeseries/high-ping-latency//node=relay-1,team=node-operations
+timeseries/high-ping-latency//node_name=relay-1,team=node-operations
 trace/error-traces/nodeId=relay-1/namespace=Net.Mux.Remote,team=node-operations
 hermod-recon/chain-growth-42//
 ```
@@ -279,12 +279,14 @@ existing generators `genEvent` and `genSeverity`:
 - `payload.summary` has at most 1024 characters, `dedup_key` at most 255;
 - `dedup_key` does not change when only `eventId`, `sourceEventId` or
   `raisedAt` change;
-- `dedup_key` differs when `ruleId`, `scope.nodeId` or a label differs;
+- `dedup_key` differs when `ruleId` or a label value differs;
 - `classify` maps `202` to delivered, `400` to permanent, and `429` and `503`
   to transient;
-- a `pagerduty` consumer entry parses; `routingKeyFile` is required; the
-  `ToJSON` output contains the file path but not the key. The test writes the
-  key file with `withTokenFile`.
+- a minimal `pagerduty` consumer entry parses with its defaults,
+  `routingKeyFile` is required, and a full entry round-trips through `ToJSON`;
+- an empty routing-key file stops the consumer from starting (the key file is
+  written with `withTokenFile`);
+- two consumers of different types with the same name are rejected.
 
 ### Fake Events API
 
@@ -320,17 +322,33 @@ This one is manual. It never runs in CI.
 
    Expect `202` and an incident. Close it again by sending
    `"event_action": "resolve"` with the same `dedup_key`.
-3. Run `test/alarms-smoke.sh` with `PAGERDUTY_ROUTING_KEY_FILE` set. In that
-   case the script adds a `pagerduty` consumer and submits the same alarm twice
-   through ingress, with different `sourceEventId` values. At the end it
-   resolves the alert with a `resolve` event for the expected `dedup_key`, so no
-   incident stays open. When the variable is not set, the script behaves as
-   today.
+3. Start `cardano-tracer` with the configuration from step 1 of
+   [alarm-system-howto.md](alarm-system-howto.md), with this consumer added
+   to `alConsumers`:
+
+   ```yaml
+   - type: pagerduty
+     name: pd
+     routingKeyFile: /path/to/the/key/file
+   ```
+
+   Post the same alarm twice through ingress, as in step 3 of the quick
+   start, with two different `sourceEventId` values. Both alarms share the
+   `dedup_key` `hermod-recon/chain-growth-42//`. Standard error must show no
+   `pagerduty [pd]` retry or drop lines.
 4. In PagerDuty, expect:
    - one incident;
    - two triggers in its alert log;
-   - one notification;
-   - the incident resolved after the script finishes.
+   - one notification.
+5. Resolve the incident, so that none stays open:
+
+   ```sh
+   curl -X POST https://events.pagerduty.com/v2/enqueue \
+     -H 'Content-Type: application/json' \
+     -d '{"routing_key": "'"$(cat "$PAGERDUTY_ROUTING_KEY_FILE")"'",
+          "event_action": "resolve",
+          "dedup_key": "hermod-recon/chain-growth-42//"}'
+   ```
 
 ## Implementation
 
@@ -342,7 +360,10 @@ This one is manual. It never runs in CI.
 | `Cardano.Tracer.Handlers.Alarms.Auth` | export `readTokenFile` |
 | `test/Cardano/Tracer/Test/Alarms/Tests.hs` | group `pagerduty`: the unit tests above |
 | `test/Cardano/Tracer/Test/Alarms/PagerDutyTests.hs` (new) | the fake Events API tests |
-| `test/alarms-smoke.sh` | the optional PagerDuty step; `PAGERDUTY_URL` overrides the endpoint |
+
+The shell smoke test first carried an optional PagerDuty step. It was dropped
+when the smoke test was rewritten in Haskell (`test/alarms-smoke.hs`); the live
+check above is manual instead.
 
 Size: the existing library modules grow by about 75 lines, most of it the shared
 HTTP worker in `Consumers`; the new module has 100 lines; the tests add about
@@ -366,4 +387,4 @@ suite gained `http-types`, `wai` and `warp`, which the library already uses.
 1. Should an `includeDetails` option allow sending `details` to PagerDuty, for
    teams that accept sending the evidence?
 2. Timeseries alarms have an empty `scope`, so `payload.source` falls back to
-   `timeseries`. Should a configured label, such as `node`, be used instead?
+   `timeseries`. Should a configured label, such as `node_name`, be used instead?

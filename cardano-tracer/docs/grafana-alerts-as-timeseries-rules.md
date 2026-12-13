@@ -235,13 +235,15 @@ against the fleet maximum. The language has no vector matching, but its
 functional extras can express the same idea:
 
 ```text
-let peak = to_scalar (max (cardano_node_metrics_blockNum_int)) in
-map (\x -> abs (peak - x) > 6) cardano_node_metrics_blockNum_int
+let peak = max (cardano_node_metrics_blockNum_int now) in
+map (\x -> abs (peak - x) > 6) (cardano_node_metrics_blockNum_int now)
 ```
 
-combined with the analogous slot-lag condition via `&&`. This is the one
-family where the translation needs prototyping against the real interpreter
-before committing to a rule.
+combined with the analogous slot-lag condition. The rule `block-slot-lag` in
+`Cardano.Tracer.Test.Alarms.TimeseriesTests` (from
+`bench/cardano-timeseries-io/examples/query1.txt`) joins a block-lag and a
+slot-lag condition this way and is tested against the real interpreter; it is
+the template for this family.
 
 **Elevated restarts (`cardano_node_elevated_restarts`).** Uses
 `time() - nodeStartTime` inside a subquery. `now` and timestamp arithmetic
@@ -283,16 +285,19 @@ fallback disappears.
   and the `for` window, evaluate at fixed timestamps, assert exactly one
   alarm. Three rules of this catalogue — `mempool-high`,
   `blockheight-unchanged`, and `high-ping-latency` — already have such
-  tests (`Cardano.Tracer.Test.Alarms.TimeseriesTests`), one alarming and
-  one quiet dataset each; they are the template for porting the rest.
+  tests (`Cardano.Tracer.Test.Alarms.TimeseriesTests`), with alarming and
+  quiet datasets; they are the template for porting the rest. The same
+  module tests three queries from `bench/cardano-timeseries-io/examples/`
+  (`kes-low`, `density-quantile`, `block-slot-lag`) with generated data for
+  several nodes.
 
 ## Status
 
 The Phase-2 timeseries rule evaluator from the concept doc is implemented
 (`Cardano.Tracer.Handlers.Alarms.TimeseriesRules`, driven by
 `runTimeseriesEvaluator`). The catalogue above is its acceptance suite —
-three rules are verified by the example tests; the queries of the remaining
-rules follow the same corrected conventions but should each get their
-Level-1 test before being relied on. The two families flagged above
-(divergence, `blockheight-metric-missing`) still need prototyping against
-the interpreter.
+three rules are verified by the example tests, and the divergence family by
+the `block-slot-lag` test; the queries of the remaining rules follow the same
+corrected conventions but should each get their Level-1 test before being
+relied on. `blockheight-metric-missing` still needs prototyping against the
+interpreter.
