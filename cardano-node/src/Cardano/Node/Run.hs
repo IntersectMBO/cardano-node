@@ -76,7 +76,7 @@ import           Ouroboros.Consensus.Node (SnapshotPolicyArgs (..),
                    NodeDatabasePaths (..), nonImmutableDbPath, RunNodeArgs (..), StdRunNodeArgs (..))
 import           Ouroboros.Consensus.Protocol.Praos.AgentClient (KESAgentClientTrace)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (GenTxId)
-import           Ouroboros.Consensus.Node (RunNodeArgs (..),
+import           Ouroboros.Consensus.Node (PreparationLeadSlots (..), RunNodeArgs (..),
                    SnapshotPolicyArgs (..), StdRunNodeArgs (..))
 import qualified Ouroboros.Consensus.Node as Node (NodeDatabasePaths (..), getChainDB, run)
 import           Ouroboros.Consensus.Node.Genesis
@@ -431,6 +431,8 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
           , rnTxSubmissionLogicVersion = ncTxSubmissionLogicVersion nc
           , rnTxSubmissionInitDelay = ncTxSubmissionInitDelay nc
           , rnFeatureFlags = mempty -- TODO(10.7) forward this to CLI options?
+            -- As cardano-config's PreparedForging defaults to, until it is read.
+          , rnPreparedForgingLeadSlots = OneSlotBefore
           }
 #ifdef UNIX
     -- initial `SIGHUP` handler, which rereads the topology file and the RPC config from the main configuration file
@@ -527,6 +529,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
             , srnSnapshotPolicyArgs           = snapshotPolicyArgs
             , srnQueryBatchSize               = queryBatchSize
             , srnLedgerDbBackendArgs          = selectorToArgs ldbBackend (nonImmutableDbPath dbPath)
+            , srnLeiosAnnouncementAgeLimits   = Nothing
             }
  where
   shelleyGenesisFile :: Api.ShelleyGenesisFile In
