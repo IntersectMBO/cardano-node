@@ -217,6 +217,7 @@ runAlarmsServer tracerEnv cfg registry = do
         }
     (True, Nothing) -> do
       traceWith (teTracer tracerEnv) TracerMissingCertificate { ttMissingCertificateEndpoint = endpoint }
+      traceWith (teTracer tracerEnv) TracerStartedAlarms { ttAlarmsEndpoint = endpoint }
       startPlain
     (True, Just cert) -> do
       traceWith (teTracer tracerEnv) TracerStartedAlarms { ttAlarmsEndpoint = endpoint }

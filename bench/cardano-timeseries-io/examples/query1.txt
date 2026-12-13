@@ -1,7 +1,7 @@
 let lagBlocks = 42 in
 let lagSeconds = 42 in
-let maxBlock = max ((blockMetric now) {"node_name" = "${node}"}) in
-let maxSlot = max ((slotMetric now) {"node_name" = "${node}"}) in
-let block = map (\x -> abs (maxBlock - x) > lagBlocks) ((blockMetric now) {"node_name" = "${node}"}) in
-let slot = map (\x -> abs (maxSlot - x) < lagSeconds) ((slotMetric now) {"node_name" = "${node}"}) in
+let maxBlock = max (blockNum_int now) in
+let maxSlot = max (slotNum_int now) in
+let block = map (\x -> abs (maxBlock - x) > lagBlocks) (blockNum_int now) in
+let slot = map (\x -> abs (maxSlot - x) < lagSeconds) (slotNum_int now) in
 filter (\x -> fst x && !(snd x)) (join block slot)
