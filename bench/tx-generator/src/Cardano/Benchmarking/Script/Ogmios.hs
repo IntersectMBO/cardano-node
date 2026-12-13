@@ -1,6 +1,7 @@
 {-# LANGUAGE NumericUnderscores #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 {-|
 Module      : Cardano.Benchmarking.Script.Ogmios
@@ -61,7 +62,7 @@ module Cardano.Benchmarking.Script.Ogmios
   , withOgmiosTransport
   ) where
 
-import           Cardano.Api (IsShelleyBasedEra, serialiseToRawBytes)
+import           Cardano.Api (IsShelleyBasedEra, serialiseToRawBytes, shelleyBasedEra, shelleyBasedEraConstraints)
 import           Cardano.Api.Experimental (SignedTx (..))
 
 import           Cardano.Benchmarking.Script.Submission (SubmitTransport (..))
@@ -234,7 +235,7 @@ mkSubmitRequest tx@(SignedTx _) reqId = object
   ]
  where
   cbor :: ByteString
-  cbor = serialiseToRawBytes tx
+  cbor = shelleyBasedEraConstraints (shelleyBasedEra @era) $ serialiseToRawBytes tx
 
 -- | Outcome of a single @submitTransaction@ call, as decoded from the
 -- JSON-RPC response.
