@@ -123,7 +123,7 @@ library
                       , cardano-config ^>= 2.2
                       , cardano-crypto-class
                       , cardano-data
-                      , cardano-diffusion ^>= 1.4
+                      , cardano-diffusion ^>= 2.0
                       , cardano-git-rev ^>= 0.2.2
                       , cardano-ledger-api
                       , cardano-ledger-core

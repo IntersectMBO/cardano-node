@@ -141,7 +141,7 @@ library
                       , cardano-ledger-dijkstra
                       , cardano-ledger-shelley
                       , cardano-prelude
-                      , cardano-protocol ^>= 0.2.0.2
+                      , cardano-protocol ^>= 0.3
                       , cardano-slotting >= 0.2
                       , cardano-rpc ^>= 11.6
                       , cborg ^>= 0.2.4
@@ -166,8 +166,8 @@ library
                       , nothunks
                       , optparse-applicative
                       , ouroboros-consensus:{ouroboros-consensus, lsm, cardano, diffusion, protocol, tracing} ^>= 5.5
-                      , ouroboros-network:{api, ouroboros-network, orphan-instances, framework, protocols, tracing} ^>= 2.1.1.0
-                      , cardano-diffusion:{api, cardano-diffusion, tracing, orphan-instances} ^>=1.4.1.0
+                      , ouroboros-network:{api, ouroboros-network, orphan-instances, framework, protocols, tracing} ^>= 3.0
+                      , cardano-diffusion:{api, cardano-diffusion, tracing, orphan-instances} ^>=2.0
                       , prettyprinter
                       , prettyprinter-ansi-terminal
                       , random

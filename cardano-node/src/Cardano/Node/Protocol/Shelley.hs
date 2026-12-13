@@ -284,6 +284,8 @@ mkPraosLeaderCredentials
           praosCanBeLeaderColdVerKey = coerceKeyRole vkey,
           praosCanBeLeaderSignKeyVRF = vrfKey
         },
+      -- No BLS keys, so the pool does not vote.
+      shelleyLeaderCredentialsBLSKeys = [],
       shelleyLeaderCredentialsLabel = "Shelley"
     }
 
