@@ -56,7 +56,7 @@ library
                       , cardano-ledger-dijkstra
                       , cardano-ledger-shelley
                       , cardano-node
-                      , cardano-diffusion:ping ^>= 1.4
+                      , cardano-diffusion:ping ^>= 2.0
                       , cardano-prelude
                       , cardano-tracer
                       , cardano-rpc
@@ -82,8 +82,8 @@ library
                       , network
                       , optparse-applicative-fork
                       , parsec
-                      , ouroboros-network:{api, framework, ouroboros-network, protocols} ^>= 2.1
-                      , cardano-diffusion:{api, cardano-diffusion} ^>= 1.4
+                      , ouroboros-network:{api, framework, ouroboros-network, protocols} ^>= 3.0
+                      , cardano-diffusion:{api, cardano-diffusion} ^>= 2.0
                       , prettyprinter
                       , process
                       , resourcet
