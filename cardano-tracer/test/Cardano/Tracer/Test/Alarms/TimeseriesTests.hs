@@ -2,12 +2,14 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Level-1 tests for timeseries alarm rules: samples inserted at fixed
--- timestamps, rules evaluated at fixed instants via
--- 'evaluateTimeseriesRules'. Each rule runs once with quiet data and
--- once with alarming data. Exercises query execution, sample decoding,
--- the per-series @for@ state machine, registry ingress, and history
--- readback.
+-- | Level-1 tests for timeseries alarm rules, in the sense of
+-- @cardano-tracer/docs/timeseries-alarm-testing.md@: samples inserted at
+-- fixed timestamps, rules evaluated at fixed instants via
+-- 'evaluateTimeseriesRules'. Each rule runs with quiet data and with
+-- alarming data, and a rule that fails to evaluate fails the test.
+-- Exercises query execution, sample decoding, the per-series @for@ state
+-- machine, registry ingress, the query timeout, the state file, and
+-- history readback.
 module Cardano.Tracer.Test.Alarms.TimeseriesTests
   ( tests
   ) where
@@ -23,11 +25,12 @@ import           Cardano.Tracer.MetaTrace (TraceBundle (..), TracerTrace (..), m
 
 import           Control.Concurrent.Async (forConcurrently_)
 import           Control.Exception (bracket)
-import           Control.Monad (when)
+import           Control.Monad (unless, when)
 import qualified Data.Aeson as Aeson
 import           Data.Foldable (for_)
 import           Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import qualified Data.Map.Strict as Map
+import           Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -40,7 +43,10 @@ import           System.IO (hClose, openTempFile)
 import           Test.Tasty
 import           Test.Tasty.QuickCheck hiding (labels)
 
--- Tests taken from cardano-node/bench/cardano-timeseries-io/examples/query*.txt.
+-- The first three rules come from the Grafana catalogue in
+-- @cardano-tracer/docs/grafana-alerts-as-timeseries-rules.md@; kes-low,
+-- density-quantile and block-slot-lag from
+-- @bench/cardano-timeseries-io/examples/query*.txt@.
 tests :: TestTree
 tests = testGroup "Test.Alarms.Timeseries"
   [ testGroup "mempool-high"
@@ -53,6 +59,7 @@ tests = testGroup "Test.Alarms.Timeseries"
       ]
   , testGroup "high-ping-latency"
       [ testProperty "latency spike shorter than for raises no alarm"   propPingQuiet
+      , testProperty "a dip below the threshold resets the for clock"   propPingDipResets
       , testProperty "sustained high latency raises exactly one alarm"  propPingAlarm
       ]
   , testGroup "state file"
@@ -68,7 +75,7 @@ tests = testGroup "Test.Alarms.Timeseries"
   -- remainingKESPeriods_int now <= 42
   , testGroup "kes-low (QuickCheck-generated multi-node scenarios)"
       [ testProperty "all nodes above threshold raises no alarm"        propKesQuiet
-      , testProperty "some node at or below threshold raises >=1 alarm" propKesAlarm
+      , testProperty "exactly the nodes at or below threshold alarm"    propKesAlarm
       ]
   -- 100 * quantile_by ("node_name") 0.2 (20 * density_real now) < 42
   , testGroup "density-quantile (SRE query11: 0.2-quantile by node_name)"
@@ -99,10 +106,14 @@ t0 = 1_700_000_000_000
 testSeries :: Set.Set (Text, Text)
 testSeries = Set.fromList [("node_name", "node-1")]
 
--- | sRetention is huge so the 2023-era sample timestamps stay inside the
---   pruner's window without wrapping the 'Word64' subtraction. Pruning
---   period must be 'Just' or the pruner parks on an MVar forever; the
---   RTS deadlock detector then kills it and rethrows into later tests.
+-- | The pruner compares against the real wall clock, so the retention
+--   window must be large enough that its cutoff (now - retention) stays
+--   below the fixed 2023-era sample timestamps, but small enough that the
+--   'Word64' subtraction cannot wrap. 10^12 ms (~32 years) satisfies both
+--   until about 2055. The pruning period must be 'Just': with 'Nothing'
+--   the pruner parks forever on an MVar, and once the abandoned handle
+--   becomes garbage the RTS deadlock detector kills it, rethrowing through
+--   'link' into whatever test runs later.
 testTimeseriesConfig :: TimeseriesConfig
 testTimeseriesConfig = TimeseriesConfig
   { retentionMillis     = 1_000_000_000_000
@@ -141,8 +152,33 @@ runScenario
   -> Word64                  -- ^ number of 30 s evaluation rounds
   -> IO [(AlarmCursor, AlarmEvent)]
 runScenario rule metric samples rounds = do
-  bundle <- mkTraceBundle (SeverityF (Just Warning))
-  runScenarioWith (assorted bundle) (mkAlarmsConfig rule) metric samples rounds
+  (tracer, evalFailures) <- capturingTracer
+  events <- runScenarioWith tracer (mkAlarmsConfig rule) metric samples rounds
+  failOnEvalFailures evalFailures
+  pure events
+
+-- | Several nodes, one sample each at 't0' + 1 s, one evaluation round.
+runNodesScenario
+  :: AlarmsTimeseriesRuleConfig
+  -> [(Text, [(Text, Double)])]   -- ^ (node_name, metric samples)
+  -> IO [(AlarmCursor, AlarmEvent)]
+runNodesScenario rule nodes = do
+  (tracer, evalFailures) <- capturingTracer
+  handle   <- Timeseries.create @(Tree Double) mempty (Just testTimeseriesConfig)
+  registry <- newAlarmRegistry tracer (mkAlarmsConfig rule)
+  for_ nodes \(nm, metrics) ->
+    Timeseries.insert handle (Set.singleton ("node_name", nm)) (t0 + 1_000) metrics
+  evaluateTimeseriesRules registry handle (roundTime 1)
+  failOnEvalFailures evalFailures
+  readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+
+-- | A query that fails to evaluate raises no alarm, so without this every
+--   "no alarm" property would pass for a broken query.
+failOnEvalFailures :: IO [Text] -> IO ()
+failOnEvalFailures evalFailures = do
+  failures <- evalFailures
+  unless (null failures) $
+    fail ("the rule failed to evaluate: " <> show failures)
 
 runScenarioWith
   :: Trace IO TracerTrace -> AlarmsConfig -> Text -> [(Word64, Double)] -> Word64
@@ -299,13 +335,23 @@ pingRule = AlarmsTimeseriesRuleConfig
 pingMetric :: Text
 pingMetric = "netdata_statsd_cardano_node_ping_latency_ms_gauge_value_average"
 
--- | A 10 min latency spike, then recovery. Too short for @for@=60 min,
---   so pending state resets without publishing.
+-- | A 10 min latency spike, then recovery. Too short for @for@=60 min.
 propPingQuiet :: Property
 propPingQuiet = once $ ioProperty do
   events <- runScenario pingRule pingMetric
               (samplesEvery30s 61 \i -> if i < 20 then 600 else 100)
               60
+  pure (expectNoAlarm events)
+
+-- | 40 min high, a 5 min dip, 40 min high again: 80 min above the
+--   threshold in total, but never 60 min in a row. The dip must reset the
+--   pending state; an evaluator that kept counting from the first spike
+--   would publish around round 121.
+propPingDipResets :: Property
+propPingDipResets = once $ ioProperty do
+  events <- runScenario pingRule pingMetric
+              (samplesEvery30s 171 \i -> if i < 80 || i >= 90 then 600 else 100)
+              170
   pure (expectNoAlarm events)
 
 -- | Latency sits at 800 ms for 62 min; @for@=3600s fires at round 121.
@@ -478,20 +524,14 @@ genKesAlarm = do
     , ksNodeValues = zip (map nodeNameAt [0 .. n - 1]) (map fromIntegral values)
     }
  where
+  -- The threshold itself is drawn often: @<=@ must include it.
   genValue threshold triggerIx ix
-    | ix == triggerIx = choose (0, threshold)
+    | ix == triggerIx = frequency [(1, pure threshold), (3, choose (0, threshold))]
     | otherwise       = choose (0, threshold + 10_000)
 
--- | Multi-node 'runScenario': one sample per node, one evaluation round.
 runKesScenario :: KesScenario -> IO [(AlarmCursor, AlarmEvent)]
-runKesScenario (KesScenario threshold nodeVals) = do
-  bundle   <- mkTraceBundle (SeverityF (Just Warning))
-  handle   <- Timeseries.create @(Tree Double) (timeseries bundle) (Just testTimeseriesConfig)
-  registry <- newAlarmRegistry (assorted bundle) (mkAlarmsConfig (kesRuleWith threshold))
-  for_ nodeVals \(nm, v) ->
-    Timeseries.insert handle (Set.singleton ("node_name", nm)) (t0 + 1_000) [(kesMetric, v)]
-  evaluateTimeseriesRules registry handle (roundTime 1)
-  readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+runKesScenario (KesScenario threshold nodeVals) =
+  runNodesScenario (kesRuleWith threshold) [ (nm, [(kesMetric, v)]) | (nm, v) <- nodeVals ]
 
 propKesQuiet :: Property
 propKesQuiet = forAll genKesQuiet \scenario -> ioProperty do
@@ -500,12 +540,19 @@ propKesQuiet = forAll genKesQuiet \scenario -> ioProperty do
     ("scenario: " <> show scenario <> "\nunexpected alarms: " <> show (map snd events))
     (length events === 0)
 
+-- | Exactly the nodes at or below the threshold raise an alarm, one each.
 propKesAlarm :: Property
-propKesAlarm = forAll genKesAlarm \scenario -> ioProperty do
+propKesAlarm = forAll genKesAlarm \scenario@(KesScenario threshold nodeVals) -> ioProperty do
   events <- runKesScenario scenario
+  let expected = Set.fromList [ nm | (nm, v) <- nodeVals, v <= fromIntegral threshold ]
   pure $ counterexample
-    ("scenario: " <> show scenario <> "\nexpected >= 1 alarm; got: " <> show events)
-    (property (not (null events)))
+    ("scenario: " <> show scenario <> "\nalarms: " <> show (map snd events))
+    (alarmedNodes events === expected .&&. length events === Set.size expected)
+
+-- | The @node_name@ labels of the raised alarms.
+alarmedNodes :: [(AlarmCursor, AlarmEvent)] -> Set.Set Text
+alarmedNodes events =
+  Set.fromList (mapMaybe (Map.lookup "node_name" . labels . snd) events)
 
 --------------------------------------------------------------------------------
 -- density-quantile: quantile grouped by a per-node label (SRE query11).
@@ -549,15 +596,9 @@ genDensityAlarm = do
   pure (DensityScenario vs)
 
 runDensityScenario :: DensityScenario -> IO [(AlarmCursor, AlarmEvent)]
-runDensityScenario (DensityScenario vs) = do
-  bundle   <- mkTraceBundle (SeverityF (Just Warning))
-  handle   <- Timeseries.create @(Tree Double) (timeseries bundle) (Just testTimeseriesConfig)
-  registry <- newAlarmRegistry (assorted bundle) (mkAlarmsConfig densityRule)
-  for_ (zip [0 ..] vs) \(i, v) ->
-    Timeseries.insert handle (Set.singleton ("node_name", nodeNameAt i))
-      (t0 + 1_000) [(densityMetric, v)]
-  evaluateTimeseriesRules registry handle (roundTime 1)
-  readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+runDensityScenario (DensityScenario vs) =
+  runNodesScenario densityRule
+    [ (nodeNameAt i, [(densityMetric, v)]) | (i, v) <- zip [0 ..] vs ]
 
 propDensityQuiet :: Property
 propDensityQuiet = forAll genDensityQuiet \scenario -> ioProperty do
@@ -579,8 +620,9 @@ propDensityAlarm = forAll genDensityAlarm \(DensityScenario vs) -> ioProperty do
 -- A node is flagged when its blockNum lags the cross-node max by > 42
 -- AND its slotNum also lags by >= 42 — i.e. the "fresh slot" excuse
 -- does NOT hold. Generators: pin a leader at node 0 so the max is
--- known; quiet draws every other node within 40 on both metrics; alarm
--- plants a single trigger at node 1 that is >42 behind on both.
+-- known; quiet draws every other node within 40 on both metrics, or far
+-- behind on blocks only (the excuse holds); alarm plants a single
+-- trigger at node 1 that is >42 behind on blocks and >=42 on slots.
 --------------------------------------------------------------------------------
 
 blockSlotLagRule :: AlarmsTimeseriesRuleConfig
@@ -617,7 +659,8 @@ genLagQuiet = do
   quietNode leaderBlk leaderSlot 0 =
     pure (nodeNameAt 0, fromIntegral leaderBlk, fromIntegral leaderSlot)
   quietNode leaderBlk leaderSlot i = do
-    b <- choose (leaderBlk  - 40, leaderBlk)
+    b <- frequency [ (2, choose (leaderBlk - 40, leaderBlk))
+                   , (1, choose (leaderBlk - 200, leaderBlk - 43)) ]  -- behind on blocks only
     s <- choose (leaderSlot - 40, leaderSlot)
     pure (nodeNameAt i, fromIntegral b, fromIntegral s)
 
@@ -627,7 +670,7 @@ genLagAlarm = do
   leaderBlk  <- choose (10_000, 100_000) :: Gen Int
   leaderSlot <- choose (50_000, 500_000) :: Gen Int
   blkLag     <- choose (43, 200)
-  slotLag    <- choose (43, 200)
+  slotLag    <- frequency [(1, pure 42), (3, choose (43, 200))]  -- 42 is the >= boundary
   nodes      <- traverse (alarmNode leaderBlk leaderSlot blkLag slotLag) [0 .. n - 1]
   pure (LagScenario nodes)
  where
@@ -645,15 +688,9 @@ genLagAlarm = do
     pure (nodeNameAt i, fromIntegral b, fromIntegral s)
 
 runLagScenario :: LagScenario -> IO [(AlarmCursor, AlarmEvent)]
-runLagScenario (LagScenario nodes) = do
-  bundle   <- mkTraceBundle (SeverityF (Just Warning))
-  handle   <- Timeseries.create @(Tree Double) (timeseries bundle) (Just testTimeseriesConfig)
-  registry <- newAlarmRegistry (assorted bundle) (mkAlarmsConfig blockSlotLagRule)
-  for_ nodes \(nm, b, s) ->
-    Timeseries.insert handle (Set.singleton ("node_name", nm)) (t0 + 1_000)
-      [("blockNum_int", b), ("slotNum_int", s)]
-  evaluateTimeseriesRules registry handle (roundTime 1)
-  readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+runLagScenario (LagScenario nodes) =
+  runNodesScenario blockSlotLagRule
+    [ (nm, [("blockNum_int", b), ("slotNum_int", s)]) | (nm, b, s) <- nodes ]
 
 propLagQuiet :: Property
 propLagQuiet = forAll genLagQuiet \scenario -> ioProperty do
@@ -666,5 +703,5 @@ propLagAlarm :: Property
 propLagAlarm = forAll genLagAlarm \scenario -> ioProperty do
   events <- runLagScenario scenario
   pure $ counterexample
-    ("scenario: " <> show scenario <> "\nexpected exactly one alarm; got: " <> show events)
-    (length events === 1)
+    ("scenario: " <> show scenario <> "\nexpected exactly one alarm, for node-1; got: " <> show events)
+    (length events === 1 .&&. alarmedNodes events === Set.singleton (nodeNameAt 1))
