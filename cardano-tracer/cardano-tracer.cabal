@@ -419,6 +419,7 @@ test-suite cardano-tracer-alarms-smoke
                       , filepath
                       , http-client
                       , http-types
+                      , network
                       , process
                       , temporary
 
