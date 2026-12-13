@@ -128,6 +128,7 @@ library
                       , cborg ^>= 0.2.4
                       , containers
                       , contra-tracer
+                      , deepseq
                       , directory
                       , ekg-core
                       , ekg-forward >= 1.3

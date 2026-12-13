@@ -8,7 +8,7 @@
 -- "Cardano.Tracer.Handlers.Alarms.Types"\/"...Store", this module never
 -- imports "Cardano.Tracer.Environment".
 module Cardano.Tracer.Handlers.Alarms.Registry
-  ( AlarmRegistry
+  ( AlarmRegistry (arTimeseriesQueryTimeoutMicros)
   , newAlarmRegistry
   , acceptEvent
   , rejectEvent
@@ -40,16 +40,18 @@ import           Cardano.Tracer.MetaTrace (TracerTrace (..), Trace, traceWith)
 import           Control.Concurrent (threadDelay)
 import           Control.Concurrent.Async (async, link)
 import           Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import           Control.DeepSeq (force)
 import           Control.Exception (SomeAsyncException, SomeException, catch, displayException,
-                   fromException, throwIO)
+                   evaluate, fromException, throwIO)
 import           Control.Monad (forever)
 import           Data.Foldable (for_)
 import           Data.Maybe (fromMaybe, isJust, mapMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
 import           Data.Time.Clock (UTCTime, getCurrentTime)
-import           Data.Word (Word64)
 import           Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import           Data.Word (Word64)
+import           System.Timeout (timeout)
 
 data AlarmRegistry = AlarmRegistry
   { arStore                        :: !AlarmStoreHandle
@@ -58,10 +60,11 @@ data AlarmRegistry = AlarmRegistry
   , arTimeseriesRules              :: ![TimeseriesAlarmRule]
   , arTimeseriesStatePath          :: !(Maybe FilePath)
   , arTimeseriesQueryTimeoutMicros :: !Int
-    -- ^ Hard cap (microseconds) on a single timeseries query evaluation.
-    --   A query that overruns is cancelled; the rule's series state is
-    --   left untouched so the next tick retries. Doc § Producers —
-    --   Timeseries rules ("limits on query execution time").
+    -- ^ Hard cap (microseconds) on one timeseries query, including the
+    --   evaluation of its lazy result (see 'evaluateTimeseriesRule'). A
+    --   query that overruns is abandoned and traced as an evaluation
+    --   failure; the rule's series state is left untouched, so the next
+    --   tick tries again.
   , arStateLock                    :: !(MVar ())
     -- ^ Serialises 'saveTimeseriesState': every rule's thread saves the
     --   state of all rules, through the same temporary file.
@@ -178,7 +181,8 @@ evaluatorLoop registry tsHandle rule = forever $ do
 -- | Evaluate one rule at an explicit timestamp: run its query against
 --   the store, decode the samples, advance the per-series state
 --   machines, and push any resulting alarms through 'acceptEvent'.
---   Query and shape failures, exceptions, and a state file that cannot be
+--   A query that runs longer than 'arTimeseriesQueryTimeoutMicros', query
+--   and shape failures, exceptions, and a state file that cannot be
 --   written are traced as evaluation failures, never published as alarms
 --   and never thrown: the evaluator thread is 'link'ed to the main thread,
 --   so an escaping exception would stop @cardano-tracer@. The evaluation
@@ -188,11 +192,19 @@ evaluatorLoop registry tsHandle rule = forever $ do
 evaluateTimeseriesRule :: AlarmRegistry -> TimeseriesHandle -> UTCTime -> TimeseriesAlarmRule -> IO ()
 evaluateTimeseriesRule registry tsHandle now rule =
   traceFailures failed "evaluation failed: " do
-    result <- execute tsHandle (round (utcTimeToPOSIXSeconds now * 1000)) (tarQuery rule)
-    case result of
-      Left err ->
+    -- 'execute' evaluates the query to weak head normal form (its package
+    -- is compiled with Strict). The result is forced fully inside the
+    -- timeout as well, so no part of the query's work can run on after
+    -- the timeout has returned.
+    outcome <- timeout (arTimeseriesQueryTimeoutMicros registry) $
+      execute tsHandle (round (utcTimeToPOSIXSeconds now * 1000)) (tarQuery rule)
+        >>= traverse (evaluate . force)
+    case outcome of
+      Nothing ->
+        failed ("query timed out after " <> timeoutSecs <> " s")
+      Just (Left err) ->
         failed (asText err)
-      Right val -> case decodeSamples val of
+      Just (Right val) -> case decodeSamples val of
         Nothing -> failed "unexpected value shape from query"
         Just samples -> do
           reqs <- evaluateOnce rule now samples
@@ -208,6 +220,10 @@ evaluateTimeseriesRule registry tsHandle now rule =
       { ttAlarmTimeseriesEvalFailedRule   = unRuleId (tarRuleId rule)
       , ttAlarmTimeseriesEvalFailedReason = reason
       }
+
+  timeoutSecs :: Text
+  timeoutSecs = Text.pack . show $
+    (fromIntegral (arTimeseriesQueryTimeoutMicros registry) / 1_000_000 :: Double)
 
 -- | Run an action, and report a synchronous exception through the given
 --   function, prefixed with a context, instead of letting it escape.
