@@ -34,4 +34,10 @@ jobs:
             extra-substituters = https://cache.iog.io/
             extra-trusted-public-keys = cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA=
 
+      # herald diffs against origin/HEAD, which checkout points at master.
+      - name: Compare against the pull request's base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git remote set-head origin "$BASE_REF"
+
       - uses: input-output-hk/cardano-dev/actions/herald-validate@9106b37910e40be00cda65051922d6ef939fa67a # herald-validate-0.0.1.1
