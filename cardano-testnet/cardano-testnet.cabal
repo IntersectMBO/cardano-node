@@ -157,7 +157,7 @@ executable cardano-testnet
 
   main-is:              cardano-testnet.hs
 
-  build-depends:        cardano-crypto-class ^>=2.6
+  build-depends:        cardano-crypto-class ^>=2.7
                       , cardano-cli
                       , cardano-testnet
                       , optparse-applicative-fork
