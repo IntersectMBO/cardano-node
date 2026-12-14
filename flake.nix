@@ -269,9 +269,6 @@
             inherit (project) benchmarks;
           });
 
-      # The parameterisable workbench.
-      inherit (pkgs) workbench;
-
       packages =
         exes
         // {
@@ -500,9 +497,9 @@
         pkgs = import nixpkgs {
           inherit config system overlays;
         };
-        inherit (mkFlakeAttrs pkgs) environments packages checks apps project ciJobs devShells workbench;
+        inherit (mkFlakeAttrs pkgs) environments packages checks apps project ciJobs devShells;
       in {
-        inherit environments checks project ciJobs devShells workbench;
+        inherit environments checks project ciJobs devShells;
 
         legacyPackages =
           pkgs
