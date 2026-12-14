@@ -70,12 +70,15 @@ import           Cardano.Slotting.Slot (EpochNo (..), SlotNo (..))
 import           Cardano.Rpc.Server.Config (RpcConfigF (..), RpcEndpoint (..),
                    RpcTlsFiles (..))
 import           Data.Functor.Identity (runIdentity)
+import           Data.Maybe (fromMaybe)
 import           Data.Monoid (Last (..))
 import           Data.Time.Clock (secondsToDiffTime)
 import           Ouroboros.Consensus.Node (NodeDatabasePaths (..))
 import           Ouroboros.Consensus.Node.Genesis (GenesisConfigFlags (..),
                    defaultGenesisConfigFlags)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ByteSize32 (..))
+import           Ouroboros.Consensus.Leios.AdaptiveEndorsements (LeiosAdaptiveEbConfig (..),
+                   defaultLeiosAdaptiveEbConfig)
 import           Ouroboros.Consensus.Mempool (MempoolCapacityBytesOverride (..))
 import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Client.Announcements.Validation
                    (LeiosAnnouncementAgeLimits, mkLeiosAnnouncementAgeLimits)
@@ -119,6 +122,8 @@ cardanoConfigToPartialNodeConfiguration cfg =
       , pncMempoolTimeoutCapacity = Last (Just (runIdentity (Cfg.mempoolTimeoutCapacity mempCfg)))
       , pncPreparedForging =
           Last (Just (runIdentity (Cfg.preparedForging (Cfg.consensusConfiguration cfg))))
+      , pncLeiosAdaptiveEndorsements =
+          Last (fromCfgAdaptiveEndorsements <$> strictMaybeToMaybe (Cfg.leiosAdaptiveEndorsements leiosCfg))
       , pncLeiosAnnouncementAgeLimits =
           Last (strictMaybeToMaybe (Cfg.leiosAnnouncementAgeLimits leiosCfg) >>= fromCfgAnnouncementAgeLimits)
       , pncMinBigLedgerPeersForTrustedState =
@@ -234,6 +239,19 @@ cardanoConfigToPartialNodeConfiguration cfg =
     ledgerDbCfg = runIdentity (Cfg.ledgerDbConfiguration storeCfg)
     consensusModeVal = runIdentity (Cfg.getConsensusConfiguration (Cfg.consensusConfiguration cfg))
     leiosCfg = Cfg.leiosConfiguration cfg
+
+    -- A factor the configuration leaves out keeps the consensus default.
+    fromCfgAdaptiveEndorsements :: Cfg.LeiosAdaptiveEndorsements -> Maybe LeiosAdaptiveEbConfig
+    fromCfgAdaptiveEndorsements a
+      | Cfg.adaptiveEndorsementsEnabled a =
+          Just MkLeiosAdaptiveEbConfig
+            { aebDecrease = orDefault aebDecrease (Cfg.adaptiveEndorsementsDecrease a)
+            , aebIncrease = orDefault aebIncrease (Cfg.adaptiveEndorsementsIncrease a)
+            , aebMinScale = orDefault aebMinScale (Cfg.adaptiveEndorsementsMinScale a)
+            }
+      | otherwise = Nothing
+     where
+      orDefault field = fromMaybe (field defaultLeiosAdaptiveEbConfig) . strictMaybeToMaybe
 
     -- cardano-config rejects the limits consensus does, so none is dropped here.
     fromCfgAnnouncementAgeLimits :: Cfg.LeiosAnnouncementAgeLimits -> Maybe LeiosAnnouncementAgeLimits
