@@ -455,13 +455,11 @@ nodeProtocolConfigurationFromCardanoConfig cfg =
 
 -- | Node 'NodeConfiguration' fields the adapter does not yet populate from
 -- @cardano-config@ (they keep the node defaults, so they show up as divergences
--- against POM). Closing these is the remaining work before POM can be dropped.
+-- against POM).
 adapterGaps :: [String]
 adapterGaps =
   [ "ncProtocolConfig: Byron PBFT signature threshold and supported-protocol-version"
       <> " — the PBftSignatureThreshold and LastKnownBlockVersion-* keys are deliberately"
       <> " not modelled by cardano-config (they now come from consensus defaults), so"
       <> " Nothing and a fixed 1/0/0 are used here"
-  , "ncPerasEnabled: cardano-config does not model PerasEnabled yet, so the node"
-      <> " default (False) is used here"
   ]

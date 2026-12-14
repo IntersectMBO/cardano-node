@@ -145,7 +145,7 @@ testPartialYamlConfig =
     , pncStartAsNonProducingNode = Last $ Just False
     , pncDiffusionMode = Last Nothing
     , pncExperimentalProtocolsEnabled = Last Nothing
-    , pncPerasEnabled = Last $ Just True
+    , pncPerasEnabled = mempty
     , pncMaxConcurrencyBulkSync = Last Nothing
     , pncMaxConcurrencyDeadline = Last Nothing
     , pncTraceForwardSocket = Last Nothing
@@ -258,7 +258,7 @@ eExpectedConfig = do
     , ncProtocolConfig = testNodeProtocolConfiguration
     , ncDiffusionMode = InitiatorAndResponderDiffusionMode
     , ncExperimentalProtocolsEnabled = True
-    , ncPerasEnabled = True
+    , ncPerasEnabled = False
     , ncEgressPollInterval = 0
     -- The block-fetch concurrency defaults, which the node now states rather
     -- than leaving to consensus; neither test layer sets them.
