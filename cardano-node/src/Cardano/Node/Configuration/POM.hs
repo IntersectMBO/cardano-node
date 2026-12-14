@@ -44,6 +44,8 @@ import           Cardano.Node.Types
 import           Cardano.Rpc.Server.Config (PartialRpcConfig, RpcConfig, RpcConfigF (..),
                    RpcEndpoint (..), RpcTlsFiles (..), defaultRpcListenAddress, makeRpcConfig)
 import           Ouroboros.Consensus.Ledger.SupportsMempool
+import           Ouroboros.Consensus.Leios.AdaptiveEndorsements (LeiosAdaptiveEbConfig (..),
+                   defaultLeiosAdaptiveEbConfig)
 import           Ouroboros.Consensus.Mempool (MempoolCapacityBytesOverride (..))
 import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Client.Announcements.Validation
                    (LeiosAnnouncementAgeLimits, mkLeiosAnnouncementAgeLimits)
@@ -67,7 +69,7 @@ import           Ouroboros.Network.TxSubmission.Inbound.V2.Types (TxSubmissionIn
                    TxSubmissionLogicVersion (..), defaultTxSubmissionInitDelay)
 
 import           Control.Concurrent (getNumCapabilities)
-import           Control.Monad (filterM, unless, void, when)
+import           Control.Monad (filterM, join, unless, void, when)
 import           Data.Aeson
 import qualified Data.Aeson.Types as Aeson
 import           Data.Hashable (Hashable)
@@ -187,6 +189,10 @@ data NodeConfiguration
          -- the one it leads.
        , ncPreparedForging :: !Bool
 
+         -- | How the endorser blocks the node forges follow missed quorums;
+         -- 'Nothing' forges them at the capacity the protocol allows.
+       , ncLeiosAdaptiveEndorsements :: !(Maybe LeiosAdaptiveEbConfig)
+
          -- | How old a Leios announcement the node relays and accepts;
          -- 'Nothing' keeps the consensus defaults.
        , ncLeiosAnnouncementAgeLimits :: !(Maybe LeiosAnnouncementAgeLimits)
@@ -302,6 +308,7 @@ data PartialNodeConfiguration
        , pncMempoolTimeoutCapacity :: !(Last DiffTime)
 
        , pncPreparedForging :: !(Last Bool)
+       , pncLeiosAdaptiveEndorsements :: !(Last (Maybe LeiosAdaptiveEbConfig))
        , pncLeiosAnnouncementAgeLimits :: !(Last LeiosAnnouncementAgeLimits)
 
          -- AcceptedConnectionsLimit
@@ -442,6 +449,8 @@ instance FromJSON PartialNodeConfiguration where
       pncMempoolTimeoutCapacity <- Last <$> v .:? "MempoolTimeoutCapacity"
 
       pncPreparedForging <- Last <$> v .:? "PreparedForging"
+      pncLeiosAdaptiveEndorsements <-
+        Last <$> (traverse parseLeiosAdaptiveEndorsements =<< v .:? "LeiosAdaptiveEndorsements")
       pncLeiosAnnouncementAgeLimits <-
         Last <$> (traverse parseLeiosAnnouncementAgeLimits =<< v .:? "LeiosAnnouncementAgeLimits")
 
@@ -492,6 +501,7 @@ instance FromJSON PartialNodeConfiguration where
            , pncMempoolTimeoutHard
            , pncMempoolTimeoutCapacity
            , pncPreparedForging
+           , pncLeiosAdaptiveEndorsements
            , pncLeiosAnnouncementAgeLimits
            , pncEgressPollInterval
            , pncEgressBudgetMbps
@@ -866,6 +876,7 @@ defaultPartialNodeConfiguration =
     , pncMempoolTimeoutCapacity   = mempty
       -- As cardano-config's PreparedForging defaults to.
     , pncPreparedForging          = Last (Just True)
+    , pncLeiosAdaptiveEndorsements = mempty
     , pncLeiosAnnouncementAgeLimits = mempty
 
     -- these targets are set properly in makeNodeConfiguration below
@@ -1105,6 +1116,7 @@ makeNodeConfiguration pnc = do
              , ncMempoolTimeoutHard
              , ncMempoolTimeoutCapacity
              , ncPreparedForging
+             , ncLeiosAdaptiveEndorsements = join $ getLast $ pncLeiosAdaptiveEndorsements pnc
              , ncLeiosAnnouncementAgeLimits = getLast $ pncLeiosAnnouncementAgeLimits pnc
              , ncEgressPollInterval
              , ncEgressBudgetMbps
@@ -1162,6 +1174,19 @@ parseNodeConfigurationFP (Just (ConfigYamlFilePath fp)) = do
     nc <- decodeFileThrow fp
     -- Make all the files be relative to the location of the config file.
     pure $ adjustFilePaths (takeDirectory fp </>) nc
+
+-- | As cardano-config's @LeiosAdaptiveEndorsements@: stating the object turns
+-- the scaling on unless @Enabled@ is false, and a factor left out keeps the
+-- consensus default.
+parseLeiosAdaptiveEndorsements :: Value -> Aeson.Parser (Maybe LeiosAdaptiveEbConfig)
+parseLeiosAdaptiveEndorsements = withObject "LeiosAdaptiveEndorsements" $ \o -> do
+  enabled <- o .:? "Enabled" .!= True
+  config <-
+    MkLeiosAdaptiveEbConfig
+      <$> o .:? "Decrease" .!= aebDecrease defaultLeiosAdaptiveEbConfig
+      <*> o .:? "Increase" .!= aebIncrease defaultLeiosAdaptiveEbConfig
+      <*> o .:? "MinScale" .!= aebMinScale defaultLeiosAdaptiveEbConfig
+  pure $ if enabled then Just config else Nothing
 
 -- | As cardano-config's @LeiosAnnouncementAgeLimits@, in seconds.
 parseLeiosAnnouncementAgeLimits :: Value -> Aeson.Parser LeiosAnnouncementAgeLimits
