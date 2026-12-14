@@ -123,21 +123,6 @@ if impl(ghc >= 9.14)
     -- time < 1.15
     , ekg-wai:time
     , serialise:time
-    -- io-classes: io-sim requires ^>=1.11 while cardano-node and
-    -- ouroboros-network cap at ^>=1.8 || ^>=1.9. On 9.14 every older io-sim is
-    -- excluded by base < 4.22, so the solver is forced to io-classes 1.11 and
-    -- all of these bounds have to give way together.
-    , blockio:io-classes
-    , cardano-diffusion:io-classes
-    , cardano-node:io-classes
-    , cardano-node-chairman:io-classes
-    , fs-api:io-classes
-    , fs-sim:io-classes
-    , kes-agent:io-classes
-    , lsm-tree:io-classes
-    , network-mux:io-classes
-    , ouroboros-consensus:io-classes
-    , ouroboros-network:io-classes
     -- Other
     , cborg-json:aeson
     , kes-agent:aeson
