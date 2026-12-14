@@ -77,6 +77,8 @@ import           Ouroboros.Consensus.Node.Genesis (GenesisConfigFlags (..),
                    defaultGenesisConfigFlags)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ByteSize32 (..))
 import           Ouroboros.Consensus.Mempool (MempoolCapacityBytesOverride (..))
+import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Client.Announcements.Validation
+                   (LeiosAnnouncementAgeLimits, mkLeiosAnnouncementAgeLimits)
 import           Ouroboros.Consensus.Storage.LedgerDB.Args (QueryBatchSize (..))
 import           Ouroboros.Consensus.Storage.LedgerDB.Snapshots
                    (NumOfDiskSnapshots (..), SnapshotDelayRange (..),
@@ -115,6 +117,10 @@ cardanoConfigToPartialNodeConfiguration cfg =
       , pncMempoolTimeoutSoft = Last (Just (runIdentity (Cfg.mempoolTimeoutSoft mempCfg)))
       , pncMempoolTimeoutHard = Last (Just (runIdentity (Cfg.mempoolTimeoutHard mempCfg)))
       , pncMempoolTimeoutCapacity = Last (Just (runIdentity (Cfg.mempoolTimeoutCapacity mempCfg)))
+      , pncPreparedForging =
+          Last (Just (runIdentity (Cfg.preparedForging (Cfg.consensusConfiguration cfg))))
+      , pncLeiosAnnouncementAgeLimits =
+          Last (strictMaybeToMaybe (Cfg.leiosAnnouncementAgeLimits leiosCfg) >>= fromCfgAnnouncementAgeLimits)
       , pncMinBigLedgerPeersForTrustedState =
           Last (Just (NumberOfBigLedgerPeers (runIdentity (Cfg.minBigLedgerPeersForTrustedState netCfg))))
       , -- The deadline targets have no always-applied default (the two shipped
@@ -226,6 +232,15 @@ cardanoConfigToPartialNodeConfiguration cfg =
     lcc = Cfg.localConnectionsConfig cfg
     ledgerDbCfg = runIdentity (Cfg.ledgerDbConfiguration storeCfg)
     consensusModeVal = runIdentity (Cfg.getConsensusConfiguration (Cfg.consensusConfiguration cfg))
+    leiosCfg = Cfg.leiosConfiguration cfg
+
+    -- cardano-config rejects the limits consensus does, so none is dropped here.
+    fromCfgAnnouncementAgeLimits :: Cfg.LeiosAnnouncementAgeLimits -> Maybe LeiosAnnouncementAgeLimits
+    fromCfgAnnouncementAgeLimits l =
+      either (const Nothing) Just $
+        mkLeiosAnnouncementAgeLimits
+          (realToFrac (Cfg.announcementAgeSend l))
+          (realToFrac (Cfg.announcementAgeReceive l))
 
     fromCfgConsensusMode :: Cfg.ConsensusMode -> ConsensusMode
     fromCfgConsensusMode Cfg.PraosMode = PraosMode

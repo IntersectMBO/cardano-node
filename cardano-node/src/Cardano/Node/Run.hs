@@ -435,7 +435,10 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
               if ncPerasEnabled nc
                 then Set.singleton PerasFlag
                 else Set.empty
-          , rnPreparedForgingLeadSlots = OneSlotBefore -- Defaults until it is read from config.
+          , rnPreparedForgingLeadSlots =
+              if ncPreparedForging nc
+                then OneSlotBefore
+                else NoPreparation
           }
 #ifdef UNIX
     -- initial `SIGHUP` handler, which rereads the topology file and the RPC config from the main configuration file
@@ -532,7 +535,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
             , srnSnapshotPolicyArgs           = snapshotPolicyArgs
             , srnQueryBatchSize               = queryBatchSize
             , srnLedgerDbBackendArgs          = selectorToArgs ldbBackend (nonImmutableDbPath dbPath)
-            , srnLeiosAnnouncementAgeLimits   = Nothing
+            , srnLeiosAnnouncementAgeLimits   = ncLeiosAnnouncementAgeLimits nc
             }
  where
   shelleyGenesisFile :: Api.ShelleyGenesisFile In
