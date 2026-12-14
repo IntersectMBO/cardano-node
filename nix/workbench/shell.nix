@@ -5,6 +5,9 @@
 ##
 , setLocale, haveGlibcLocales
 ##
+## The workbench's curated dependency list ("./default.nix"). Every cardano
+## executable below is named out of it.
+, dependencies
 , workbench-runner
 , workbenchDevMode ? false
 ##
@@ -123,16 +126,15 @@ project.shellFor {
   # Include the packages or the tools to build them (see `lib-cabal.sh`).
   (if !workbench-runner.useCabalRun
    then
-     (with project.exes; [
-       # A `notGitRev` version, faster to enter a workbench after a new commit.
-       cardano-node
-       cardano-profile
-       cardano-topology
-       cardano-tracer
-       locli
-       # A `notGitRev` version, faster to enter a workbench after a new commit.
-       tx-generator
-     ])
+     # The versions without the git commit patched in ("./dependencies.nix"),
+     # so a new commit does not rebuild the shell.
+     [ dependencies.runtime.cardano.cardano-node.package
+       dependencies.build.cardano-profile.package
+       dependencies.build.cardano-topology.package
+       dependencies.runtime.cardano.cardano-tracer.package
+       dependencies.runtime.cardano.locli.package
+       dependencies.runtime.cardano.tx-generator.package
+     ]
    else
      (with pkgs; [
        pkgs.cabal-install
@@ -141,11 +143,9 @@ project.shellFor {
        pkgs.cabal-plan
      ])
   )
-  ++ (with project.hsPkgs; [
-      # A `notGitRev` version, faster to enter a workbench after a new commit.
-      cardano-cli.components.exes.cardano-cli
-      ouroboros-consensus.components.exes.db-analyser
-     ])
+  ++ [ dependencies.runtime.cardano.cardano-cli.package
+       dependencies.runtime.cardano.db-analyser.package
+     ]
   ++ (with workbench-runner; [
        workbench-interactive-start
        workbench-interactive-stop
