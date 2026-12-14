@@ -34,8 +34,8 @@ let
             { inherit pkgs lib profiledBuild profilingType; })
     profiling project;
 
-  ## The workbench, built on that project. Not `pkgs.workbench`, which is
-  ## built on the plain one: a profiled shell wants profiled executables.
+  ## The workbench, built on that project and not on the plain one: a
+  ## profiled shell wants profiled executables.
   workbench = import ./nix/workbench { inherit pkgs; haskellProject = project; };
 
   ## This shell's run. The runner materialises the profile and the backend

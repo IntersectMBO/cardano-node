@@ -17,9 +17,6 @@ in with final;
 {
   inherit (cardanoNodeProject.args) compiler-nix-name;
 
-  # To make it a flake output so it's available as input to external flakes.
-  inherit workbench;
-
   # A workbench runner with default parameters from customConfig.
   # Used in flake.nix for "workbench-ci-test" flake output package for CI.
   workbench-runner =
