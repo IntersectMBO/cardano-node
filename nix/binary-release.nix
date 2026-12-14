@@ -106,7 +106,7 @@ let
 in pkgs.runCommand name {
     nativeBuildInputs = with pkgs.pkgsBuildBuild; [
       haskellBuildUtils bintools jq nix zip
-    ];
+    ] ++ lib.optional (platform == "macos") darwin.signingUtils;
   } ''
   mkdir -p $out release/{bin,share}
   cd release
@@ -124,14 +124,25 @@ in pkgs.runCommand name {
     (lib.concatStringsSep "\n")
   ]}
 
-  ${lib.optionalString (platform == "macos") (lib.concatMapStrings (exe: ''
-    rewrite-libs bin ${exe}/bin/*
-  '') exes)}
+  ${lib.optionalString (platform == "macos") ''
+    ${lib.concatMapStrings (exe: ''
+      rewrite-libs bin ${exe}/bin/*
+    '') exes}
+    # Rewriting Mach-O load commands invalidates the ad-hoc signatures.
+    for file in bin/*; do
+      signIfRequired "$file"
+    done
+  ''}
 
   ${if (platform == "win")
     then "zip -r $out/${name}.zip ."
     else "tar -czf $out/${name}.tar.gz ."
   }
+  ${lib.optionalString (platform == "macos") ''
+    mkdir ../unpacked
+    tar -xzf "$out/${name}.tar.gz" -C ../unpacked ./bin
+    ../unpacked/bin/cardano-node --version
+  ''}
   dist_file=$(ls $out)
   mkdir -p $out/nix-support
   echo "file binary-dist $out/$dist_file" > $out/nix-support/hydra-build-products
