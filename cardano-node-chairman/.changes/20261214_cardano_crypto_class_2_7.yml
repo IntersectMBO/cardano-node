@@ -1,0 +1,4 @@
+pr: 6805
+kind:
+  - maintenance
+description: Build against cardano-crypto-class 2.7.
