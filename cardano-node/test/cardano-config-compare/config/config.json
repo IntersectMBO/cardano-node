@@ -13,7 +13,7 @@
   "ConwayGenesisFile": "conway-genesis.json",
   "ConwayGenesisHash": "e4cbda3b0a0db8ea984330d0951d280ca490540c97cc6407ecd1011b174d983d",
   "DijkstraGenesisFile": "dijkstra-genesis.json",
-  "DijkstraGenesisHash": "d939e640f5aece1b33b15345b7ae095aa2d8f93f703292e8ec1564c6b02d5f30",
+  "DijkstraGenesisHash": "6a27eb3af11b47db47618d2dea1a88fb527f98109090c99dd123200c15e07a1f",
   "EnableP2P": false,
   "LastKnownBlockVersion-Alt": 0,
   "LastKnownBlockVersion-Major": 3,
