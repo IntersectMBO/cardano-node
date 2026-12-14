@@ -8,6 +8,7 @@
 ## The workbench's curated dependency list ("./default.nix"). Every cardano
 ## executable below is named out of it.
 , dependencies
+, workbench # The derivation.
 , workbench-runner
 , workbenchDevMode ? false
 ##
@@ -163,6 +164,6 @@ project.shellFor {
        pkgs.haskellPackages.eventlog2html
      ]
   # Include the workbench as a derivation or use the sources directly ?
-  ++ lib.optionals (!workbenchDevMode) [ workbench.workbench ]
+  ++ lib.optionals (!workbenchDevMode) [ workbench ]
   ;
 }

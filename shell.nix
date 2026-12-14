@@ -79,7 +79,7 @@ let
       import ./nix/workbench/shell.nix
         { inherit pkgs lib haskellLib project;
           inherit setLocale haveGlibcLocales;
-          inherit (workbench) dependencies;
+          inherit (workbench) dependencies workbench;
           inherit workbenchDevMode;
           inherit withHoogle;
           workbench-runner = wbRunner;
@@ -107,7 +107,7 @@ let
           import ./nix/workbench/shell.nix
             { inherit pkgs lib haskellLib project;
               inherit setLocale haveGlibcLocales;
-              inherit (workbench) dependencies;
+              inherit (workbench) dependencies workbench;
               inherit workbench-runner workbenchDevMode;
               inherit withHoogle;
             };
