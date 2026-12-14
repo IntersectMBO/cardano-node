@@ -455,7 +455,6 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
       -- Leios is not traced yet, but for voting.
       , Consensus.leiosFetchClientTracer = nullTracer
       , Consensus.leiosFetchServerTracer = nullTracer
-      , Consensus.leiosNotifyClientTracer = nullTracer
       , Consensus.leiosDbTracer = nullTracer
       , Consensus.leiosVoteStateTracer = nullTracer
       , Consensus.leiosVotingTracer = mkTracer $
