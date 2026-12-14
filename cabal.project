@@ -157,8 +157,8 @@ if impl(ghc >= 9.14)
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: d384e04830107522cb76b8d76f2aeb3a41e46b1c
-  --sha256: sha256-JVmdbm6rDXARcz6bb8dJS5fSnf2acuPuN4UfoK9g1QQ=
+  tag: f6bffb1ba7b5a86740f6acc19b229f741118a139
+  --sha256: sha256-69eGAKoFO/nCJdcp8KOzg2KQpz2yuI7N3PBK4M1tF2s=
   subdir:
     cardano-api
     cardano-rpc
@@ -166,24 +166,24 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: 7248347201ce02a5176c3e2a44503f579ea8b549
-  --sha256: sha256-25dFsDP2Ey2F6NvOGXNVYMAd34CSegEQFhLE08EQrH8=
+  tag: bac74c2ec82991902903799a3afb0de753b96eac
+  --sha256: sha256-DHR/AQk5QogSQh60LZR1LDy9cIgHSxP8wzaaWBjzX60=
   subdir:
     cardano-cli
 
--- ouroboros-consensus main with ouroboros-network 3.0.0.0 and the Leios queries
--- on NodeToClientV_24, and what it pins itself.
+-- ouroboros-consensus #2588: the proven Leios keys, on #2581, and the
+-- cardano-ledger it pins (#6226), with cardano-base master.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 1cebe7197e7ad2b13ecd2a9df953d902d25db211
-  --sha256: sha256-V/Lk27RG6NdP0noaDy/7KH7Hn26tsr7ucS+T22WJzvU=
+  tag: eac72853730ec42099d4712dc0bc5d5eff9fcc23
+  --sha256: sha256-H1uTwnJq4/NwAS+ttw2GaTJ3BFPGj6SJXomxgK3Z5x8=
 
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
-  tag: b79f9b26fecc4866084921acf0b86cadca3ccc43
-  --sha256: sha256-BoA1uNgrobBBACs72lsz9CtD47C1kKtTorsVzaWUntc=
+  tag: ed210768ede6fe807a3f0338b6c223ae9f44029a
+  --sha256: sha256-1Vg2HATbgEp2PUktnfXuQD09vdhFu0YBlxg3eVy2plo=
   subdir:
     libs/cardano-data
     libs/cardano-ledger-api
@@ -213,11 +213,30 @@ source-repository-package
   tag: e50871837e949b37084e930c9bf48213765263ad
   --sha256: sha256-ecSbL1XgfXY8ew9dnVimUwRjPEEaiYAJ3sblPWqly4I=
 
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-base
+  tag: 0e09588551fc519720cba17d1016c2f25666aff6
+  --sha256: sha256-TA3c9D4YPWzNE7HF/xNe7o2nEk7V5mo2jS5tdVo/iV4=
+  subdir:
+    cardano-crypto-class
+    cardano-crypto-leios
+
+-- cardano-keys release-node-11.3, which builds against cardano-crypto-class 2.7.
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-keys
+  tag: d51b14a7b796972382b0705a13a10c536049f924
+  --sha256: sha256-rwH4hr5LOgLTYlj8cUULhRaltd2FA5sajtv7qRFxVtw=
+  subdir: cardano-keys
+
 -- ouroboros-consensus still carries version 5.0.
 allow-older: *:ouroboros-consensus
 
 -- As ouroboros-consensus does.
 allow-newer:
+    , cardano-config:cardano-crypto-class
+    , kes-agent:cardano-crypto-class
     , cardano-keys:cardano-ledger-core
     , cardano-keys:cardano-ledger-shelley
     , cardano-keys:cardano-protocol
