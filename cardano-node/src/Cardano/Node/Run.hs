@@ -431,8 +431,8 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
           , rnTxSubmissionLogicVersion = ncTxSubmissionLogicVersion nc
           , rnTxSubmissionInitDelay = ncTxSubmissionInitDelay nc
           , rnFeatureFlags = mempty -- TODO(10.7) forward this to CLI options?
-            -- As cardano-config's PreparedForging defaults to, until it is read.
-          , rnPreparedForgingLeadSlots = OneSlotBefore
+          , rnPreparedForgingLeadSlots =
+              if ncPreparedForging nc then OneSlotBefore else NoPreparation
           }
 #ifdef UNIX
     -- initial `SIGHUP` handler, which rereads the topology file and the RPC config from the main configuration file
@@ -529,7 +529,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
             , srnSnapshotPolicyArgs           = snapshotPolicyArgs
             , srnQueryBatchSize               = queryBatchSize
             , srnLedgerDbBackendArgs          = selectorToArgs ldbBackend (nonImmutableDbPath dbPath)
-            , srnLeiosAnnouncementAgeLimits   = Nothing
+            , srnLeiosAnnouncementAgeLimits   = ncLeiosAnnouncementAgeLimits nc
             }
  where
   shelleyGenesisFile :: Api.ShelleyGenesisFile In
