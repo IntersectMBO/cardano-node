@@ -26,7 +26,6 @@ let
   inherit (pkgs) customConfig;
   inherit (customConfig) withHoogle localCluster;
   inherit (localCluster) profileName eraName workbenchDevMode workbenchStartArgs;
-  inherit (pkgs.haskell-nix) haskellLib;
 
   ## The profiling options this shell was asked for, and the haskell.nix
   ## project they select.
@@ -74,16 +73,35 @@ let
 
   haveGlibcLocales = pkgs.glibcLocales != null && stdenv.hostPlatform.libc == "glibc";
 
+  ## The workbench shell: this project's haskell.nix shell, plus the hook and
+  ## the packages the workbench has for this run.
   workbench-shell =
-    with customConfig.localCluster;
-      import ./nix/workbench/shell.nix
-        { inherit pkgs lib haskellLib project;
-          inherit setLocale haveGlibcLocales;
-          inherit (workbench) dependencies workbench;
-          inherit workbenchDevMode;
-          inherit withHoogle;
-          workbench-runner = wbRunner;
-        };
+    let wbShell = workbench.shell
+          { runner = wbRunner; inherit workbenchDevMode; };
+    in project.shellFor {
+      name = "workbench-shell";
+
+      shellHook = wbShell.shellHook + setLocale;
+
+      inherit withHoogle;
+
+      # The workbench shell uses cabalWrapped, which removes the `source-repository-package` stanzas
+      # from `cabal.project`. The idea is to use prebuilt ones provided by haskell.nix. However,
+      # haskell.nix is clever enough to not include `source-repository-package`s in the shell
+      # package db, because it knows that cabal will rebuild them. So you just end up with nothing!
+      # We can work around this by overriding haskell.nix's selection of which packages the shell
+      # is prepared for, so that it *doesn't* include the `source-repository-package` ones
+      # (the default is *local* packages which includes them, we select *project* pacakges which doesn't)
+      packages = ps: builtins.attrValues (pkgs.haskell-nix.haskellLib.selectProjectPackages ps);
+
+      tools = {
+      };
+
+      nativeBuildInputs =
+        wbShell.nativeBuildInputs
+        ++ lib.optional haveGlibcLocales pkgs.glibcLocales
+      ;
+    };
 
   devops =
     let profileName = "devops";
@@ -104,13 +122,8 @@ let
             inherit workbenchStartArgs cardano-node-rev;
           };
         devopsShell =
-          import ./nix/workbench/shell.nix
-            { inherit pkgs lib haskellLib project;
-              inherit setLocale haveGlibcLocales;
-              inherit (workbench) dependencies workbench;
-              inherit workbench-runner workbenchDevMode;
-              inherit withHoogle;
-            };
+          workbench.shell
+            { runner = workbench-runner; inherit workbenchDevMode; };
     in project.shellFor {
     name = "devops-shell";
 
