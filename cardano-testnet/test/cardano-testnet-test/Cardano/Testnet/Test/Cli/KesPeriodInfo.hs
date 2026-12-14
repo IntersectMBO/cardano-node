@@ -98,7 +98,7 @@ hprop_kes_period_info = integrationRetryWorkspace 2 "kes-period-info" $ \tempAbs
       termEpoch = EpochNo 3
   epochStateView <- getEpochStateView configurationFile node1SocketPath
   keyDeposit <- getKeyDeposit epochStateView ceo
-  (stakePoolId, KeyPair{signingKey=File stakePoolColdSigningKey, verificationKey=File stakePoolColdVKey}, _)
+  (stakePoolId, KeyPair{signingKey=File stakePoolColdSigningKey, verificationKey=File stakePoolColdVKey}, KeyPair{signingKey=File testSpoVrfSKey})
     <- registerSingleSpo era 1 tempAbsPath
          configurationFile
          node1SocketPath
@@ -230,13 +230,9 @@ hprop_kes_period_info = integrationRetryWorkspace 2 "kes-period-info" $ \tempAbs
                    ]
   H.lbsWriteFile topologyFile $ Aeson.encode topology
 
-  let testSpoVrfVKey = work </> "vrf.vkey"
-      testSpoVrfSKey = work </> "vrf.skey"
-      testSpoKesVKey = work </> "kes.vkey"
+  let testSpoKesVKey = work </> "kes.vkey"
       testSpoKesSKey = work </> "kes.skey"
 
-  cliNodeKeyGenVrf
-    $ KeyPair (File testSpoVrfVKey) (File testSpoVrfSKey)
   cliNodeKeyGenKes
     $ KeyPair (File testSpoKesVKey) (File testSpoKesSKey)
   let testSpoOperationalCertFp = testSpoDir </> "node-operational.cert"
