@@ -88,6 +88,8 @@ compareConfigurations pom adapted =
       , cmp "MempoolTimeoutSoft" ncMempoolTimeoutSoft
       , cmp "MempoolTimeoutHard" ncMempoolTimeoutHard
       , cmp "MempoolTimeoutCapacity" ncMempoolTimeoutCapacity
+      , cmp "PreparedForging" ncPreparedForging
+      , cmp "LeiosAnnouncementAgeLimits" ncLeiosAnnouncementAgeLimits
       , cmp "AcceptedConnectionsLimit" ncAcceptedConnectionsLimit
       , cmp "DeadlineTargetOfRootPeers" ncDeadlineTargetOfRootPeers
       , cmp "DeadlineTargetOfKnownPeers" ncDeadlineTargetOfKnownPeers
