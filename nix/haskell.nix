@@ -161,6 +161,17 @@ let
             packages.cardano-diffusion.components.library.doHaddock = false;
             packages.plutus-ledger-api.components.library.doHaddock = false;
           })
+          # GHC 9.10+ exports foldl' from Prelude. The redundant import fails
+          # -Werror for both Windows targets and their native build tools.
+          # Remove when the consensus pin includes the upstream fix.
+          ({ config, lib, ... }: lib.mkIf (lib.versionAtLeast config.compiler.version "9.10") {
+            packages.ouroboros-consensus = { config, ... }: lib.mkIf config.package.isLocal {
+              components.library.postPatch = ''
+                substituteInPlace ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Leios/Types.hs \
+                  --replace-fail "import Data.Foldable (foldl', toList)" "import Data.Foldable (toList)"
+              '';
+            };
+          })
           ({ lib, pkgs, ...}: lib.mkIf (pkgs.stdenv.hostPlatform.isWindows) {
             packages.basement.configureFlags = [ "--hsc2hs-option=--cflag=-Wno-int-conversion" ];
             # This fix seems fairly fishy; but somehow it's required to make this work :confused_parrot:
