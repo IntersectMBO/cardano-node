@@ -23,6 +23,8 @@
 ## The workbench derivation, the curated dependency list, and the haskell.nix
 ## project (./default.nix). The first two reach the services; the third is
 ## read for one thing only, `baseNodeConfig`'s logging defaults.
+## The list is the one ./default.nix chose for this backend. Every service
+## gets it unchanged.
 , workbench
 , dependencies
 , haskellProject
@@ -48,40 +50,11 @@ let
     let
       profileValue = __fromJSON (__readFile profileJsonPath);
       nodeSpecs = __fromJSON (__readFile nodeSpecsJsonPath);
-      ## The dependency list. The choice is made only once here and every
-      ## service gets the same value.
-      workbenchDependencies =
-        # Not derived, when using "cabal mode" (`--cabal`) which components are
-        # supported by lives only in the bash code logic of "lib-cabal.sh".
-        if !backend.useCabalRun
-        then dependencies
-        else
-          { runtime =
-              { pkgs = dependencies.runtime.pkgs;
-                ## Bare names, so lib-cabal.sh's shell functions get the call: an
-                ## absolute path would walk straight past them. Hence `dir` empty.
-                ## And no `package`: shipping the derivation would make profile data
-                ## build the executables `--cabal` avoids. Only `exe` is read here.
-                cardano =
-                  # Override what we know `lib-cabal.sh` supports.
-                  dependencies.runtime.cardano
-                  //
-                  { cardano-node   = { dir = ""; exe = "cardano-node"; };
-                    cardano-tracer = { dir = ""; exe = "cardano-tracer"; };
-                    tx-generator   = { dir = ""; exe = "tx-generator"; };
-                    locli          = { dir = ""; exe = "locli"; };
-                  }
-                ;
-              }
-            ;
-            build = dependencies.build;
-          }
-      ;
       inherit
         (import
           ./service/nodes.nix
           { inherit pkgs;
-            inherit workbenchDependencies;
+            workbenchDependencies = dependencies;
             inherit workbench;
             inherit backend eraName nodeSpecs; profile = profileValue;
             inherit (backend) profiling;
@@ -106,7 +79,7 @@ let
         (import
           ./service/generator.nix
           { inherit pkgs;
-            inherit workbenchDependencies;
+            workbenchDependencies = dependencies;
             inherit backend eraName nodeSpecs; profile = profileValue;
             inherit node-services;
           }
@@ -120,7 +93,7 @@ let
             ''
             ${import ./workload/${name}.nix
               { inherit pkgs;
-                inherit workbenchDependencies;
+                workbenchDependencies = dependencies;
                 inherit nodeSpecs workload; profile = profileValue;
               }
             }
@@ -134,7 +107,7 @@ let
         (import
           ./service/tracer.nix
           { inherit pkgs;
-            inherit workbenchDependencies;
+            workbenchDependencies = dependencies;
             inherit backend nodeSpecs; profile = profileValue;
           }
         )
@@ -144,7 +117,7 @@ let
         (import
           ./service/healthcheck.nix
           { inherit pkgs;
-            inherit workbenchDependencies;
+            workbenchDependencies = dependencies;
             inherit backend nodeSpecs; profile = profileValue;
           }
         )
