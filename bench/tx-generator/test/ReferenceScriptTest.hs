@@ -40,8 +40,7 @@ import           Cardano.Benchmarking.Script.Types (Action (..), Generator (..),
 import           Cardano.Benchmarking.Wallet (buildAndStore, initWallet, newCyclingDestination, payTo,
                    walletPreview)
 import           Cardano.Ledger.Api qualified as LA
-import           Cardano.Ledger.Alonzo.Plutus.Context (EraPlutusContext (ContextError))
-import           Cardano.Ledger.Alonzo.Plutus.TxInfo (AlonzoContextError)
+import           Cardano.Ledger.Alonzo.Plutus.Context (EraPlutusContext)
 import           Cardano.Ledger.Alonzo.UTxO (AlonzoEraUTxO, AlonzoScriptsNeeded)
 import           Cardano.Ledger.BaseTypes (unboundRational)
 import           Cardano.Ledger.BaseTypes.NonZero (unNonZero)
@@ -277,7 +276,6 @@ scriptsSucceed :: forall era. ()
   => AlonzoEraUTxO era
   => LA.AlonzoEraTx era
   => EraPlutusContext era
-  => L.Inject (AlonzoContextError era) (ContextError era)
   => ScriptsNeeded era ~ AlonzoScriptsNeeded era
   => L.PParams era -> L.Tx L.TopTx era -> L.UTxO era -> ExecutionUnits -> Assertion
 scriptsSucceed pparams ledgerTx utxo (ExecutionUnits steps memory) = do
