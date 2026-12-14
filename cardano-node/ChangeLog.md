@@ -1,12 +1,22 @@
 # Changelog for cardano-node
 
-## Next version
+## 11.2.4 -- 2026-12-08
 
+- Update bounds: ouroboros-network-2.1, ouroboros-consensus-5.5,
+  cardano-diffusion-1.4
+- New `Net.Mux.Counters` tracer. Every mux counts how it fails: SDU timeouts,
+  ingress overruns, protocol errors, read and write errors, peers closing the
+  connection, and mini-protocols dying with an exception. The node traces
+  these counts, node-to-node as `Net.Mux.Counters.Remote` and node-to-client as
+  `Net.Mux.Counters.Local`, and exposes them as metrics, at the default
+  interval.
 - The ledger metrics tracer no longer fails a regular shutdown. Its thread now
   runs in the consensus resource registry, which stops it before the ChainDB is
   closed. Before, a sample taken while the ChainDB was closing raised
   `ClosedDBError`, and the node exited with status 1.
   ([#6781](https://github.com/IntersectMBO/cardano-node/issues/6781))
+- The protocol version the node advertises in block headers is bumped from 11.5
+  to 11.6.
 
 ## 11.2.3 -- 2026-11-18
 
