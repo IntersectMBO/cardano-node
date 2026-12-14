@@ -152,14 +152,14 @@ if impl(ghc >= 9.14)
 -- Do NOT add more source-repository-package stanzas here unless they are strictly
 -- temporary! Please read the section in CONTRIBUTING about updating dependencies.
 
--- leios-main: the w50 Leios integration of the upstream leios-main branches.
+-- leios-main-compat: the w50 Leios integration, which still syncs the Leios testnet.
 
--- cardano-api and cardano-cli leios-main.
+-- cardano-api and cardano-cli leios-main-compat.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: bfe9334e64edb958ec159221f1f77f5d27bffe55
-  --sha256: sha256-iBsfRqlyGk7NSY/ohAFy+RUNQbT3JG45t/mgXoUhiwE=
+  tag: e2379c5abe325dc463fd8b8f706003b40c229eb8
+  --sha256: sha256-SvAetBxNEqlM7YcWjEOlIo6V6B/P9oCUjfg6nXTP+m8=
   subdir:
     cardano-api
     cardano-rpc
@@ -167,24 +167,24 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: 82bc39189869cdf7589463b2253ccb9c35235528
-  --sha256: sha256-0IrnEGivGCGWIuP36qPDRzm28hLb84QRWAIbbv4R47Q=
+  tag: bf1bd079f2f02f66b8fc16816414382f6b38c4ce
+  --sha256: sha256-gA0q6EvhSofiJV3FuXEqkmFzKTxIVwPU/ZPnXBLFM3c=
   subdir:
     cardano-cli
 
--- ouroboros-consensus leios-main.
+-- ouroboros-consensus leios-main-compat.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 76285a8fcb74762a9723c504ada367d473ae9262
-  --sha256: sha256-DGnB6p4Lf1HRvma4FmNDWNxUjZT3gWBAmyZgHxq2utk=
+  tag: e77b540d075d2876ab73eabf35e51c44f4f221b6
+  --sha256: sha256-+uWT5KL+3R7hh1lXfb+n9JK60Yra4bXovu0glYJpuHI=
 
--- cardano-ledger leios-main: master with #6226.
+-- cardano-ledger leios-main-compat: master with #6226 and without #6326.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
-  tag: 5c12db1f993fff4c4428924b4d90fbe8b722ad38
-  --sha256: sha256-a3JiXrbWpjYy5Hoj1c58zlFx5knxYfhNfImjhKn34Qs=
+  tag: df9c580532e62a0a5dc819656586865c7c55819f
+  --sha256: sha256-fCm3hwylX6fM24qHnK0eXrbiy9aotXDkY4vOZaEtzFU=
   subdir:
     libs/cardano-data
     libs/cardano-ledger-api
@@ -218,7 +218,7 @@ source-repository-package
     cardano-crypto-class
     cardano-crypto-leios
 
--- cardano-keys leios-main: release-node-11.3.
+-- cardano-keys release-node-11.3.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-keys
@@ -226,15 +226,15 @@ source-repository-package
   --sha256: sha256-rwH4hr5LOgLTYlj8cUULhRaltd2FA5sajtv7qRFxVtw=
   subdir: cardano-keys
 
--- cardano-config leios-main: main with release-node-11.3, #48 and #50.
+-- cardano-config leios-main-compat: main with release-node-11.3, #48 and #50.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-config
   tag: 7b62f49b2def9b9f9feb88cfe3aa2d5826833302
   --sha256: sha256-3mfBUAWXMC+Fzf4aeogTsU0EwcmOSY01ah+cIjaAYTY=
 
--- ouroboros-network leios-main: main with the egress scheduler (#5473) and the
--- progress driver of the Leios fetch policy (#5477).
+-- ouroboros-network leios-main-compat: main with the egress scheduler (#5473)
+-- and the progress driver of the Leios fetch policy (#5477).
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-network
