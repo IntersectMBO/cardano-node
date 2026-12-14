@@ -128,7 +128,7 @@ library
                       , bytestring
                       , cardano-api ^>= 11.13
                       , cardano-config ^>= 2.2.3
-                      , cardano-crypto-class ^>=2.6
+                      , cardano-crypto-class ^>=2.7
                       , cardano-crypto-wrapper
                       , cardano-git-rev ^>=0.2.2
                       , cardano-ledger-alonzo
