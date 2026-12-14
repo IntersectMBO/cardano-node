@@ -1,27 +1,25 @@
+## Step 5: the shell parts. What a development shell needs to work with one
+## run: the hook that sets it up, and the packages to put on its PATH.
+## This is not a shell. The caller builds the shell, on its own project, and
+## adds these two values to it ("../../shell.nix" does, twice).
+## "./default.nix" names this as its step 5.
 { pkgs
-, lib
-, haskellLib
-, project
-##
-, setLocale, haveGlibcLocales
-##
-## The workbench's curated dependency list ("./default.nix"). Every cardano
-## executable below is named out of it.
+## The workbench derivation and the curated dependency list ("./default.nix").
+## Every cardano executable below is named out of the list.
+, workbench
 , dependencies
-, workbench # The derivation.
-, workbench-runner
+## The run these parts are for ("./backend/runner.nix").
+, runner
+## Use the workbench sources of the checkout, and not the derivation.
 , workbenchDevMode ? false
-##
-, withHoogle ? true
 }:
 
-with lib;
+with pkgs.lib;
 
-project.shellFor {
-  name = "workbench-shell";
+{
 
   shellHook =
-    let inherit (workbench-runner) profiling useCabalRun;
+    let inherit (runner) profiling useCabalRun;
     in
     ''
     while test $# -gt 0
@@ -29,7 +27,7 @@ project.shellFor {
 
     . nix/workbench/lib.sh
 
-    ${workbench-runner.workbench-envars}
+    ${runner.workbench-envars}
 
     progress "profile name"            $WB_SHELL_PROFILE_NAME
     progress "era name"                $WB_SHELL_ERA_NAME
@@ -69,7 +67,6 @@ project.shellFor {
         fi
     }
     trap workbench_atexit EXIT
-    ${setLocale}
     echo "
       Commands:
         * nix flake lock --update-input <iohkNix|haskellNix> - update nix build input
@@ -82,20 +79,6 @@ project.shellFor {
     "
     ''
   ;
-
-  inherit withHoogle;
-
-  # The workbench shell uses cabalWrapped, which removes the `source-repository-package` stanzas
-  # from `cabal.project`. The idea is to use prebuilt ones provided by haskell.nix. However,
-  # haskell.nix is clever enough to not include `source-repository-package`s in the shell
-  # package db, because it knows that cabal will rebuild them. So you just end up with nothing!
-  # We can work around this by overriding haskell.nix's selection of which packages the shell
-  # is prepared for, so that it *doesn't* include the `source-repository-package` ones
-  # (the default is *local* packages which includes them, we select *project* pacakges which doesn't)
-  packages = ps: builtins.attrValues (haskellLib.selectProjectPackages ps);
-
-  tools = {
-  };
 
   # These programs will be available inside the nix-shell.
   nativeBuildInputs =
@@ -125,10 +108,10 @@ project.shellFor {
   ++
   ## Cabal run flag:
   # Include the packages or the tools to build them (see `lib-cabal.sh`).
-  (if !workbench-runner.useCabalRun
+  # The versions without the git commit patched in ("./dependencies.nix"), so
+  # a new commit does not rebuild the shell.
+  (if !runner.useCabalRun
    then
-     # The versions without the git commit patched in ("./dependencies.nix"),
-     # so a new commit does not rebuild the shell.
      [ dependencies.runtime.cardano.cardano-node.package
        dependencies.build.cardano-profile.package
        dependencies.build.cardano-topology.package
@@ -147,14 +130,13 @@ project.shellFor {
   ++ [ dependencies.runtime.cardano.cardano-cli.package
        dependencies.runtime.cardano.db-analyser.package
      ]
-  ++ (with workbench-runner; [
+  ++ (with runner; [
        workbench-interactive-start
        workbench-interactive-stop
        workbench-interactive-restart
      ])
   # Backend dependent packages take precedence.
-  ++ workbench-runner.extraShellPkgs
-  ++ lib.optional haveGlibcLocales pkgs.glibcLocales
+  ++ runner.extraShellPkgs
   ## Include useful profiling helper programs.
   ++ [
        # For the legacy prog.hp format.
@@ -164,6 +146,6 @@ project.shellFor {
        pkgs.haskellPackages.eventlog2html
      ]
   # Include the workbench as a derivation or use the sources directly ?
-  ++ lib.optionals (!workbenchDevMode) [ workbench ]
+  ++ optionals (!workbenchDevMode) [ workbench ]
   ;
 }

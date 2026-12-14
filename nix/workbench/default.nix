@@ -164,11 +164,12 @@ in {
 
   # A conveniently-parametrizable workbench preset.
   # See https://input-output-hk.github.io/haskell.nix/user-guide/development/
-  # Four steps, each one taking what the step before it returned:
+  # Five steps, each one taking what the step before it returned:
   # 1. profileName -> profile
   # 2. backendName -> stateDir -> basePort -> useCabalRun -> profiling -> backend
   # 3. profile -> backend -> eraName -> the materialised data
   # 4. data -> batchName -> workbenchStartArgs -> cardano-node-rev -> runner
+  # 5. runner -> workbenchDevMode -> the shell parts
   #
   # Everything the workbench settles before anything runs. A run description
   # needs it, but so does anyone who only wants to look at what a profile
@@ -246,6 +247,18 @@ in {
           inherit data;
           inherit batchName workbenchStartArgs;
           inherit cardano-node-rev;
+      }
+  ;
+
+  # The shell parts for that run: a `shellHook` and a `nativeBuildInputs`.
+  # Not a shell. The caller builds the shell and adds these two to it.
+  shell =
+    { runner
+    , workbenchDevMode
+    }:
+    import ./shell.nix
+      { inherit pkgs workbench dependencies;
+        inherit runner workbenchDevMode;
       }
   ;
 }
