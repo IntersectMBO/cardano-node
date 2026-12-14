@@ -1,9 +1,8 @@
 { pkgs
   # The workbench's curated dependency list (../default.nix).
-  # The cardano executables in `installables` below are named out of it, and
-  # the whole list goes on to ./nomad-job.nix for its `ssh` service. The plain
-  # nixpkgs installables are NOT off the list yet: `cacert` and `wget` have no
-  # entry in it, so that group still spells `pkgs.<name>` out by hand.
+  # Every installable below is named out of it, except `openssh_hacks`,
+  # which comes from another flake. The whole list goes on to ./nomad-job.nix
+  # for its `ssh` service.
 , workbenchDependencies
 , stateDir
 , subBackendName
@@ -62,72 +61,39 @@ let
   # For "nomadcloud" runs workbench's `$WB_GITREV` is used as commit:
   # installable="${flakeReference}/${commit}#${flakeOutput}"
   installables =
+    let
+      # One installable, from one entry of the dependency list.
+      installable = entry:
+        { nix-store-path = entry.package;
+          inherit (entry) flake-reference flake-output;
+        }
+      ;
+      inherit (workbenchDependencies) runtime;
+    in
     {
       ############################################################################
       # The "default" / basic environment where the node will run. ###############
       # This pkgs rarely change and are almost always cached.      ###############
       ############################################################################
-      coreutils = {
-        nix-store-path  = pkgs.coreutils;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.coreutils";
-      };
-      bashInteractive = {
-        nix-store-path  = pkgs.bashInteractive;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.bashInteractive";
-      };
-      findutils = {
-        nix-store-path  = pkgs.findutils;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.findutils";
-      };
-      iputils = {
-        nix-store-path  = pkgs.iputils;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.iputils";
-      };
-      gnutar = {
-        nix-store-path  = pkgs.gnutar;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.gnutar";
-      };
-      zstd = {
-        nix-store-path  = pkgs.zstd;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.zstd";
-      };
-      wget = {
-        nix-store-path  = pkgs.wget;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.wget";
-      };
-      cacert = {
-        nix-store-path  = pkgs.cacert;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.cacert";
-      };
-      supervisor = {
-        nix-store-path  = pkgs.python3Packages.supervisor;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.python3Packages.supervisor";
-      };
-      gnugrep = {
-        nix-store-path  = pkgs.gnugrep;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.gnugrep";
-      };
-      jq = {
-        nix-store-path  = pkgs.jq;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.jq";
-      };
+      coreutils       = installable runtime.pkgs.coreutils;
+      bashInteractive = installable runtime.pkgs.bashInteractive;
+      findutils       = installable runtime.pkgs.findutils;
+      iputils         = installable runtime.pkgs.iputils;
+      gnutar          = installable runtime.pkgs.gnutar;
+      zstd            = installable runtime.pkgs.zstd;
+      wget            = installable runtime.pkgs.wget;
+      cacert          = installable runtime.pkgs.cacert;
+      supervisor      = installable runtime.pkgs."python3Packages.supervisor";
+      gnugrep         = installable runtime.pkgs.gnugrep;
+      jq              = installable runtime.pkgs.jq;
     }
     //
     ############################################################################
     # Optional container enabled OpenSSH to properly fetch ~1TB cloud logs. ####
     ############################################################################
     lib.attrsets.optionalAttrs (subBackendName == "cloud") {
+      # The one installable that is not in the list: it comes from another
+      # flake, at a commit pinned here.
       openssh_hacks = rec {
         commit = "74ab7169b3f374e45a1186527da3a225f471bf25"; # OpenSSH version 10.0p2 (Branch "10.0p2");
         # Not used locally. Needed to create the SSH "start.sh" script.
@@ -136,51 +102,22 @@ let
         flake-output = "packages.x86_64-linux.openssh_hacks";
         installable = "${flake-reference}/${commit}#${flake-output}";
       };
-      rsync = rec {
-        nix-store-path  = pkgs.rsync; # Not used locally.
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "legacyPackages.x86_64-linux.rsync";
-      };
+      rsync = installable runtime.pkgs.rsync; # Not used locally.
     }
     //
     ############################################################################
-    # Binaries from `cardanoNodePackages` (node / tracer / generator). #########
+    # The cardano executables (node / cli / tracer / generator). ###############
     ############################################################################
     {
       # Provided that all the "start.sh" scripts are taking it into account,
       # this packages could be configured to come from a different commit than
       # the one used to enter the shell.
-      cardano-node = rec {
-        # Local reference only used if not "cloud".
-        nix-store-path = workbenchDependencies.runtime.cardano.cardano-node.package;
-        flake-reference = "github:intersectmbo/cardano-node";
-        # Where to fetch the binary from during "cloud" runs.
-        # Avoid nix cache misses on every commit because of `set-git-rev`.
-        flake-output = "cardanoNodePackages.cardano-node.passthru.noGitRev"
-        ;
-      };
-      cardano-cli = rec {
-        # Local reference only used if not "cloud".
-        nix-store-path = workbenchDependencies.runtime.cardano.cardano-cli.package;
-        flake-reference = "github:input-output-hk/cardano-cli";
-        # Where to fetch the binary from during "cloud" runs.
-        # Avoid nix cache misses on every commit because of `set-git-rev`.
-        flake-output = "cardanoNodePackages.cardano-cli.passthru.noGitRev";
-      };
-      cardano-tracer = rec {
-        # Local reference only used if not "cloud".
-        nix-store-path = workbenchDependencies.runtime.cardano.cardano-tracer.package;
-        flake-reference = "github:intersectmbo/cardano-node";
-        flake-output = "cardanoNodePackages.cardano-tracer";
-      };
-      tx-generator = rec {
-        # Local reference only used if not "cloud".
-        nix-store-path = workbenchDependencies.runtime.cardano.tx-generator.package;
-        flake-reference = "github:intersectmbo/cardano-node";
-        # Where to fetch the binary from during "cloud" runs.
-        # Avoid nix cache misses on every commit because of `set-git-rev`.
-        flake-output = "cardanoNodePackages.tx-generator.passthru.noGitRev";
-      };
+      # The store path is only used if not "cloud". The flake output is where
+      # to fetch the binary from during "cloud" runs.
+      cardano-node   = installable runtime.cardano.cardano-node;
+      cardano-cli    = installable runtime.cardano.cardano-cli;
+      cardano-tracer = installable runtime.cardano.cardano-tracer;
+      tx-generator   = installable runtime.cardano.tx-generator;
     }
   ;
 
