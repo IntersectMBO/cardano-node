@@ -532,6 +532,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
             , srnLedgerDbBackendArgs          = selectorToArgs ldbBackend (nonImmutableDbPath dbPath)
             , srnLeiosAnnouncementAgeLimits   = ncLeiosAnnouncementAgeLimits nc
             , srnLeiosAdaptiveEb              = ncLeiosAdaptiveEndorsements nc
+            , srnLeiosFetchConfig             = Nothing
             }
  where
   shelleyGenesisFile :: Api.ShelleyGenesisFile In

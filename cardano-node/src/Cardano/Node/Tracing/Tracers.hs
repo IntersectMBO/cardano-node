@@ -56,6 +56,7 @@ import qualified Ouroboros.Network.Diffusion as Diffusion
 
 import           Codec.CBOR.Read (DeserialiseFailure)
 import           Control.Monad (unless)
+import           Control.Tracer (nullTracer)
 import           Data.Aeson (ToJSON (..))
 import           Data.Proxy (Proxy (..))
 import           Network.Mux.Trace (TraceLabelPeer (..))
@@ -397,6 +398,11 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
                 ["LeiosFetch", "Client"]
     configureTracers configReflection trConfig [leiosFetchClientTr]
 
+    !leiosFetchDetailTr  <-  mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["LeiosFetch", "Detail"]
+    configureTracers configReflection trConfig [leiosFetchDetailTr]
+
     !leiosFetchServerTr  <-  mkCardanoTracer
                 trBase trForward mbTrEKG
                 ["LeiosFetch", "Server"]
@@ -473,6 +479,8 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
           traceWith perasVoteForgingTr
       , Consensus.leiosFetchClientTracer = mkTracer $
           traceWith leiosFetchClientTr
+      , Consensus.leiosFetchDetailTracer = mkTracer $
+          traceWith leiosFetchDetailTr
       , Consensus.leiosFetchServerTracer = mkTracer $
           traceWith leiosFetchServerTr
       , Consensus.leiosDbTracer = mkTracer $
@@ -481,6 +489,8 @@ mkConsensusTracers configReflection trBase trForward mbTrEKG _trDataPoint trConf
           traceWith leiosVoteStateTr
       , Consensus.leiosVotingTracer = mkTracer $
           traceWith leiosVotingTr
+        -- No tracing instances for adaptive endorsements yet.
+      , Consensus.leiosAdaptiveEbTracer = nullTracer
       }
 
 mkNodeToClientTracers :: forall blk.
