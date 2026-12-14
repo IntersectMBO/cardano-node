@@ -21,8 +21,7 @@ let
   # The one curated list of every external package the workbench needs.
   # No other file may import it: everything is handed this value instead. This
   # is the main thing `haskellProject` is for: the other two takers, both below,
-  # are "./backend/runner.nix" and the `inherit haskellProject` the profile still
-  # needs.
+  # are "./data.nix" and "./backend/runner.nix".
   dependencies = import ./dependencies.nix { inherit pkgs haskellProject; };
 
   # Workbench derivation to create derivations from `wb` commands.
@@ -186,7 +185,37 @@ in {
     , eraName
     }:
     import ./data.nix
-      { inherit pkgs workbench dependencies haskellProject;
+      { inherit pkgs workbench haskellProject;
+        # The list the services get. The backend decides, not the caller: the
+        # Nomad backends never run with `--cabal`, whatever they were asked.
+        dependencies =
+          if !backend.useCabalRun
+          then dependencies
+          # With `--cabal`: the same list, where the executables "lib-cabal.sh"
+          # supports become bare command names. Which ones it supports is not
+          # derived. It is written only in that bash file.
+          else
+            { runtime =
+                { pkgs = dependencies.runtime.pkgs;
+                  ## Bare names, so lib-cabal.sh's shell functions get the call: an
+                  ## absolute path would walk straight past them. Hence `dir` empty.
+                  ## And no `package`: shipping the derivation would make profile data
+                  ## build the executables `--cabal` avoids. The services read only `exe`.
+                  cardano =
+                    # Override what we know `lib-cabal.sh` supports.
+                    dependencies.runtime.cardano
+                    //
+                    { cardano-node   = { dir = ""; exe = "cardano-node"; };
+                      cardano-tracer = { dir = ""; exe = "cardano-tracer"; };
+                      tx-generator   = { dir = ""; exe = "tx-generator"; };
+                      locli          = { dir = ""; exe = "locli"; };
+                    }
+                  ;
+                }
+              ;
+              build = dependencies.build;
+            }
+        ;
         # TODO: `haskellProject` is read there for one thing that is not a
         # dependency, `baseNodeConfig`'s logging defaults, and goes the moment
         # ./service/tracing.nix owns the whole logging config.

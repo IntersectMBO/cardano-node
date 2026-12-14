@@ -12,7 +12,7 @@
 #             take from `pkgs.stdenv.shell`.
 # - - pkgs:     from this nixpkgs, whatever the node is built with.
 # - - cardano:  from `haskellProject` (see below), and the one group
-#               "./profile/profile.nix" overrides under `useCabalRun`.
+#               "./default.nix" overrides for the services under `useCabalRun`.
 # - build:    what BUILDS the profile data: `wb profile` and `wb topology`,
 #             called inside the derivations in "./profile/profile.nix" and
 #             "./service/nodes.nix". Never ships, and must not: a checkout that
@@ -25,7 +25,7 @@
 #             "./backend/nomad.nix" reads them, for the cloud runs.
 # - dir:      the directory it is called THROUGH, with no trailing "/".
 #             Absent on `cacert`, which has no executables.
-#             "./profile/profile.nix" empties it for the `cardano` group under
+#             "./default.nix" empties it for the `cardano` group under
 #             `useCabalRun`, and spells `exe` out rather than joining.
 # - exe:      the whole invocation, for the groups where the package name IS
 #             the command, so the caller concatenates nothing.
