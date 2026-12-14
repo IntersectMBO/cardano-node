@@ -449,10 +449,21 @@ EOF
 
         # This flag/file makes `scenario_watcher` exit
         touch ${dir}/flag/cluster-stopping
+        ## Stopping what has already stopped is this function's job done, not a
+        ## failure: `supervisord` removes its own pidfile when it exits, so a
+        ## cluster that died on its own takes the `pkill` branch with nothing
+        ## left to signal. Without the `|| true` that non-zero status comes out
+        ## of `backend stop-cluster`, and `wb`'s errexit ends the run there --
+        ## silently, before `wb start` reaches the analysis phase.
         if test -f ${dir}/supervisor/supervisord.pid -a \
                 -f ${dir}/supervisor/child.pids
-        then kill $(<${dir}/supervisor/supervisord.pid) $(<${dir}/supervisor/child.pids) 2>/dev/null
-        else pkill supervisord
+        then kill $(<${dir}/supervisor/supervisord.pid) $(<${dir}/supervisor/child.pids) 2>/dev/null || true
+        ## Scoped to this run: `supervisord` is named on its command line by
+        ## the configuration file it was given, which is this run's. A bare
+        ## `pkill supervisord` takes down every workbench cluster on the
+        ## machine -- including one another shell is in the middle of.
+        else pkill -f "supervisord.*$(basename "$dir")" ||
+                 msg "supervisor:  no supervisord of $(basename "$dir") left to stop"
         fi
         ;;
 

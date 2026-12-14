@@ -70,8 +70,8 @@ do
             fi
           else
                diff \
-                 "$(jq -r ".[\"${index}\"].${key}" "$1/${profile_name}/profile/${filename}")" \
-                 "$(jq -r ".[\"${index}\"].${key}" "$2/${profile_name}/profile/${filename}")" \
+                 "$(jq -r ".[\"${index}\"][\"${key}\"]" "$1/${profile_name}/profile/${filename}")" \
+                 "$(jq -r ".[\"${index}\"][\"${key}\"]" "$2/${profile_name}/profile/${filename}")" \
             || read -r
           fi
         done
