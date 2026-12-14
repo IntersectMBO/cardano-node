@@ -30,6 +30,10 @@ collect ioRef = Trace $ arrow $ emit $ \case
 latest :: IORef [ForgingStats] -> IO (Maybe ForgingStats)
 latest = fmap listToMaybe . readIORef
 
+-- These tests check leadership for the current slot, without looking ahead.
+checkCurrentSlot :: SlotNo -> TraceForgeEvent blk
+checkCurrentSlot slot = TraceStartLeadershipCheck slot slot
+
 -- | Feed a run of leadership-check events and return the stats the fold
 --   emitted last. The fold emits on 'TraceStartLeadershipCheck', so each run
 --   ends with one.
@@ -59,7 +63,7 @@ prop_standbyIsNotMissedSlots = withTests 1 . property $ do
     noteForgingState stateVar True
     traceWith tr (TraceNodeNotLeader (SlotNo 341))
     traceWith tr (TraceNodeNotLeader (SlotNo 342))
-    traceWith tr (TraceStartLeadershipCheck (SlotNo 343))
+    traceWith tr (checkCurrentSlot (SlotNo 343))
     latest ioRef
   (fsSlotsMissedNum <$> stats) === Just 0
 
@@ -74,7 +78,7 @@ prop_genuineGapIsStillCounted = withTests 1 . property $ do
     [ TraceNodeNotLeader (SlotNo 100)
     , TraceNodeNotLeader (SlotNo 101)
     , TraceNodeNotLeader (SlotNo 105)   -- 102..105 were due but not checked
-    , TraceStartLeadershipCheck (SlotNo 106)
+    , checkCurrentSlot (SlotNo 106)
     ]
 
 -- | 'mkCardanoTracer'' applies its hook twice, once for the message path and
@@ -97,7 +101,7 @@ prop_everyFoldGetsTheResume = withTests 1 . property $ do
     noteForgingState stateVar False                  -- standby ...
     noteForgingState stateVar True                   -- ... then resume
     feed (TraceNodeNotLeader (SlotNo 341))
-    feed (TraceStartLeadershipCheck (SlotNo 342))
+    feed (checkCurrentSlot (SlotNo 342))
     (,) <$> latest refA <*> latest refB
   (fsSlotsMissedNum <$> a) === Just 0
   (fsSlotsMissedNum <$> b) === Just 0
@@ -119,7 +123,7 @@ prop_reloadWhileForgingDoesNotMaskGap = withTests 1 . property $ do
     -- gap and leaves forging on
     noteForgingState stateVar True
     traceWith tr (TraceNodeNotLeader (SlotNo 105))
-    traceWith tr (TraceStartLeadershipCheck (SlotNo 106))
+    traceWith tr (checkCurrentSlot (SlotNo 106))
     latest ioRef
   (fsSlotsMissedNum <$> stats) === Just 4
 
@@ -136,7 +140,7 @@ prop_resumeAbsorbedByLeaderSlotDoesNotExcuseALaterGap = withTests 1 . property $
     runEvents stateVar
       [ TraceNodeIsLeader (SlotNo 341)              -- the resume is spent here
       , TraceNodeNotLeader (SlotNo 345)             -- 342..345 were due
-      , TraceStartLeadershipCheck (SlotNo 346)
+      , checkCurrentSlot (SlotNo 346)
       ]
   (fsSlotsMissedNum <$> stats) === Just 4
 
@@ -154,7 +158,7 @@ prop_severalCyclesGrantOneFreshStart = withTests 1 . property $ do
     traceWith tr (TraceNodeNotLeader (SlotNo 101))
     mapM_ (noteForgingState stateVar) [False, True, False, True]
     traceWith tr (TraceNodeNotLeader (SlotNo 341))
-    traceWith tr (TraceStartLeadershipCheck (SlotNo 342))
+    traceWith tr (checkCurrentSlot (SlotNo 342))
     latest ioRef
   (fsSlotsMissedNum <$> stats) === Just 0
 
@@ -174,7 +178,7 @@ prop_gapStraddlingTheDisableIsForgiven = withTests 1 . property $ do
     noteForgingState stateVar False
     noteForgingState stateVar True
     traceWith tr (TraceNodeNotLeader (SlotNo 341))
-    traceWith tr (TraceStartLeadershipCheck (SlotNo 342))
+    traceWith tr (checkCurrentSlot (SlotNo 342))
     latest ioRef
   (fsSlotsMissedNum <$> stats) === Just 0
 
