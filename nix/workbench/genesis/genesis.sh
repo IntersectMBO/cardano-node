@@ -188,8 +188,11 @@ case "$op" in
           # dataset/protocol sub-caches commit themselves independently under
           # genesis_cache_dir.
           progress "genesis | cache" "entry $cache_key:  $(red miss) ($cache_path)"
+          # Under the same cache dir, makes sure `mv` below is a rename, not a copy.
+          local tmp_root="$cacheDir"/.tmp
+          mkdir -p "$tmp_root"
           local tmpdir
-          tmpdir=$(mktemp -d)
+          tmpdir=$(mktemp -d --tmpdir="$tmp_root")
           trap 'rm -rf "$tmpdir"' EXIT
           genesis create-cache "$profile_json" "$tmpdir" "$genesis_cache_dir"
           rm -rf "$cache_path"
