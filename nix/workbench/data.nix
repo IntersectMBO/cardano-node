@@ -157,7 +157,8 @@ let
                 inherit (node-service) config-json;
                 ## cardano-config: the enveloped document, and the file it names.
                 inherit (node-service) config-yaml hermod-tracing;
-                topology = node-service.topology.JSON;
+                ## Self-contained: The projection VALUE, not its store path.
+                topology = node-service.topology.value;
               }
             )
             profileBundle.node-services

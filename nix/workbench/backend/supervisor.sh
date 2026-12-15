@@ -72,7 +72,7 @@ case "$op" in
            ## cardano-config: the enveloped document, and the file it names.
            jq ".[\"$node\"][\"config-yaml\"]"    $svcs  > "$node_dir"/config.yaml
            jq ".[\"$node\"][\"hermod-tracing\"]" $svcs  > "$node_dir"/hermod-tracing.json
-           cp $(jq '."'"$node"'"."topology"' -r  $svcs)   "$node_dir"/topology.json
+           jq ".[\"$node\"].topology"          $svcs  > "$node_dir"/topology.json
         done
 
         local gen_dir="$dir"/generator
