@@ -42,7 +42,7 @@ library
                       , ansi-terminal
                       , bytestring
                       , cardano-api ^>= 11.13
-                      , cardano-config ^>= 2.2.3
+                      , cardano-config ^>= 3.0.0.1
                       , cardano-cli:{cardano-cli, cardano-cli-test-lib} ^>= 11.8
                       , cardano-git-rev ^>= 0.2.2
                       , cardano-ledger-alonzo
