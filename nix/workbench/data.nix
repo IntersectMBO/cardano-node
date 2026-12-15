@@ -153,7 +153,8 @@ let
             (name: node-service:
               { inherit name;
                 inherit (node-service) start config;
-                topology = node-service.topology.JSON;
+                ## Self-contained: The projection VALUE, not its store path.
+                topology = node-service.topology.value;
               }
             )
             profileBundle.node-services

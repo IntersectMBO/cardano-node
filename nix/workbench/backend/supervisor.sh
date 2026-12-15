@@ -68,7 +68,7 @@ case "$op" in
            jq ".[\"$node\"].start"           -r $svcs > "$node_dir"/start.sh
            chmod +x                                     "$node_dir"/start.sh
            jq ".[\"$node\"].config"             $svcs > "$node_dir"/config.json
-           cp $(jq '."'"$node"'"."topology"' -r $svcs)  "$node_dir"/topology.json
+           jq ".[\"$node\"].topology"           $svcs > "$node_dir"/topology.json
         done
 
         local gen_dir="$dir"/generator
