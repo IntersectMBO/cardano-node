@@ -25,6 +25,7 @@
   };
   failures = settings:
     map (a: a.message) (builtins.filter (a: !a.assertion) (evaluate settings).assertions);
+  warnings = settings: (evaluate ({nodeConfig = {};} // settings)).warnings;
   tests = lib.runTests {
     testFlatLedgerDB = {
       expr = failures (lsm // {extraNodeConfig.LedgerDB.QueryBatchSize = 1234;});
@@ -63,6 +64,57 @@
         nodeConfigFile = "/etc/custom.json";
         extraNodeInstanceConfig = _: throw "external config forced a generated instance";
       });
+      expected = [];
+    };
+    testSectionNames = {
+      expr = warnings {
+        extraNodeConfig = {
+          Consensus.ConsensusMode = "PraosMode";
+          HermodTracing.TraceOptions = {};
+          Configuration.Network.MaxConcurrencyDeadline = 7;
+        };
+      };
+      expected = [];
+    };
+    testKeyWarnings = {
+      expr = let
+        messages = warnings {
+          extraNodeConfig = {
+            TargetNumberOfActivePeers = 10;
+            Configuration.MisspelledKey = true;
+            LastKnownBlockVersion-Major = 10;
+          };
+        };
+      in [
+        (builtins.length messages)
+        (lib.any (lib.hasInfix "TargetNumberOfActivePeers -> DeadlineTargetNumberOfActivePeers") messages)
+        (lib.any (lib.hasInfix "MisspelledKey") messages)
+        (lib.any (lib.hasInfix "LastKnownBlockVersion-Major") messages)
+      ];
+      expected = [2 true true false];
+    };
+    testSectionOverrides = {
+      expr = let
+        messages = warnings (lsm // {
+          instances = 2;
+          extraNodeConfig.TraceOptions."".severity = "Info";
+          extraNodeInstanceConfig = i: lib.optionalAttrs (i == 1) {
+            Configuration.Storage.LedgerDB.QueryBatchSize = 1234;
+            HermodTracing.TraceOptions."BlockFetch".severity = "Debug";
+          };
+        });
+      in builtins.length messages == 1 && lib.all (s: lib.hasInfix s (builtins.head messages)) [
+        "instance 1"
+        "Configuration.Storage.LedgerDB"
+        "Configuration.HermodTracing.TraceOptions"
+      ];
+      expected = true;
+    };
+    testSkipWarnings = {
+      expr = warnings {
+        nodeConfigFile = "/etc/custom.json";
+        extraNodeInstanceConfig = _: throw "external config forced a generated instance";
+      } ++ warnings {configFormat = "legacy"; extraNodeConfig.MisspelledKey = true;};
       expected = [];
     };
   };
