@@ -192,11 +192,12 @@ source-repository-package
     eras/conway/impl
     eras/dijkstra/impl
 
+-- Temporary v3 integration pin. Build with the same ledger as the node.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-config
-  tag: e50871837e949b37084e930c9bf48213765263ad
-  --sha256: sha256-ecSbL1XgfXY8ew9dnVimUwRjPEEaiYAJ3sblPWqly4I=
+  tag: 3d42f24c42ab9778cb76a64fd7d26587513c18a3
+  --sha256: sha256-6YAPx38QHqxrhiftMXN04HslBvG0R+xu9y/q6NRl9pM=
 
 source-repository-package
   type: git
@@ -217,6 +218,16 @@ source-repository-package
 
 -- ouroboros-consensus still carries version 5.0.
 allow-older: *:ouroboros-consensus
+
+-- Remove these exceptions as the 11.3 pins gain cardano-config 3 support.
+allow-newer:
+    , cardano-node:cardano-config
+    , cardano-node-chairman:cardano-config
+    , cardano-testnet:cardano-config
+    , cardano-api:cardano-config
+    , cardano-cli:cardano-config
+    , ouroboros-consensus:cardano-config
+    , cardano-config:ouroboros-network
 
 -- As ouroboros-consensus does.
 allow-newer:
