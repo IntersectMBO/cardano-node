@@ -117,9 +117,9 @@ let
     consensusParams = {
       RealPBFT = [
         "${optionalString (cfg.signingKey != null)
-          "--signing-key ${cfg.signingKey}"}"
+          "--byron-signing-key ${cfg.signingKey}"}"
         "${optionalString (cfg.delegationCertificate != null)
-          "--delegation-certificate ${cfg.delegationCertificate}"}"
+          "--byron-delegation-certificate ${cfg.delegationCertificate}"}"
       ];
       TPraos = [
         "${optionalString (cfg.vrfKey != null)
@@ -133,9 +133,9 @@ let
       ];
       Cardano = [
         "${optionalString (cfg.signingKey != null)
-          "--signing-key ${cfg.signingKey}"}"
+          "--byron-signing-key ${cfg.signingKey}"}"
         "${optionalString (cfg.delegationCertificate != null)
-          "--delegation-certificate ${cfg.delegationCertificate}"}"
+          "--byron-delegation-certificate ${cfg.delegationCertificate}"}"
         "${optionalString (cfg.vrfKey != null)
           "--shelley-vrf-key ${cfg.vrfKey}"}"
         "${optionalString (cfg.kesKey != null)
