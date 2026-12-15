@@ -16,6 +16,25 @@ patched [here](https://github.com/ican-group/haskell.nix/blob/dce9fb235b63575440
   keys there. The node hands the logic to consensus as cardano-config's
   `TxSubmissionLogic` (`rnTxSubmissionLogic`).
 
+- The bundled mainnet, preprod and preview configurations now use
+  `cardano-config` format 4 and require node 11.3.0 or later. If you roll
+  back to 11.2, restore the configuration shipped with that release.
+
+- When generating an enveloped configuration, the NixOS service now warns
+  if a section overrides a flat setting. The section replaces
+  the entire value, including objects such as `LedgerDB` and `TraceOptions`.
+  For example, set `extraNodeConfig.LedgerDB.QueryBatchSize` to change the
+  batch size while preserving the service's backend and snapshot settings.
+
+- With `withUtxoHdLsmt` enabled, NixOS evaluation now fails if an override
+  removes the LSM backend from a generated envelope or changes a configured
+  `lsmDatabasePath` or `lsmExportPath`. This prevents a silent switch to
+  in-memory storage.
+
+- The NixOS service now passes `--byron-signing-key` and
+  `--byron-delegation-certificate` when Byron credentials are configured.
+  These flags work with both legacy and enveloped configurations.
+
 ## 11.2.4 -- 2026-12-08
 
 - Update bounds: ouroboros-network-2.1, ouroboros-consensus-5.5,

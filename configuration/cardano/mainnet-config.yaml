@@ -14,16 +14,15 @@
 # Commented-out examples below show the section each key belongs to, so they are
 # correct as written if uncommented.
 
-$schema: https://raw.githubusercontent.com/IntersectMBO/cardano-config/v2/schemas/config.schema.json
+$schema: https://raw.githubusercontent.com/IntersectMBO/cardano-config/v4/schemas/config.schema.json
 
 # The configuration format version this document is written in.
-Version: 2
+Version: 4
 
 ##### Version Information #####
 
-# Min is currently 11.2.0 for the node 11.2 config series, which drops the keys
-# cardano-config treats as removed.
-MinNodeVersion: "11.2.0"
+# Node 11.2 rejects format 4 envelopes.
+MinNodeVersion: "11.3.0"
 
 Configuration:
 

@@ -35,7 +35,7 @@
       expr = lib.any (lib.hasInfix "withUtxoHdLsmt") (failures (lsm // {
         extraNodeConfig.Configuration.Storage.LedgerDB.QueryBatchSize = 1234;
       }));
-      # v2 merges the section into the flat LedgerDB. v3 replaces it.
+      # v2 merges the section into the flat LedgerDB. v3 and later replace it.
       expected = (pkgs.cardanoLib.mkEnvelope {}).Version >= 3;
     };
     testLostBackend = {
@@ -92,6 +92,18 @@
         (lib.any (lib.hasInfix "LastKnownBlockVersion-Major") messages)
       ];
       expected = [2 true true false];
+    };
+    testTxSubmissionWarnings = {
+      expr = let
+        messages = warnings {
+          extraNodeConfig = {
+            TxSubmissionLogicVersion = "TxSubmissionLogicV2";
+            TxSubmissionMaxUnacknowledgedTxIds = 24;
+            TxSubmissionMaxTxIdsToRequest = 12;
+          };
+        };
+      in builtins.length messages == 1 && lib.hasInfix "TxSubmissionLogicVersion -> TxSubmissionLogic" (builtins.head messages);
+      expected = true;
     };
     testSectionOverrides = {
       expr = let
