@@ -172,12 +172,13 @@ source-repository-package
   subdir:
     cardano-cli
 
--- ouroboros-consensus leios-main-compat.
+-- ouroboros-consensus karknu/leios-main: leios-main-compat with the network
+-- pin below.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: e77b540d075d2876ab73eabf35e51c44f4f221b6
-  --sha256: sha256-+uWT5KL+3R7hh1lXfb+n9JK60Yra4bXovu0glYJpuHI=
+  tag: 21df5d833b4c080b5656ac8088455d56a2451081
+  --sha256: sha256-X9C37KvK9+hsju/zshkji4x0IAaxqkxaDqdAZVlW0ig=
 
 -- cardano-ledger leios-main-compat: master with #6226 and without #6326.
 source-repository-package
@@ -233,13 +234,13 @@ source-repository-package
   tag: 7b62f49b2def9b9f9feb88cfe3aa2d5826833302
   --sha256: sha256-3mfBUAWXMC+Fzf4aeogTsU0EwcmOSY01ah+cIjaAYTY=
 
--- ouroboros-network leios-main-compat: main with the egress scheduler (#5473)
--- and the progress driver of the Leios fetch policy (#5477).
+-- ouroboros-network karknu/leios-main: leios-main-compat with the egress
+-- scheduler at karknu/egress_scheduler.main 126bbc1965.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-network
-  tag: 610b560d8fb2a7c299c6d49ace3b22f6c2253e0a
-  --sha256: sha256-t3fQqITX0HR5EsDk9BH3yRTywkZLY1hvBatP9IpTZfU=
+  tag: 9d2c2c626894d1ff9e4b00be7aa9c7d3f1c08ec1
+  --sha256: sha256-sGvdHSawHN6E+L5xeh+DwROEWlG1cOMHQvDXGatFXeM=
   subdir:
     ouroboros-network
     cardano-diffusion
