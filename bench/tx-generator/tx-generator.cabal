@@ -120,7 +120,7 @@ library
                       , cardano-api ^>= 11.13
                       , cardano-binary
                       , cardano-cli ^>= 11.8
-                      , cardano-config ^>= 2.2
+                      , cardano-config ^>= 3.0.0.1
                       , cardano-crypto-class
                       , cardano-data
                       , cardano-diffusion ^>= 2.0
