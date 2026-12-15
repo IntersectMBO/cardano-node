@@ -863,6 +863,10 @@ in {
           it. A key it does not recognise is kept, but outside any section,
           where the node will not resolve it.
 
+          In v3 an explicit section value takes precedence over the corresponding
+          flat setting, including the entire object for LedgerDB or TraceOptions.
+          Keep partial overrides flat to merge them with the service defaults.
+
           The default stays "legacy" while consumers opt in per host. Published
           configs and release artifacts are already enveloped.
         '';
@@ -1096,26 +1100,39 @@ in {
       };
     }
     {
-      # Only keys cardano-config resolves survive enveloping in a section the
-      # node reads. A stale name still applies, mkEnvelope renames it, and a
-      # removed key is dropped on purpose, so neither is a fault. Anything else
-      # is kept outside every section and ignored, which is. Warnings rather
-      # than assertions for now: a key may be legitimately absent from the
-      # cardano-config schema, and blocking a deploy on that is worse than
-      # reporting it.
+      # Check both spellings of a section, e.g. Network and Configuration.Network.
+      # HermodTracing has no property schema, so it is absent from propertyToSection.
       warnings = let
         inherit (cfg.cardanoNodePackages.cardanoLib)
-          removedKeys renamedKeys unrecognisedKeys;
-        flagged = unique (concatMap (i: unrecognisedKeys removedKeys (mkInstanceConfig i))
-          (genList trivial.id cfg.instances));
+          mkEnvelope propertyToSection removedKeys renamedKeys unrecognisedKeys;
+        sections = unique (attrValues propertyToSection) ++ [ "HermodTracing" ];
+        bodies = genList (i: let input = mkInstanceConfig i; in
+          recursiveUpdate (removeAttrs input [ "Configuration" ]) (input.Configuration or {})
+        ) cfg.instances;
+        flagged = unique (concatMap (unrecognisedKeys (removedKeys ++ sections)) bodies);
         stale = filter (k: renamedKeys ? ${k}) flagged;
         unknown = filter (k: !(renamedKeys ? ${k})) flagged;
-      in optionals (cfg.configFormat == "enveloped") (
+
+        # Let mkEnvelope handle renames and tracing on each side before
+        # comparing the keys. Only compare immediate children of a section.
+        shadowed = i: body: let
+          explicit = filterAttrs (k: v: elem k sections && isAttrs v) body;
+          grouped = (mkEnvelope explicit).Configuration;
+          flat = (mkEnvelope (removeAttrs body sections)).Configuration;
+          paths = concatMap (section:
+            map (k: "Configuration.${section}.${k}")
+              (attrNames (intersectAttrs grouped.${section} (flat.${section} or {})))
+          ) (attrNames explicit);
+        in optional (paths != []) ''
+          services.cardano-node instance ${toString i}: these section values override flat settings:
+          ${concatMapStringsSep "\n" (path: "  ${path}") paths}
+          In v3 this replaces entire objects. Use flat keys for partial overrides.
+        '';
+      in optionals generatesEnvelope (
         optional (stale != []) ''
           services.cardano-node: these config keys have been renamed by cardano-config:
           ${concatMapStringsSep "\n" (k: "  ${k} -> ${renamedKeys.${k}}") stale}
-          They still apply, mkEnvelope renames them, but the new names are what
-          the schema and the published configs use.
+          mkEnvelope translates old names. Use the new names to match the published configs.
         ''
         ++ optional (unknown != []) ''
           services.cardano-node: cardano-config does not resolve these config keys:
@@ -1123,6 +1140,7 @@ in {
           Enveloping keeps them outside every section, where the node ignores
           them. Remove them or check the name against the cardano-config schema.
         ''
+        ++ concatLists (imap0 shadowed bodies)
       );
 
       # A partial sectioned LedgerDB can discard the service's flat LSM
