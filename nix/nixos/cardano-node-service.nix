@@ -102,15 +102,18 @@ let
   mkInstanceConfig = i:
     recursiveUpdate (baseInstanceConfig i) (cfg.extraNodeInstanceConfig i);
 
+  generatesEnvelope = cfg.nodeConfigFile == null && cfg.configFormat == "enveloped";
+
+  publishedConfig = i:
+    let instanceConfig = mkInstanceConfig i;
+    in if generatesEnvelope
+       then cfg.cardanoNodePackages.cardanoLib.mkEnvelope instanceConfig
+       else instanceConfig;
+
   mkScript = cfg:
     i: let
-    instanceConfig = mkInstanceConfig i;
-    publishedConfig =
-      if cfg.configFormat == "enveloped"
-      then cfg.cardanoNodePackages.cardanoLib.mkEnvelope instanceConfig
-      else instanceConfig;
     nodeConfigFile = if (cfg.nodeConfigFile != null) then cfg.nodeConfigFile
-      else toFile "config-${toString cfg.nodeId}-${toString i}.json" (toJSON publishedConfig);
+      else toFile "config-${toString cfg.nodeId}-${toString i}.json" (toJSON (publishedConfig i));
     consensusParams = {
       RealPBFT = [
         "${optionalString (cfg.signingKey != null)
@@ -882,6 +885,8 @@ in {
         description = ''
           On a UTxO-HD enabled node, the in-memory backend is the default.
           This activates the on-disk backend (LSM-Trees) instead.
+          Use `extraNodeConfig.LedgerDB` for partial overrides. A sectioned
+          `Configuration.Storage.LedgerDB` replaces the entire flat object.
         '';
       };
 
@@ -1120,7 +1125,23 @@ in {
         ''
       );
 
-      assertions = [
+      # A partial sectioned LedgerDB can discard the service's flat LSM
+      # settings. The node then silently defaults to the in-memory backend.
+      assertions = optionals generatesEnvelope (genList (i: let
+        lsm = (publishedConfig i).Configuration.Storage.LedgerDB.Backend.LSM or null;
+      in {
+        assertion = cfg.withUtxoHdLsmt i -> (
+          isAttrs lsm
+          && (cfg.lsmDatabasePath i == null || (lsm.DatabasePath or null) == cfg.lsmDatabasePath i)
+          && (cfg.lsmExportPath i == null || (lsm.ExportPath or null) == cfg.lsmExportPath i)
+        );
+        message = ''
+          services.cardano-node instance ${toString i}: the generated LedgerDB overrides
+          withUtxoHdLsmt or its configured paths. Put partial overrides under
+          extraNodeConfig.LedgerDB or extraNodeInstanceConfig's flat LedgerDB
+          so they merge with the service's LSM settings.
+        '';
+      }) cfg.instances) ++ [
         {
           assertion = all (i: hasPrefix cfg.stateDirBase (cfg.stateDir i)) (genList trivial.id cfg.instances);
           message = "The option services.cardano-node.stateDir should have ${cfg.stateDirBase}
