@@ -153,12 +153,6 @@ project.shellFor {
      ])
   # Backend dependent packages take precedence.
   ++ workbench-runner.extraShellPkgs
-  ++ [
-      # Publish
-      pkgs.bench-data-publish
-      # Debugging
-      pkgs.postgresql
-  ]
   ++ lib.optional haveGlibcLocales pkgs.glibcLocales
   ## Include useful profiling helper programs.
   ++ [
