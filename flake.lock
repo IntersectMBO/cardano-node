@@ -171,16 +171,16 @@
     "cardano-config": {
       "flake": false,
       "locked": {
-        "lastModified": 1792141866,
-        "narHash": "sha256-zF5LFdthGAChJGjGQ3NGkz6LRtB8N/3Hie6A70vY5gI=",
+        "lastModified": 1797705228,
+        "narHash": "sha256-FuIYyKeC3Gp/fS47ubaCMZSG2k6Qsx07qziaAZDSBjM=",
         "owner": "IntersectMBO",
         "repo": "cardano-config",
-        "rev": "f22b91530d4a1de56882b71a79ebbfbea7de83d8",
+        "rev": "cb7b7b68f20a961dbc059e48374cf1ee06873937",
         "type": "github"
       },
       "original": {
         "owner": "IntersectMBO",
-        "ref": "cardano-config-2.2.2.0",
+        "ref": "cardano-config-4.0.0.1",
         "repo": "cardano-config",
         "type": "github"
       }
@@ -1181,11 +1181,11 @@
         "sodium": "sodium_2"
       },
       "locked": {
-        "lastModified": 1797212721,
-        "narHash": "sha256-fn7nIx4ckODL0C1MyTAhO2IdVXht4MmROTFFBP0Rp8w=",
+        "lastModified": 1797780918,
+        "narHash": "sha256-jbBLf7AHVeiJAImz/zYavxp0ch6KKehfuhTK0A5PdKo=",
         "owner": "input-output-hk",
         "repo": "iohk-nix",
-        "rev": "cea7b9b1a29bcc9be500c29659bc093a014c4ebc",
+        "rev": "20bf559424b5a3b4eb601dec8653f3be50d383d3",
         "type": "github"
       },
       "original": {
