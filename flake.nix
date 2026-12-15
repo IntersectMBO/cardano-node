@@ -42,7 +42,7 @@
     incl.url = "github:divnix/incl";
 
     iohkNix = {
-      url = "github:input-output-hk/iohk-nix";
+      url = "github:input-output-hk/iohk-nix/jl/node-11.3";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
