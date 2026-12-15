@@ -138,12 +138,6 @@ with pkgs.lib;
      ])
   # Backend dependent packages take precedence.
   ++ runner.extraShellPkgs
-  ++ [
-      # Publish
-      pkgs.bench-data-publish
-      # Debugging
-      pkgs.postgresql
-  ]
   ## Include useful profiling helper programs.
   ++ [
        # For the legacy prog.hp format.

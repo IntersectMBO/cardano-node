@@ -151,31 +151,6 @@
         "type": "github"
       }
     },
-    "cardano-automation": {
-      "inputs": {
-        "flake-utils": "flake-utils",
-        "hackageNix": "hackageNix",
-        "haskellNix": [
-          "haskellNix"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1764682512,
-        "narHash": "sha256-yY3yIBmiCKsZ7YN++ttEKZiVMIHjjlAngFWaTGvBBvg=",
-        "owner": "input-output-hk",
-        "repo": "cardano-automation",
-        "rev": "9a91636c94317bff98ebf6b913f8c38beef0b374",
-        "type": "github"
-      },
-      "original": {
-        "owner": "input-output-hk",
-        "repo": "cardano-automation",
-        "type": "github"
-      }
-    },
     "cardano-config": {
       "flake": false,
       "locked": {
@@ -365,21 +340,6 @@
         "type": "github"
       }
     },
-    "flake-utils": {
-      "locked": {
-        "lastModified": 1667395993,
-        "narHash": "sha256-nuEHfE/LcWyuSWnS8t12N1wc105Qtau+/OdUAjtQ0rA=",
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "rev": "5aed5285a952e0b949eb3ba02c12fa4fcfef535f",
-        "type": "github"
-      },
-      "original": {
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "type": "github"
-      }
-    },
     "hackage": {
       "flake": false,
       "locked": {
@@ -463,22 +423,6 @@
       }
     },
     "hackageNix": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1759154585,
-        "narHash": "sha256-OC5Y3E20bwkfMVlB2uhf7eF/FcuC1JD/BXkxR8rMjR4=",
-        "owner": "input-output-hk",
-        "repo": "hackage.nix",
-        "rev": "7e61ac3eb4cc042b37c6511b65984f59fe6d40de",
-        "type": "github"
-      },
-      "original": {
-        "owner": "input-output-hk",
-        "repo": "hackage.nix",
-        "type": "github"
-      }
-    },
-    "hackageNix_2": {
       "flake": false,
       "locked": {
         "lastModified": 1792660874,
@@ -1553,12 +1497,11 @@
     "root": {
       "inputs": {
         "CHaP": "CHaP",
-        "cardano-automation": "cardano-automation",
         "cardano-dev": "cardano-dev",
         "customConfig": "customConfig",
         "empty-flake": "empty-flake",
         "flake-compat": "flake-compat_2",
-        "hackageNix": "hackageNix_2",
+        "hackageNix": "hackageNix",
         "haskellNix": "haskellNix_2",
         "incl": "incl",
         "iohkNix": "iohkNix_2",
