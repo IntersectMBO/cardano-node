@@ -38,6 +38,9 @@ in {
   # only see environments.
   cardanoNodeEnveloped = callTest ./cardano-node-enveloped.nix {};
 
+  # Test generated service configs, including cases rejected during NixOS evaluation.
+  cardanoNodeConfig = import ./cardano-node-config.nix {inherit pkgs;};
+
   # Tests the OCI images (node, tracer, submit-api), mostly under a read-only
   # root, a non-root UID in group 0 and a private /tmp. One subtest per
   # concern: startup and the runtime dir, merged-config path rewriting, the
