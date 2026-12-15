@@ -10,7 +10,7 @@ module Cardano.Benchmarking.Profile.Vocabulary (
 , timescaleCompressed, timescaleSmall, timescaleModel
 , timescaleMainnet, timescaleDevops
 
-, genesisVariantLeios
+, genesisVariantLeios, genesisVariantLeiosNoEB
 , genesisVariantLatest
 , genesisVariantPreVoltaire, genesisVariantVoltaire, genesisVariantVoltaire64k
 , genesisVariantVanRossem, genesisVariantVanRossem64k
@@ -100,6 +100,11 @@ timescaleDevops =
 -- Last epoch in data/genesis/epoch-timeline.json and v12Preview.
 genesisVariantLeios :: Types.Profile -> Types.Profile
 genesisVariantLeios = genesisVariantLatest . P.v12Preview
+
+-- genesisVariantLeios without endorser blocks: no committee and no
+-- endorser-block capacity.
+genesisVariantLeiosNoEB :: Types.Profile -> Types.Profile
+genesisVariantLeiosNoEB = genesisVariantLatest . P.noEB . P.v12Preview
 
 -- See: data/genesis/epoch-timeline.json
 -- should always reference the latest entry in data/genesis/epoch-timeline.json

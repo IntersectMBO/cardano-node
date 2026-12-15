@@ -43,7 +43,8 @@ import           Ouroboros.Network.PeerSelection.PeerSharing.Codec (decodeRemote
                    encodeRemoteAddress)
 import           Ouroboros.Network.Protocol.BlockFetch.Client (BlockFetchClient (..),
                    blockFetchClientPeer)
-import           Ouroboros.Network.Protocol.Handshake.Version (simpleSingletonVersions)
+import           Ouroboros.Network.Protocol.Handshake.Version (foldMapVersions,
+                   simpleSingletonVersions)
 import           Ouroboros.Network.Protocol.KeepAlive.Client hiding (SendMsgDone)
 import           Ouroboros.Network.Protocol.KeepAlive.Codec
 import           Ouroboros.Network.Protocol.PeerSharing.Client (PeerSharingClient (..),
@@ -105,16 +106,19 @@ benchmarkConnectTxSubmit EnvConsts { .. } handshakeTracer submissionTracer codec
   mkApp bundle =
     OuroborosApplication $ fold bundle
 
-  n2nVer :: NodeToNodeVersion
-  n2nVer = NodeToNodeV_16
-  blkN2nVer :: BlockNodeToNodeVersion blk
-  blkN2nVer = supportedVers Map.! n2nVer
   supportedVers :: Map.Map NodeToNodeVersion (BlockNodeToNodeVersion blk)
   supportedVers = supportedNodeToNodeVersions (Proxy @blk)
-  myCodecs :: Codecs blk NtN.RemoteAddress DeserialiseFailure IO
+  -- Offer NodeToNodeV_14 to NodeToNodeV_16, the experimental NodeToNodeV_16
+  -- included: the handshake settles on the highest version both sides offer,
+  -- so a node without experimental protocols enabled settles on
+  -- NodeToNodeV_15. Versions added later are not offered until listed here.
+  offeredVers :: [NodeToNodeVersion]
+  offeredVers = filter (`Map.member` supportedVers) [NodeToNodeV_14 .. NodeToNodeV_16]
+  myCodecs :: NodeToNodeVersion
+           -> Codecs blk NtN.RemoteAddress DeserialiseFailure IO
                 ByteString ByteString ByteString ByteString ByteString ByteString
                 ByteString ByteString ByteString
-  myCodecs  = defaultCodecs codecConfig blkN2nVer encodeRemoteAddress decodeRemoteAddress n2nVer
+  myCodecs n2nVer = defaultCodecs codecConfig (supportedVers Map.! n2nVer) encodeRemoteAddress decodeRemoteAddress n2nVer
   peerMultiplex :: NtN.Versions NodeToNodeVersion
                                 NtN.NodeToNodeVersionData
                                 (OuroborosApplication
@@ -122,7 +126,16 @@ benchmarkConnectTxSubmit EnvConsts { .. } handshakeTracer submissionTracer codec
                                   (MinimalInitiatorContext NtN.RemoteAddress)
                                   (ResponderContext NtN.RemoteAddress)
                                   ByteString IO () Void)
-  peerMultiplex =
+  peerMultiplex = foldMapVersions versionApp offeredVers
+  versionApp :: NodeToNodeVersion
+             -> NtN.Versions NodeToNodeVersion
+                             NtN.NodeToNodeVersionData
+                             (OuroborosApplication
+                               'Mux.InitiatorMode
+                               (MinimalInitiatorContext NtN.RemoteAddress)
+                               (ResponderContext NtN.RemoteAddress)
+                               ByteString IO () Void)
+  versionApp n2nVer =
     simpleSingletonVersions
       n2nVer
       (NtN.NodeToNodeVersionData
@@ -139,13 +152,13 @@ benchmarkConnectTxSubmit EnvConsts { .. } handshakeTracer submissionTracer codec
             { NtN.chainSyncProtocol = InitiatorProtocolOnly $ MiniProtocolCb $ \_ctx channel ->
                                         runPeer
                                           mempty
-                                          (cChainSyncCodec myCodecs)
+                                          (cChainSyncCodec (myCodecs n2nVer))
                                           channel
                                           chainSyncPeerNull
             , NtN.blockFetchProtocol = InitiatorProtocolOnly $ MiniProtocolCb $ \_ctx channel ->
                                          runPeer
                                            mempty
-                                           (cBlockFetchCodec myCodecs)
+                                           (cBlockFetchCodec (myCodecs n2nVer))
                                            channel
                                            (blockFetchClientPeer blockFetchClientNull)
             , NtN.keepAliveProtocol = InitiatorProtocolOnly $ MiniProtocolCb $ \ctx channel ->
@@ -153,7 +166,7 @@ benchmarkConnectTxSubmit EnvConsts { .. } handshakeTracer submissionTracer codec
             , NtN.txSubmissionProtocol = InitiatorProtocolOnly $ MiniProtocolCb $ \_ctx channel ->
                                           runPeer
                                              submissionTracer
-                                             (cTxSubmission2Codec myCodecs)
+                                             (cTxSubmission2Codec (myCodecs n2nVer))
                                              channel
                                              (txSubmissionClientPeer myTxSubClient)
             , NtN.perasCertDiffusionProtocol = InitiatorProtocolOnly $ MiniProtocolCb $ \_ctx _channel ->
@@ -163,7 +176,7 @@ benchmarkConnectTxSubmit EnvConsts { .. } handshakeTracer submissionTracer codec
             , NtN.peerSharingProtocol = InitiatorProtocolOnly $ MiniProtocolCb $ \_ctx channel ->
                                           runPeer
                                              mempty
-                                             (cPeerSharingCodec myCodecs)
+                                             (cPeerSharingCodec (myCodecs n2nVer))
                                              channel
                                              (peerSharingClientPeer peerSharingClientNull)
             }
@@ -177,12 +190,12 @@ benchmarkConnectTxSubmit EnvConsts { .. } handshakeTracer submissionTracer codec
     -> remotePeer
     -> Channel IO ByteString
     -> IO ((), Maybe ByteString)
-  kaClient _version them channel = do
+  kaClient version them channel = do
     keepAliveRng <- newStdGen
     peerGSVMap <- liftIO . newTVarIO $ Map.singleton them defaultGSV
     runPeerWithLimits
       mempty
-      (cKeepAliveCodec myCodecs)
+      (cKeepAliveCodec (myCodecs version))
       (byteLimitsKeepAlive (const 0)) -- TODO: Real Bytelimits, see #1727
       timeLimitsKeepAlive
       channel
