@@ -507,7 +507,7 @@ EOF
         local hash=$(jq '."cardano-node".commit | .[:5]' -r <<<$manifest)
         local date_pref=$(date --utc +'%Y-%m-%d'-'%H-%M')
         if [[ "$batch_name" == "undefined" ]]
-        then batch_name=$(get_most_significant_git_tag)
+        then batch_name=$(get_most_significant_git_tag || echo "notag")
         fi
         local batch_inf=$(echo -n ${batch_name} | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z^0-9]//g')
         local prof_suf=$(test -v "WB_PROFILEDBUILD" && test -n "$WB_PROFILEDBUILD" -a "$WB_PROFILEDBUILD" = 'yes' && echo '-prof')
@@ -1103,8 +1103,14 @@ get_node_ghc_version(){
 }
 
 get_most_significant_git_tag(){
-    local lasttag=$(git describe --tags --abbrev=0)
-    local commhash=$(git rev-list -n 1 $lasttag)
-    local oldesttag=$(git tag --sort=creatordate --points-at $commhash | head -n1)
-    echo $oldesttag
+    local lasttag
+    # Check for repos with no tags.
+    if lasttag=$(git describe --tags --abbrev=0 2>/dev/null)
+    then
+        local commhash=$(git rev-list -n 1 $lasttag)
+        local oldesttag=$(git tag --sort=creatordate --points-at $commhash | head -n1)
+        echo $oldesttag
+    else
+      false
+    fi
 }
