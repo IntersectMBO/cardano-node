@@ -863,7 +863,7 @@ in {
           it. A key it does not recognise is kept, but outside any section,
           where the node will not resolve it.
 
-          In v3 an explicit section value takes precedence over the corresponding
+          An explicit section value takes precedence over the corresponding
           flat setting, including the entire object for LedgerDB or TraceOptions.
           Keep partial overrides flat to merge them with the service defaults.
 
@@ -1126,13 +1126,16 @@ in {
         in optional (paths != []) ''
           services.cardano-node instance ${toString i}: these section values override flat settings:
           ${concatMapStringsSep "\n" (path: "  ${path}") paths}
-          In v3 this replaces entire objects. Use flat keys for partial overrides.
+          This replaces entire objects. Use flat keys for partial overrides.
         '';
       in optionals generatesEnvelope (
         optional (stale != []) ''
           services.cardano-node: these config keys have been renamed by cardano-config:
           ${concatMapStringsSep "\n" (k: "  ${k} -> ${renamedKeys.${k}}") stale}
           mkEnvelope translates old names. Use the new names to match the published configs.
+          ${optionalString (elem "TxSubmissionLogicVersion" stale) ''
+            TxSubmissionLogic also changes the value. Use "V1" or { V2 = {}; }.
+          ''}
         ''
         ++ optional (unknown != []) ''
           services.cardano-node: cardano-config does not resolve these config keys:
