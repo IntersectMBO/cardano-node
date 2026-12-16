@@ -114,7 +114,15 @@
       iohkNix.overlays.utils
       (final: prev: {
         inherit customConfig;
-        bench-data-publish = cardano-automation.outputs.packages.${final.stdenv.hostPlatform.system}."bench-data-publish:exe:bench-data-publish";
+        # Built from source with our pkgs, as cardano-automation's own flake
+        # imports nixpkgs unstable for every system, x86_64-darwin included.
+        bench-data-publish =
+          (final.haskell-nix.hix.project {
+            src = cardano-automation.outPath;
+            # Its flake.lock still has the old haskell.nix pins, unused here.
+            silenceOrgMoveWarning = true;
+          })
+          .hsPkgs.bench-data-publish.components.exes.bench-data-publish;
         gitrev = final.customConfig.gitrev or self.rev or "0000000000000000000000000000000000000000";
         commonLib =
           lib
