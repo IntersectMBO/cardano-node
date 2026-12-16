@@ -1,4 +1,6 @@
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# OPTIONS_GHC -fno-warn-incomplete-patterns #-}
 
 -- | This module provides convenience functions when dealing
@@ -10,7 +12,11 @@ module Cardano.TxGenerator.Setup.NodeConfig
 
 import           Cardano.Api (BlockType (..), ProtocolInfoArgs (..))
 
+import           Cardano.Configuration (ConfigurationParsingError, defaultCliArgs)
 import qualified Cardano.Ledger.Api.Transition as Ledger (tcShelleyGenesisL)
+import           Cardano.Node.Configuration.CardanoConfigResolve (ConfigurationDialect (..),
+                   NodeConfigurationError, ResolvedNodeConfiguration (..),
+                   buildFromCardanoConfigWith, classifyConfigurationFile)
 import           Cardano.Node.Configuration.POM
 import           Cardano.Node.Handlers.Shutdown (ShutdownConfig (..))
 import           Cardano.Node.Protocol.Cardano
@@ -22,6 +28,7 @@ import           Cardano.TxGenerator.Types
 import qualified Ouroboros.Consensus.Cardano.Node as Consensus
 
 import           Control.Applicative (Const (Const), getConst)
+import           Control.Exception (Handler (..), catches)
 import           Control.Monad.Trans.Except (runExceptT)
 import           Data.Bifunctor (first)
 import           Data.Monoid
@@ -75,16 +82,38 @@ mkConsensusProtocol nodeConfig =
         <$> runExceptT (mkSomeConsensusProtocolCardano byronConfig shelleyConfig alonzoConfig conwayConfig dijkstraConfig hardforkConfig checkpointsConfig Nothing)
 
 -- | Creates a NodeConfiguration from a config file;
---   the result is devoid of any keys/credentials
+--   the result is devoid of any keys/credentials.
+--   The file is read with the parser its dialect calls for, as the node
+--   does: the flat (legacy) format with the node's own parser, the
+--   @cardano-config@ envelope with @cardano-config@. The envelope's settings
+--   all come from the file: the generator's command line is not the node's.
 mkNodeConfig :: FilePath -> IO (Either TxGenError NodeConfiguration)
 mkNodeConfig configFp_
-  = do
-    configYamlPc <- parseNodeConfigurationFP . Just $ configFp
-    return
-        $ first (TxGenError . ("mkNodeConfig: " ++))
-        $! makeNodeConfiguration (configYamlPc <> filesPc)
+  = classifyConfigurationFile configFp_ >>= \case
+      LegacyDialect        -> fromLegacy
+      CardanoConfigDialect -> fromCardanoConfig
   where
     configFp = ConfigYamlFilePath configFp_
+
+    mkError :: String -> TxGenError
+    mkError = TxGenError . ("mkNodeConfig: " ++)
+
+    fromLegacy = do
+      configYamlPc <- parseNodeConfigurationFP . Just $ configFp
+      return
+          $ first mkError
+          $! makeNodeConfiguration (configYamlPc <> filesPc)
+
+    -- cardano-config throws: on a file it cannot parse (genesis files and
+    -- their hashes included), and wrapped by the node on a configuration it
+    -- cannot resolve.
+    fromCardanoConfig =
+      (Right . rncConfiguration
+        <$> buildFromCardanoConfigWith configFp_ (defaultCliArgs configFp_))
+      `catches`
+        [ Handler $ \(e :: ConfigurationParsingError) -> pure . Left . mkError $ show e
+        , Handler $ \(e :: NodeConfigurationError)    -> pure . Left . mkError $ show e
+        ]
 
     filesPc :: PartialNodeConfiguration
     filesPc = defaultPartialNodeConfiguration
