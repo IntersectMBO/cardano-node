@@ -167,6 +167,9 @@ with pkgs.lib; let
             "DijkstraGenesisHash"
           ]
           // {
+            ## Always on: the node has no other mode since 10.6.
+            EnableP2P = true;
+
             ExperimentalHardForksEnabled = true;
             ExperimentalProtocolsEnabled = true;
             ChainSyncIdleTimeout = 0;

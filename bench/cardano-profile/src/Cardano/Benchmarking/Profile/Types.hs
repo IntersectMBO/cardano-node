@@ -20,7 +20,6 @@ module Cardano.Benchmarking.Profile.Types (
 , ChainDB (..), Chunks (..)
 
 , Node (..)
-, NodeVerbatim (..)
 
 , Generator (..), SubTxs (..)
 , Plutus (..), Redeemer (..), Variants (..), ScriptSource (..), ScriptPadding (..)
@@ -342,7 +341,8 @@ data Node = Node
     utxo_lsmt :: Bool
   , ssd_directory :: Maybe String
 
-  , verbatim :: NodeVerbatim
+  -- Properties passed directly to the node(s) "config.json" file.
+  , verbatim :: Aeson.Object
 
   -- TODO: "tracing_backend" is null or has a backend name!
   , trace_forwarding :: Bool -- TODO: Rename in workbench/bash from "tracer"
@@ -394,27 +394,6 @@ instance Aeson.FromJSON Node where
         <*> o Aeson..:  "shutdown_on_block_synced"
         <*> o Aeson..:? "snapshot_interval_override"
         <*> o Aeson..:? "slot_offset_override"
-
--- Properties passed directly to the node(s) "config.json" file.
-newtype NodeVerbatim = NodeVerbatim
-  { enableP2P :: Maybe Bool
-  }
-  deriving (Eq, Show, Generic)
-
--- `Nothing` properties are not in the final "config.json", not even "null".
-instance Aeson.ToJSON NodeVerbatim where
-  -- EnableP2P = true enforced; Node 10.6 won't support non-p2p topologies.
-  -- Therefore, any attempt to set this to false for a profile must be a critical error.
-  -- For backwards compatibility with Node < 10.6, we explicitly set EnableP2P = true in the config.
-  toJSON (NodeVerbatim (Just True)) = Aeson.object [ "EnableP2P" Aeson..= True ]
-  toJSON (NodeVerbatim _)           = error "NodeVerbatim: EnableP2P must be true; non-p2p topologies are no longer supported since Node 10.6"
-
-instance Aeson.FromJSON NodeVerbatim where
-  -- As it is the implicit default on Node 10.6, assumption for the default value changes
-  parseJSON =
-    Aeson.withObject "NodeVerbatim" $ \o -> do
-      NodeVerbatim
-        <$> o Aeson..:? "EnableP2P" Aeson..!= Just True
 
 --------------------------------------------------------------------------------
 
