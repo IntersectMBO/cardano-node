@@ -230,17 +230,6 @@ let
                 --replace-fail 'foreign import ccall "wallet_encrypted_' \
                                'foreign import ccall "cardano_addresses_wallet_encrypted_'
             '';
-            # haskell.nix's overlays/windows.nix selects
-            # ./patches/crypton-x509-system (no .patch suffix) for
-            # crypton-x509-system >= 1.7, and that path does not exist, so
-            # evaluating the Windows cross build fails outright. Drop the
-            # broken entry and make the same edit here instead, the way
-            # cardano-cli's flake does: mingw-w64 names the import library
-            # lowercase, so extra-libraries has to say crypt32, not Crypt32.
-            packages.crypton-x509-system.patches = lib.mkForce [ ];
-            packages.crypton-x509-system.postPatch = ''
-              substituteInPlace crypton-x509-system.cabal --replace-fail 'Crypt32' 'crypt32'
-            '';
             #packages.plutus-core.components.library.preBuild = ''
             #  export ISERV_ARGS="-v +RTS -Dl"
             #  export PROXY_ARGS=-v
