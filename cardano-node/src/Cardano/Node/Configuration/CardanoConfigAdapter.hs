@@ -455,7 +455,7 @@ nodeProtocolConfigurationFromCardanoConfig cfg =
 
 -- | Node 'NodeConfiguration' fields the adapter does not yet populate from
 -- @cardano-config@ (they keep the node defaults, so they show up as divergences
--- against POM). Closing these is the remaining work before POM can be dropped.
+-- against POM).
 adapterGaps :: [String]
 adapterGaps =
   [ "ncProtocolConfig: Byron PBFT signature threshold and supported-protocol-version"

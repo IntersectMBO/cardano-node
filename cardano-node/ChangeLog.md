@@ -17,6 +17,9 @@
   ([#6781](https://github.com/IntersectMBO/cardano-node/issues/6781))
 - The protocol version the node advertises in block headers is bumped from 11.5
   to 11.6.
+- New configuration key `PerasEnabled` (default `false`). When it is `true`, the
+  node enables the experimental Peras mini-protocols.
+  ([#6773](https://github.com/IntersectMBO/cardano-node/pull/6773))
 
 ## 11.2.3 -- 2026-11-18
 
