@@ -181,6 +181,12 @@ let
             };
           })
           ({ lib, pkgs, ...}: lib.mkIf (pkgs.stdenv.hostPlatform.isWindows) {
+            # The zlib DLL is called `libz.dll.1.3.2` in our nixpkgs, and it is
+            # linked into the `bin` of each exe with a relative symlink. The
+            # haskell.nix check derivations run a copy of that directory, where
+            # the symlink is broken, so wine does not find the DLL. Help it.
+            # TODO remove once haskell.nix `lib/check.nix` keeps these links.
+            testWrapper = lib.mkBefore [ "env" "Path=Z:${lib.getLib pkgs.zlib}/bin" ];
             packages.basement.configureFlags = [ "--hsc2hs-option=--cflag=-Wno-int-conversion" ];
             # This fix seems fairly fishy; but somehow it's required to make this work :confused_parrot:
             packages.unix-compat.postPatch = ''
