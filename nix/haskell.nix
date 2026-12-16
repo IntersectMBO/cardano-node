@@ -410,9 +410,24 @@ let
                   export WORKDIR=$TMP/testTracerExt
               '';
           })
-          ({pkgs, ...}: {
-              packages.proto-lens-protobuf-types.components.library.build-tools = [ pkgs.buildPackages.protobuf ];
-              packages.cardano-rpc.components.library.build-tools = [ pkgs.buildPackages.protobuf ];
+          ({pkgs, ...}:
+            let
+              inherit (pkgs.buildPackages) protobuf writeShellScriptBin;
+              # For musl targets haskell.nix sets LD_LIBRARY_PATH to the musl
+              # libstdc++ (for TH code that uses C++). protoc is a glibc program
+              # and segfaults when it loads that one instead of its own.
+              # TODO remove once our haskell.nix has
+              # https://github.com/ican-group/haskell.nix/pull/2728
+              protoc =
+                if pkgs.stdenv.hostPlatform.isMusl
+                then writeShellScriptBin "protoc" ''
+                  unset LD_LIBRARY_PATH
+                  exec ${protobuf}/bin/protoc "$@"
+                ''
+                else protobuf;
+            in {
+              packages.proto-lens-protobuf-types.components.library.build-tools = [ protoc ];
+              packages.cardano-rpc.components.library.build-tools = [ protoc ];
           })
           ({ lib, pkgs, ... }: lib.mkIf (!pkgs.stdenv.hostPlatform.isDarwin && !pkgs.stdenv.hostPlatform.isMusl) {
             # Needed for profiled builds to fix an issue loading recursion-schemes part of makeBaseFunctor
