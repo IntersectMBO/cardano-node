@@ -94,7 +94,7 @@
     # on darwin which calls this binary to find certificates
       pkgs.writeScriptBin "security" ''exec /usr/bin/security "$@"'';
 
-    windowsCompilerNixName = "ghc9122";
+    windowsCompilerNixName = "ghc9124";
 
     supportedSystems = import ./nix/supported-systems.nix;
     defaultSystem = head supportedSystems;
