@@ -482,7 +482,12 @@
     flake = eachSystem supportedSystems (
       system: let
         inherit (haskellNix) config;
-        pkgs = import nixpkgs {
+        # Match haskell.nix's fallback for Intel Macs. Nixpkgs 26.11 dropped x86_64-darwin.
+        nixpkgsForSystem =
+          if system == "x86_64-darwin"
+          then haskellNix.inputs.nixpkgs-2605
+          else nixpkgs;
+        pkgs = import nixpkgsForSystem {
           inherit config system overlays;
         };
         inherit (mkFlakeAttrs pkgs) environments packages checks apps project ciJobs devShells;
