@@ -139,6 +139,14 @@ let
             package-keys = ["plutus-tx-plugin"];
             packages.plutus-tx-plugin.components.library.platforms = with lib.platforms; [ linux darwin ];
           })
+          # This release ships Apache-2.0 in LICENSE and NOTICE but omits the
+          # Cabal license field, so nixpkgs rejects it as NONE.
+          {
+            packages.prettyprinter-configurable = { config, lib, ... }:
+              lib.mkIf (config.package.identifier.version == "1.36.0.0") {
+                package.license = lib.mkForce "Apache-2.0";
+              };
+          }
           # The haddock of GHC < 9.12.3 panics on `type data` declarations, e.g. the
           # TopTx type family or AllLedgerPeers ("tyConStupidTheta" panic, GHC issue
           # #25739, fixed in GHC 9.12.3). Disable haddock of the affected dependencies
