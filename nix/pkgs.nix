@@ -64,6 +64,13 @@ in with final;
             lib.mkIf (lib.versionAtLeast config.package.identifier.version "2") false;
         };
       })
+      # dependent-map declares `OtherLicense`, which nixpkgs rejects as unfree,
+      # but its LICENSE is public domain plus the BSD-style licences of the
+      # containers code it derives from. It reaches us through
+      # haskell-language-server, also a project of its own.
+      (_: prev.haskell-nix.haskellLib.addPackageKeys {
+        packages.dependent-map.package.license = lib.mkForce "BSD-3-Clause";
+      })
     ];
   };
 
