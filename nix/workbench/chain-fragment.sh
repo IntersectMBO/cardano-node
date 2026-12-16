@@ -7,7 +7,8 @@ usage_chain_fragment() {
                                  fragment usable by the $(blue beacon) tool: copies the
                                  node's $(blue db/), the byron/alonzo/conway/dijkstra
                                  genesis files and the untrimmed shelley genesis,
-                                 patches $(blue config.json)'s genesis paths, and adds
+                                 writes a flat $(blue config.json) for them from the
+                                 node's $(blue config.yaml), and adds
                                  a minimal $(blue beacon-data/chain/chain-register.json)
                                  entry (with $(blue chFromSlot) left unset, for manual
                                  refinement once a representative starting slot has
@@ -43,7 +44,7 @@ export )
     test -d "$run_dir"                               || fatal "chain-fragment: run directory not found: $run_dir"
     test -d "$consensus_tools_dir"                    || fatal "chain-fragment: ouroboros-consensus-tools path not found: $consensus_tools_dir"
     test -d "$node_dir/db"                             || fatal "chain-fragment: missing $node_dir/db (not a single-node/solo run?)"
-    test -f "$node_dir/config.json"                    || fatal "chain-fragment: missing $node_dir/config.json"
+    test -f "$node_dir/config.yaml"                    || fatal "chain-fragment: missing $node_dir/config.yaml"
     test -f "$run_dir/profile.json"                    || fatal "chain-fragment: missing $run_dir/profile.json"
     test -e "$genesis_dir/genesis.shelley.json.orig"   || fatal "chain-fragment: missing $genesis_dir/genesis.shelley.json.orig"
 
@@ -77,10 +78,18 @@ export )
     ## full, untrimmed one it was trimmed from.
     cp -L "$genesis_dir"/genesis.shelley.json.orig "$dest_dir"/genesis.shelley.json
 
-    jq '
-      (.AlonzoGenesisFile, .ByronGenesisFile, .ConwayGenesisFile, .DijkstraGenesisFile, .ShelleyGenesisFile)
-        |= ("./" + (. / "/" | last))
-    ' "$node_dir"/config.json > "$dest_dir"/config.json
+    ## The consensus tools take the flat format: beacon reads its
+    ## ShelleyGenesisFile at the top level, and db-analyser wants every
+    ## *GenesisHash next to its file. Those are the envelope's Protocol and
+    ## Testing sections, flattened. The shelley genesis copied above is not the
+    ## one the node ran with, so its hash is recomputed.
+    # shellcheck disable=SC2016  # $shelley_hash is a jq --arg binding
+    jq --arg shelley_hash "$(genesis_raw_bytes_hash "$dest_dir"/genesis.shelley.json)" '
+      .Configuration | .Protocol + .Testing
+      | (.AlonzoGenesisFile, .ByronGenesisFile, .ConwayGenesisFile, .DijkstraGenesisFile, .ShelleyGenesisFile)
+          |= ("./" + (. / "/" | last))
+      | .ShelleyGenesisHash = $shelley_hash
+    ' "$node_dir"/config.yaml > "$dest_dir"/config.json
 
     # shellcheck disable=SC2016  # $name/$desc are jq --arg bindings, not shell vars
     jq_fmutate "$register_file" \

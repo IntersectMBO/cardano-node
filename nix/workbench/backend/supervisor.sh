@@ -67,8 +67,6 @@ case "$op" in
            mkdir -p                                       "$node_dir"
            jq ".[\"$node\"].start"           -r  $svcs  > "$node_dir"/start.sh
            chmod +x                                       "$node_dir"/start.sh
-           ## Legacy: the flat document, which the node no longer reads.
-           jq ".[\"$node\"][\"config-json\"]"    $svcs  > "$node_dir"/config.json
            ## cardano-config: the enveloped document, and the file it names.
            jq ".[\"$node\"][\"config-yaml\"]"    $svcs  > "$node_dir"/config.yaml
            jq ".[\"$node\"][\"hermod-tracing\"]" $svcs  > "$node_dir"/hermod-tracing.json

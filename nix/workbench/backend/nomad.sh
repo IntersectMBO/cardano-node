@@ -170,7 +170,7 @@ backend_nomad() {
       local nodes=($(jq_tolist keys "${dir}"/node-specs.json))
       for node in ${nodes[*]}
       do
-        # Files "start.sh", "config.json" and "topology.sh" that usually go in
+        # Files "start.sh", "config.yaml" and "topology.sh" that usually go in
         # here are copied from the Task/container once it's started because the
         # contents are created or patched using Nomad's "template" stanza in the
         # job spec and we want to hold a copy of what was actually run.
@@ -2905,9 +2905,6 @@ backend_nomad() {
       backend_nomad task-file-contents "${dir}" "${node}" \
         run/current/"${node}"/start.sh                    \
       > "${dir}"/"${node}"/start.sh
-      backend_nomad task-file-contents "${dir}" "${node}" \
-        run/current/"${node}"/config.json                 \
-      > "${dir}"/"${node}"/config.json
       backend_nomad task-file-contents "${dir}" "${node}" \
         run/current/"${node}"/config.yaml                 \
       > "${dir}"/"${node}"/config.yaml

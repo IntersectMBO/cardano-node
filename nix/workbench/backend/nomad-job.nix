@@ -829,18 +829,7 @@ let
               error_on_missing_key = true;
               perms = "744"; # Only for every "start.sh" script. Default: "644"
             }
-            ## Node configuration file: the flat (old) node config, for the
-            ## tools that still need it.
-            {
-              env = false;
-              destination = "local/${stateDir}/${nodeSpec.name}/config.json";
-              data = escapeTemplate (lib.generators.toJSON {}
-                profileBundle.node-services."${nodeSpec.name}".config-json);
-              change_mode = "noop";
-              error_on_missing_key = true;
-            }
-            ## Node configuration file: the enveloped node config, the one
-            ## the node reads.
+            ## Node configuration file: the enveloped node config.
             {
               env = false;
               destination = "local/${stateDir}/${nodeSpec.name}/config.yaml";

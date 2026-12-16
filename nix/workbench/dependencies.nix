@@ -13,10 +13,11 @@
 # - - pkgs:     from this nixpkgs, whatever the node is built with.
 # - - cardano:  from `haskellProject` (see below), and the one group
 #               "./default.nix" overrides for the services under `useCabalRun`.
-# - build:    what BUILDS the profile data: `wb profile` and `wb topology`,
-#             called inside the derivations in "./profile/profile.nix" and
-#             "./service/nodes.nix". Never ships, and must not: a checkout that
-#             only replays materialised profile data has neither package.
+# - build:    what BUILDS the profile data: `wb profile`, `wb topology` and
+#             `cardano-config migrate`, called inside the derivations in
+#             "./profile/profile.nix" and "./service/nodes.nix". Never ships,
+#             and must not: a checkout that only replays materialised profile
+#             data has none of these packages.
 # Entries layout: All keyed by its nixpkgs attribute PATH.
 # - package:  the derivation, for whoever puts it on PATH.
 # - flake-reference, flake-output:
@@ -29,7 +30,7 @@
 #             `useCabalRun`, and spells `exe` out rather than joining.
 # - exe:      the whole invocation, for the groups where the package name IS
 #             the command, so the caller concatenates nothing.
-# - runNeeds: false on the four a `wb start` / `wb analyse` run never reaches.
+# - runNeeds: false on the three a `wb start` / `wb analyse` run never reaches.
 #             Absent means true. Carried per entry so a reader can tell an
 #             optional tool from a required one.
 #
@@ -228,17 +229,6 @@
               flake-output    = "cardanoNodePackages.cardano-cli.passthru.noGitRev";
             }
           ;
-          cardano-config = rec
-            { # Under `hsPkgs.<pkg>`, cardano-node brings it from an external repo.
-              # No workbench script calls it: it is in the shell for manual use.
-              package  = haskellProject.hsPkgs.cardano-config.components.exes.cardano-config;
-              dir      = "${package}/bin";
-              exe      = "${dir}/cardano-config";
-              runNeeds = false;
-              flake-reference = "github:intersectmbo/cardano-node";
-              flake-output    = "cardanoNodeProject.hsPkgs.cardano-config.components.exes.cardano-config";
-            }
-          ;
           cardano-tracer = rec
             { package  = haskellProject.exes.cardano-tracer;
               dir      = "${package}/bin";
@@ -277,8 +267,8 @@
       ;
     }
   ;
-  # What BUILDS the profile data, as opposed to what runs it: `wb profile`
-  # and `wb topology` invoke these inside the derivations in
+  # What BUILDS the profile data, as opposed to what runs it: `wb profile`,
+  # `wb topology` and `cardano-config migrate` run inside the derivations in
   # ./profile/profile.nix and ./service/nodes.nix. Same no-git-rev reason as
   # `cardano` above. No emitted script reaches these.
   build =
@@ -296,6 +286,18 @@
           exe      = "${dir}/cardano-topology";
           flake-reference = "github:intersectmbo/cardano-node";
           flake-output    = "cardanoNodePackages.cardano-topology";
+        }
+      ;
+      # `cardano-config migrate` projects a profile's flat `.node.verbatim`
+      # into the node's enveloped config (./service/nodes.nix). Also in the
+      # shell, for manual use.
+      cardano-config = rec
+        { # Under `hsPkgs.<pkg>`, cardano-node brings it from an external repo.
+          package  = haskellProject.hsPkgs.cardano-config.components.exes.cardano-config;
+          dir      = "${package}/bin";
+          exe      = "${dir}/cardano-config";
+          flake-reference = "github:intersectmbo/cardano-node";
+          flake-output    = "project.x86_64-linux.hsPkgs.cardano-config.components.exes.cardano-config";
         }
       ;
     }

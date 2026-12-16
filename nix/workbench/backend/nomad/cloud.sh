@@ -1154,7 +1154,8 @@ fetch-logs-ssh-node() {
   ##############################################################################
   msg "$(blue Fetching) $(yellow "program \"node\"") run files from $(yellow "\"${node}\" (\"${public_ipv4}\")") ..."
   if ! rsync -e "${ssh_command}" -au                          \
-         -f'- start.sh' -f'- config.json' -f'- topology.json' \
+         -f'- start.sh' -f'- config.yaml' -f'- topology.json' \
+         -f'- hermod-tracing.json'                            \
          -f'- node.socket' -f'- db/'                          \
          "${public_ipv4}":/local/run/current/"${node}"/       \
          "${dir}"/"${node}"/

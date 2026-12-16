@@ -78,7 +78,7 @@ let
       sigKey              = "../genesis/utxo-keys/utxo1/utxo.skey";
       runScriptFile       = "run-script.json";
       ## path to the config and socket of the locally running node.
-      nodeConfigFile      = "../${runningNode}/config.json";
+      nodeConfigFile      = "../${runningNode}/config.yaml";
       localNodeSocketPath = "../${runningNode}/node.socket";
       ## Relative paths to use for the Plutus redeemer and datum properties.
       ## The workbench backend requested handles the creation of these files.

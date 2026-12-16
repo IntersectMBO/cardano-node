@@ -168,10 +168,10 @@ with pkgs.lib; let
   ## the genesis backend, after this config, so nothing here knows their
   ## hashes. A preset, whose genesis is a published one, states its own.
   ##
-  ## `config.json` needs none -- the node computes them. `config.yaml` makes
-  ## each one mandatory beside the file it names. The genesis backend adds
-  ## them to every `config.yaml` of the run when it derives the run's genesis
-  ## (`genesis_add_config_hashes`, genesis/genesis.sh).
+  ## `config.yaml` makes each one mandatory beside the file it names. The
+  ## genesis backend adds them to every `config.yaml` of the run when it
+  ## derives the run's genesis (`genesis_add_config_hashes`,
+  ## genesis/genesis.sh).
   ##
   ## Split by the section that owns each: the enveloped config keeps the four
   ## era hashes under `Protocol`, and the experimental era's under `Testing`,
@@ -185,7 +185,6 @@ with pkgs.lib; let
   testingGenesisHashKeys = [
     "DijkstraGenesisHash"
   ];
-  genesisHashKeys = protocolGenesisHashKeys ++ testingGenesisHashKeys;
 
   ## Where each era's genesis lands, relative to a node's run directory.
   ##
@@ -258,11 +257,9 @@ with pkgs.lib; let
 
   ## The node's tracing configuration.
   ##
-  ## `./tracing.nix` is a config-to-config function, and the only tracing keys
-  ## in what the legacy config hands it come from `baseNodeConfig` -- nothing
-  ## the workbench, a preset or `.node.verbatim` sets is one. So handing it
-  ## `baseNodeConfig` alone and keeping the tracing keys of the result is what
-  ## the legacy config ends up with, whatever `baseNodeConfig` carries.
+  ## `./tracing.nix` is a config-to-config function, written for the flat
+  ## format: handed `baseNodeConfig`, which carries the logging defaults, it
+  ## returns it with the tracing keys set. Only those keys are kept.
   tracingConfig = nodeSpec:
     filterAttrs
       (name: _: __elem name hermodTracingKeys)
@@ -279,76 +276,12 @@ with pkgs.lib; let
   withLsmt = isProducer: profile.node.utxo_lsmt && isProducer;
 
   ##############################################################################
-  ## The legacy config: `config.json`, flat, as the node has always read it.
-  ##
-  ## Four layers, applied in order: `baseNodeConfig` with the workbench's own
-  ## settings on top, then either a preset or the era hardforks, then the
-  ## profile's verbatim section, then the tracing backend.
-  ##############################################################################
-
-  mkNodeConfigJson = { i, isProducer, ... } @ nodeSpec: valency:
-    import ./tracing.nix
-    {
-      inherit (pkgs) lib;
-      inherit nodeSpec;
-      inherit (profile.node) tracing_backend tracer;
-    }
-    (recursiveUpdate
-      (recursiveUpdate
-        (removeAttrs baseNodeConfig genesisHashKeys
-          // {
-            ExperimentalHardForksEnabled = experimentalHardForksEnabled;
-            ExperimentalProtocolsEnabled = experimentalProtocolsEnabled;
-            ChainSyncIdleTimeout         = chainSyncIdleTimeout;
-            PeerSharing                  = peerSharing;
-
-            SyncTargetNumberOfActivePeers      = targetNumberOfActivePeers valency;
-            SyncTargetNumberOfEstablishedPeers = targetNumberOfEstablishedPeers valency;
-            TargetNumberOfActivePeers          = targetNumberOfActivePeers valency;
-            TargetNumberOfEstablishedPeers     = targetNumberOfEstablishedPeers valency;
-
-            TxSubmissionInitDelay = txSubmissionInitDelay;
-
-            ByronGenesisFile    = genesisFiles.byron;
-            ShelleyGenesisFile  = genesisFiles.shelley;
-            AlonzoGenesisFile   = genesisFiles.alonzo;
-            ConwayGenesisFile   = genesisFiles.conway;
-            DijkstraGenesisFile = genesisFiles.dijkstra;
-
-            ## Deprecated top level option, in seconds: the only one node
-            ## 11.0.X and earlier read from this config (they ignore the
-            ## LedgerDB.Snapshots section below). Later nodes accept it
-            ## with a deprecation warning, the LedgerDB.Snapshots value
-            ## taking precedence.
-            SnapshotInterval = snapshotIntervalSeconds;
-
-            ## The Snapshots section applies regardless of backend choice
-            ## The Backend key, when absent, defaults to "V2InMemory".
-            LedgerDB =
-              {
-                Snapshots = {
-                  SnapshotInterval = snapshotIntervalSlots;
-                  SlotOffset       = snapshotSlotOffset;
-                  RateLimit        = snapshotRateLimit;
-                  MinDelay         = snapshotMinDelay;
-                  MaxDelay         = snapshotMaxDelay;
-                };
-              }
-              // optionalAttrs (withLsmt isProducer) {
-                Backend         = "V2LSM";
-                LSMDatabasePath = liveTablesPath i;
-              };
-          })
-        (presetConfig // hardforks))
-      profile.node.verbatim);
-
-  ##############################################################################
   ## The enveloped config: `config.yaml`, as IntersectMBO/cardano-config reads
   ## it -- https://github.com/IntersectMBO/cardano-config
   ##
-  ## The same parameters, grouped under the section that owns each key. Where
-  ## it differs from `config.json` above, the difference is the format's and
-  ## not the workbench's:
+  ## The parameters above, grouped under the section that owns each key. Where
+  ## it differs from the flat format the node read before, the difference is
+  ## the format's and not the workbench's:
   ##
   ##  * `Protocol` (the selector) and `LastKnownBlockVersion-*` are gone, as
   ##    consensus defaults, and `EnableP2P` with them: P2P is the only mode.
@@ -368,17 +301,14 @@ with pkgs.lib; let
   ## This is what a node reads: `nodeServiceConfig` points the start script's
   ## `--config` at `config.yaml`, and the node tells the two formats apart by
   ## the `Configuration` key this one has
-  ## (`Cardano.Node.Configuration.CardanoConfigResolve`). `config.json` is
-  ## materialised beside it, unread by the node, for everything else that
-  ## still wants the flat document -- the generator points its
-  ## `nodeConfigFile` at it.
+  ## (`Cardano.Node.Configuration.CardanoConfigResolve`). So does the
+  ## generator, whose `nodeConfigFile` names it too.
   ##
   ## NOTE: what comes out of here does not resolve on its own. The format
-  ## makes every `*GenesisHash` mandatory beside the file it names, where the
-  ## legacy config has the node compute them, and nothing at evaluation time
-  ## can state them: the genesis files do not exist until the genesis backend
-  ## has run. The backend fills them in once they do -- see
-  ## `genesisHashKeys` above.
+  ## makes every `*GenesisHash` mandatory beside the file it names, and
+  ## nothing at evaluation time can state them: the genesis files do not
+  ## exist until the genesis backend has run. The backend fills them in once
+  ## they do -- see `protocolGenesisHashKeys` above.
   ##############################################################################
 
   ## The format version this is written for, and the schema describing it.
@@ -416,12 +346,34 @@ with pkgs.lib; let
   presetTesting =
     filterAttrs (name: _: __elem name testingGenesisHashKeys) presetConfig;
 
+  ## The profile's `.node.verbatim`: flat keys, as the profile states them,
+  ## applied last. `cardano-config migrate` puts each under the section that
+  ## owns it, renamed where this format renamed it, and drops what it dropped
+  ## (`EnableP2P`); a key it does not know stays as it is, for the node to
+  ## warn about. Its tracing keys are dropped here: the tracing backend has the
+  ## last word, as it always had.
+  verbatimConfiguration =
+    if profile.node.verbatim == {} then {}
+    else
+      let migrated =
+            pkgs.runCommand "workbench-profile-files-${profileName}-verbatim"
+              { verbatim = __toJSON profile.node.verbatim;
+                passAsFile = [ "verbatim" ];
+              }
+              ''
+              ${workbenchDependencies.build.cardano-config.exe} \
+                migrate "$verbatimPath" > "$out"
+              '';
+      in removeAttrs
+           (__fromJSON (__readFile migrated)).Configuration
+           [ "HermodTracing" ];
+
   mkNodeConfigYaml = { i, isProducer, ... } @ nodeSpec: valency:
     {
       "$schema" = envelopeSchema;
       Version   = envelopeVersion;
 
-      Configuration = {
+      Configuration = recursiveUpdate {
 
         Protocol =
           {
@@ -436,9 +388,8 @@ with pkgs.lib; let
             ConwayGenesisFile  = genesisFiles.conway;
 
             ## The four `*GenesisHash` keys this section requires are
-            ## absent for the same reason they are absent from `config.json`,
-            ## and are filled in by the backend: see
-            ## `protocolGenesisHashKeys` above. A preset states its own.
+            ## filled in by the backend: see `protocolGenesisHashKeys`
+            ## above. A preset states its own.
           }
           // presetProtocol;
 
@@ -482,7 +433,8 @@ with pkgs.lib; let
         ## Not the tracing configuration but the name of the file holding
         ## it, materialised beside this one -- see `tracingConfigFile`.
         HermodTracing = tracingConfigFile;
-      };
+      }
+      verbatimConfiguration;
     };
 
   ##
@@ -505,9 +457,8 @@ with pkgs.lib; let
       socketPath = "node.socket";
       topology = "topology.json";
       ## What `--config` points at: the enveloped document, which the node
-      ## tells from the flat one by its `Configuration` key. Both are
-      ## materialised next to each other -- see `mkNodeConfigYaml` above and
-      ## `wb backend allocate-run`.
+      ## tells from the flat one by its `Configuration` key -- see
+      ## `mkNodeConfigYaml` above and `wb backend allocate-run`.
       nodeConfigFile = "config.yaml";
 
       # Allow for local clusters to have multiple on-disk (LSM-tree) directories in the same physical ssd_directory;
@@ -515,8 +466,9 @@ with pkgs.lib; let
       withUtxoHdLsmt   = profile.node.utxo_lsmt && isProducer;
       lsmDatabasePath  = liveTablesPath i;
 
-      nodeConfig = mkNodeConfigJson nodeSpec valency;
-
+      ## With `nodeConfigFile` set, the module reads nothing of this but
+      ## `Protocol`, to pick the key arguments it passes the node.
+      nodeConfig = { inherit (baseNodeConfig) Protocol; };
 
       extraArgs =
         optionals (nodeSpec.shutdown_on_block_synced != null) [
@@ -664,24 +616,13 @@ with pkgs.lib; let
       ${service.script}
     '';
 
-    ## The node's configuration, in both formats: the flat document the node
-    ## read until now, and the enveloped one it reads from here on. The same
-    ## settings either way -- see the two builders above.
-    ##
-    ## Both are materialised, side by side in the node's run directory, as
-    ## `config.json` and `config.yaml` (`wb backend allocate-run`). Only the
-    ## second is read by the node.
-    ##
-    ## The legacy one comes back out of the module, which is where a backend
-    ## service-module could still reach it; the enveloped one is built here.
-    config-json = service.nodeConfig;
+    ## The node's configuration, materialised in its run directory as
+    ## `config.yaml` (`wb backend allocate-run`).
     config-yaml = mkNodeConfigYaml nodeSpec valency;
 
-    ## The tracing configuration, materialised as a third file beside them:
-    ## `config.yaml` names it instead of carrying it (`tracingConfigFile`),
-    ## so it has to exist for that document to resolve. `config.json` carries
-    ## the same object inline -- this is one configuration written twice, not
-    ## two of them, which is why both come off `tracingConfig`.
+    ## The tracing configuration, materialised beside it: `config.yaml` names
+    ## it instead of carrying it (`tracingConfigFile`), so it has to exist for
+    ## that document to resolve.
     hermod-tracing = tracingConfig nodeSpec;
 
   in {
@@ -689,8 +630,6 @@ with pkgs.lib; let
     ## own `let` just above; `runtimeDeps` comes from the file's, at the top.
     inherit runtimeDeps;
     inherit start;
-    ## Legacy: the flat document, which the node no longer reads.
-    inherit config-json;
     ## cardano-config: the enveloped document, and the file it names.
     inherit config-yaml hermod-tracing;
     inherit topology;
@@ -699,6 +638,6 @@ with pkgs.lib; let
 in
 
   ##
-  ## node-services :: Map NodeName (Script, NodeConfig x2, Topology)
+  ## node-services :: Map NodeName (Script, NodeConfig, TracingConfig, Topology)
   ##
   mapAttrs (_: nodeService) nodeSpecs
