@@ -3,6 +3,38 @@
 `cardano-testnet` starts a local Cardano cluster: it generates the genesis files, keys and configuration for a set of nodes, starts the nodes, and keeps the cluster running until stopped.
 It is useful for testing custom cluster configurations locally.
 
+This is an approximate diagram of the dependencies among the different components:
+
+```mermaid
+stateDiagram-v2
+    ct: cardano-testnet
+    cn: cardano-node
+    cc: cardano-cli
+    ctr: cardano-tracer
+    rpc: cardano-rpc
+    tr: trace-dispatcher
+    ca: cardano-api
+    co: ouroboros-consensus
+    on: ouroboros-network
+    cl: cardano-ledger
+    p: plutus
+    ct --> cn
+    ct --> cc
+    ct --> ctr
+    cn --> ca
+    cn --> rpc
+    cn --> tr
+    cc --> ca
+    ctr --> tr
+    rpc --> ca
+    ca --> co
+    ca --> on
+    co --> on
+    co --> cl
+    ca --> cl
+    cl --> p
+```
+
 ## Getting cardano-testnet
 
 `cardano-testnet` ships with [cardano-node releases](https://github.com/IntersectMBO/cardano-node/releases): release archives contain the `cardano-testnet` binary alongside `cardano-node` and `cardano-cli`.
