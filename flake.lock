@@ -168,31 +168,6 @@
         "type": "github"
       }
     },
-    "cardano-automation": {
-      "inputs": {
-        "flake-utils": "flake-utils",
-        "hackageNix": "hackageNix",
-        "haskellNix": [
-          "haskellNix"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1764682512,
-        "narHash": "sha256-yY3yIBmiCKsZ7YN++ttEKZiVMIHjjlAngFWaTGvBBvg=",
-        "owner": "input-output-hk",
-        "repo": "cardano-automation",
-        "rev": "9a91636c94317bff98ebf6b913f8c38beef0b374",
-        "type": "github"
-      },
-      "original": {
-        "owner": "input-output-hk",
-        "repo": "cardano-automation",
-        "type": "github"
-      }
-    },
     "cardano-config": {
       "flake": false,
       "locked": {

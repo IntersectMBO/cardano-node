@@ -13,7 +13,7 @@ repository cardano-haskell-packages
 -- See CONTRIBUTING for information about these, including some Nix commands
 -- you need to run if you change them
 index-state:
-  , hackage.haskell.org 2026-11-06T11:11:15Z
+  , hackage.haskell.org 2026-12-16T02:57:40Z
   , cardano-haskell-packages 2026-12-17T00:55:19Z
 
 constraints:
@@ -138,37 +138,49 @@ if impl(ghc >= 9.14)
 -- Integration branch for cardano-node 11.3: pins upstream packages that are not
 -- released yet. Bump these between merges and remove them before merging to master.
 
--- cardano-api and cardano-cli release-node-11.3.
+-- Points to cardano-base/master (released to CHaP and just not yet in index)
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-base
+  tag: f779339b041bd0fa404c525bf5c90075e9b33764
+  --sha256: sha256-amySFseGtKgpJL6WWKmSL2AnoQ7bhsgfFHup/gVXyUs=
+  subdir:
+    cardano-base
+    cardano-crypto-class
+    cardano-crypto-leios
+
+-- Points to cardano-api/release-node-11.3
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: f6bffb1ba7b5a86740f6acc19b229f741118a139
-  --sha256: sha256-69eGAKoFO/nCJdcp8KOzg2KQpz2yuI7N3PBK4M1tF2s=
+  tag: 045e2d86d52f0848030aea9d7566688563ff6a4c
+  --sha256: sha256-7/FMQE+W0HVxM1vf1d20E+VgVXJwyeYbhsorhXTaBBA=
   subdir:
     cardano-api
     cardano-rpc
 
+-- Points to cardano-cli/release-node-11.3
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: bac74c2ec82991902903799a3afb0de753b96eac
-  --sha256: sha256-DHR/AQk5QogSQh60LZR1LDy9cIgHSxP8wzaaWBjzX60=
+  tag: 8c7642dd41f0568c6b949b4ff6edd88cbd5132e4
+  --sha256: sha256-DOGl8MB3AWhSuIsbz5A1m1MMqK6/M6EwAChd79eMc6A=
   subdir:
     cardano-cli
 
--- ouroboros-consensus #2588: the proven Leios keys, on #2581, and the
--- cardano-ledger it pins (#6226), with cardano-base master.
+-- Points to ouroboros-consensus/main
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: eac72853730ec42099d4712dc0bc5d5eff9fcc23
-  --sha256: sha256-H1uTwnJq4/NwAS+ttw2GaTJ3BFPGj6SJXomxgK3Z5x8=
+  tag: 6cae3b8adc88b666cb5df5149ff47cc2b448fafe
+  --sha256: sha256-2PvZE1aa8rIFw6fhV4N6vQUmJaqIKA7k1saErdRkLHA=
 
+-- Points to cardano-ledger/master
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
-  tag: ed210768ede6fe807a3f0338b6c223ae9f44029a
-  --sha256: sha256-1Vg2HATbgEp2PUktnfXuQD09vdhFu0YBlxg3eVy2plo=
+  tag: c13304bd3969c0b0715956a9fd53a9297c459185
+  --sha256: sha256-dPIx+sUOuJgsIAUJ9KRE7NnkDDr0Y0J3UyGjRWkQAbk=
   subdir:
     libs/cardano-data
     libs/cardano-ledger-api
@@ -192,41 +204,20 @@ source-repository-package
     eras/conway/impl
     eras/dijkstra/impl
 
+-- Points to cardano-config/main
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-config
-  tag: e50871837e949b37084e930c9bf48213765263ad
-  --sha256: sha256-ecSbL1XgfXY8ew9dnVimUwRjPEEaiYAJ3sblPWqly4I=
+  tag: 289a06f1b4846bb32469693a21ef503addbf1f2b
+  --sha256: sha256-mjumCv7bqk5MRFYHpCdZV5OdAcLE4SaD8soaUlzAMLQ=
 
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-base
-  tag: 0e09588551fc519720cba17d1016c2f25666aff6
-  --sha256: sha256-TA3c9D4YPWzNE7HF/xNe7o2nEk7V5mo2jS5tdVo/iV4=
-  subdir:
-    cardano-crypto-class
-    cardano-crypto-leios
-
--- cardano-keys release-node-11.3, which builds against cardano-crypto-class 2.7.
+-- Points to cardano-keys/release-node-11.3
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-keys
   tag: d51b14a7b796972382b0705a13a10c536049f924
   --sha256: sha256-rwH4hr5LOgLTYlj8cUULhRaltd2FA5sajtv7qRFxVtw=
   subdir: cardano-keys
-
--- ouroboros-consensus still carries version 5.0.
-allow-older: *:ouroboros-consensus
-
--- As ouroboros-consensus does.
-allow-newer:
-    , cardano-config:cardano-crypto-class
-    , kes-agent:cardano-crypto-class
-    , cardano-keys:cardano-ledger-core
-    , cardano-keys:cardano-ledger-shelley
-    , cardano-keys:cardano-protocol
-    , kes-agent:network-mux
-    , kes-agent:ouroboros-network
 
 -- Until ekg-forward is revised for the ouroboros-network 3.0.0.0 release.
 allow-newer:
