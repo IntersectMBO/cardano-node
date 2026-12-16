@@ -1,5 +1,10 @@
 # Changelog for cardano-node
 
+## 11.3.0 -- UNRELEASED
+
+- Requires a patched GHC to avoid overwhelming the TimerManager. See [this GHC issue](https://gitlab.haskell.org/ghc/ghc/-/issues/9809) and [merge request](https://gitlab.haskell.org/ghc/ghc/-/merge_requests/16863), as well as this [haskell.nix PR](https://github.com/ican-group/haskell.nix/pull/2609). The GHC versions used by the nix build are
+patched [here](https://github.com/ican-group/haskell.nix/blob/dce9fb235b635754403e624fe1cbadc57200f3b2/overlays/bootstrap.nix#L444-L458)
+
 ## 11.2.4 -- 2026-12-08
 
 - Update bounds: ouroboros-network-2.1, ouroboros-consensus-5.5,
