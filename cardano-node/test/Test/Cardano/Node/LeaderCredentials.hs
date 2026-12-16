@@ -94,9 +94,9 @@ prop_mixedPools = withTests 1 $ property $ do
 prop_optionalValues :: Property
 prop_optionalValues = withTests 1 $ property $ do
   result <- evalIO $ loadBulk $ Aeson.toJSON
-    [bulkEntry 1, bulkEntry 2 ++ [Aeson.Null], bulkEntry 3 ++ [Aeson.toJSON ([] :: [Aeson.Value])]]
+    [bulkEntry 1, bulkEntry 2 ++ [Aeson.toJSON ([] :: [Aeson.Value])]]
   credentials <- evalEither result
-  votingKeys credentials === [[], [], []]
+  votingKeys credentials === [[], []]
   empty <- evalIO $ loadBulk $ Aeson.toJSON ([] :: [Aeson.Value])
   emptyCredentials <- evalEither empty
   votingKeys emptyCredentials === []
@@ -112,6 +112,7 @@ prop_malformedShape = withTests 1 $ property $
  where
   malformed =
     [ Aeson.toJSON [take 2 $ bulkEntry 1]
+    , Aeson.toJSON [bulkEntry 1 ++ [Aeson.Null]]
     , Aeson.toJSON [bulkEntry 1 ++ [Aeson.Null, Aeson.Null]]
     , Aeson.toJSON [bulkEntry 1 ++ [Aeson.String "bls.skey"]]
     , Aeson.object []
