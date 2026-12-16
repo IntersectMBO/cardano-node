@@ -13,7 +13,7 @@ repository cardano-haskell-packages
 -- See CONTRIBUTING for information about these, including some Nix commands
 -- you need to run if you change them
 index-state:
-  , hackage.haskell.org 2026-12-16T02:57:40Z
+  , hackage.haskell.org 2026-12-17T08:38:45Z
   , cardano-haskell-packages 2026-12-17T00:55:19Z
 
 constraints:
@@ -141,23 +141,12 @@ if impl(ghc >= 9.14)
 -- Integration branch for cardano-node 11.3: pins upstream packages that are not
 -- released yet. Bump these between merges and remove them before merging to master.
 
--- Points to cardano-base/master (released to CHaP and just not yet in index)
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-base
-  tag: f779339b041bd0fa404c525bf5c90075e9b33764
-  --sha256: sha256-amySFseGtKgpJL6WWKmSL2AnoQ7bhsgfFHup/gVXyUs=
-  subdir:
-    cardano-base
-    cardano-crypto-class
-    cardano-crypto-leios
-
 -- Points to cardano-api/release-node-11.3
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: 045e2d86d52f0848030aea9d7566688563ff6a4c
-  --sha256: sha256-7/FMQE+W0HVxM1vf1d20E+VgVXJwyeYbhsorhXTaBBA=
+  tag: d178871f55b9adbe7eac1e4a4de321a4e64f9eb0
+  --sha256: sha256-b+MXhHmy2TqUvEmOQyoHtvoUslcPcsiNQ2RNcphCTow=
   subdir:
     cardano-api
     cardano-rpc
@@ -166,8 +155,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: 8c7642dd41f0568c6b949b4ff6edd88cbd5132e4
-  --sha256: sha256-DOGl8MB3AWhSuIsbz5A1m1MMqK6/M6EwAChd79eMc6A=
+  tag: ca4291d21e537de4d6dd6ee031ecda3f7fda5537
+  --sha256: sha256-/hVFys4Yg5/b5Xb1k3ZdsoOWjidEoxWaZ/cnUxJVMIs=
   subdir:
     cardano-cli
 
@@ -175,15 +164,15 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 6cae3b8adc88b666cb5df5149ff47cc2b448fafe
-  --sha256: sha256-2PvZE1aa8rIFw6fhV4N6vQUmJaqIKA7k1saErdRkLHA=
+  tag: 828f5bec437607566c6fa00948468eda82007660
+  --sha256: sha256-ClIBzZ60woTXFHSXGVMcAMXq1eG6GqGo8AbfDc+HnzY=
 
 -- Points to cardano-ledger/master
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
-  tag: c13304bd3969c0b0715956a9fd53a9297c459185
-  --sha256: sha256-dPIx+sUOuJgsIAUJ9KRE7NnkDDr0Y0J3UyGjRWkQAbk=
+  tag: 8261c3ff482d0c081d332144a2f8d90ddda480d1
+  --sha256: sha256-Mz1zJUvKqo7tN5RazK+FKE5g2IEYjWbDehfFeD0dXJg=
   subdir:
     libs/cardano-data
     libs/cardano-ledger-api
@@ -207,19 +196,12 @@ source-repository-package
     eras/conway/impl
     eras/dijkstra/impl
 
--- Points to cardano-config/main
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-config
-  tag: 289a06f1b4846bb32469693a21ef503addbf1f2b
-  --sha256: sha256-mjumCv7bqk5MRFYHpCdZV5OdAcLE4SaD8soaUlzAMLQ=
-
--- Points to cardano-keys/release-node-11.3
+-- cardano-keys/release-node-11.3, which builds against cardano-crypto-class 2.7.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-keys
-  tag: d51b14a7b796972382b0705a13a10c536049f924
-  --sha256: sha256-rwH4hr5LOgLTYlj8cUULhRaltd2FA5sajtv7qRFxVtw=
+  tag: 112953f2468104dbdaaf18b6e26725e96a703d35
+  --sha256: sha256-Hbss8IDa9PlE6gyH1R3WcHFtYAol39ZwkfGZHfC2nlo=
   subdir: cardano-keys
 
 -- Until ekg-forward is revised for the ouroboros-network 3.0.0.0 release.
