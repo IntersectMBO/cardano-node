@@ -42807,8 +42807,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -42817,6 +42817,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -43070,6 +43076,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -44902,8 +44910,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -44912,6 +44920,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -45165,6 +45179,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -47002,8 +47018,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -47012,6 +47028,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -47265,6 +47287,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -49102,8 +49126,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -49112,6 +49136,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -49365,6 +49395,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -101686,8 +101718,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -101696,6 +101728,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -101949,6 +101987,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -103783,8 +103823,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -103793,6 +103833,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -104046,6 +104092,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -109693,8 +109741,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 1048576,
         "maxEndorserBlockTxsSize": 7077888,
@@ -109703,6 +109751,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -109956,6 +110010,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -189126,8 +189182,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -189136,6 +189192,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -189389,6 +189451,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -191221,8 +191285,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -191231,6 +191295,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -191484,6 +191554,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -230669,8 +230741,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -230679,6 +230751,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -230932,6 +231010,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -232810,6 +232890,12 @@
         "maxRefScriptSizePerEndorserBlock": 0,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 0,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -233063,6 +233149,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
@@ -234927,8 +235015,8 @@
         "leiosQuorumStakeThreshold": 0.75,
         "leiosVotePeriodLength": 4000,
         "maxEndorserBlockExecutionUnits": {
-          "memory": 310000000,
-          "steps": 100000000000
+          "memory": 720000000,
+          "steps": 200000000000
         },
         "maxEndorserBlockReferencesSize": 100000,
         "maxEndorserBlockTxsSize": 1000000,
@@ -234937,6 +235025,12 @@
         "maxRefScriptSizePerEndorserBlock": 4000000,
         "maxRefScriptSizePerTx": 204800,
         "minPoolMargin": 1.5e-2,
+        "perasBootstrapRound": null,
+        "perasCertBoost": 0,
+        "perasHealingFactor": 1,
+        "perasMinCandidateBlockAge": 0,
+        "perasQuorumThresholdSafetyMargin": 0,
+        "perasTargetCommitteeSize": 0,
         "plutusV4CostModel": [
           100788,
           420,
@@ -235190,6 +235284,8 @@
           0,
           1
         ],
+        "refInputsCostPerDatumByte": 0,
+        "refInputsCostPerMultiAssetPolicy": 0,
         "refScriptCostMultiplier": 1.2,
         "refScriptCostStride": 25600
       },
