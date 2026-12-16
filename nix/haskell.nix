@@ -474,6 +474,20 @@ project.appendOverlays (with haskellLib.projectOverlays; [
           packages.locli.components.exes.locli.enableProfiling = true;
         }
         {
+          # The profiled node has more code than an aarch64 branch can reach
+          # (128 MB), so ld.gold splits it into groups and adds branch stubs to
+          # each. Its default group size leaves only 16 KB for the stubs, which
+          # is no longer enough: "Stub is too far away, try a smaller value for
+          # '--stub-group-size'". Use 64 MB groups instead.
+          #
+          # This is set on the package because flags set on the component would
+          # replace the package's (`-fprof-auto` below) instead of adding to them.
+          packages.cardano-node.configureFlags =
+            lib.optional
+              (with final.pkgs.stdenv.hostPlatform; isAarch64 && isLinux)
+              "--ghc-option=-optl-Wl,--stub-group-size=67108864";
+        }
+        {
           packages = final.pkgs.lib.genAttrs
             [ "cardano-node"
               "cardano-tracer"
