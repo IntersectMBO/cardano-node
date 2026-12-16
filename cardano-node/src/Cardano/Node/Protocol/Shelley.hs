@@ -267,10 +267,7 @@ readLeaderCredentialsBulk ProtocolFilepaths { shelleyBulkCredsFile = mfp } =
                <*> Aeson.parseJSON kes <*> pure []
        [cert, vrf, kes, bls] ->
          (,,,) <$> Aeson.parseJSON cert <*> Aeson.parseJSON vrf
-               <*> Aeson.parseJSON kes <*> case bls of
-                 Aeson.Null -> pure []
-                 Aeson.Array _ -> Aeson.parseJSON bls
-                 _ -> (:[]) <$> Aeson.parseJSON bls
+               <*> Aeson.parseJSON kes <*> parseBlsJson bls
        _ -> fail "Expected a bulk credential entry with 3 or 4 elements"
 
    readBulkFile
@@ -330,10 +327,15 @@ readBlsSigningKeys fp = do
   content <- handleIOExceptT (CredentialsReadError fp) $ BS.readFile fp
   envelopes <-
     firstExceptT (EnvelopeParseError fp) . hoistEither $
-      case Aeson.eitherDecodeStrict' content of
-        Right tes -> Right tes
-        Left _ -> (:[]) <$> Aeson.eitherDecodeStrict' content
+      AesonTypes.parseEither parseBlsJson =<< Aeson.eitherDecodeStrict' content
   traverse (\te -> parseEnvelope (te, fp)) envelopes
+
+-- | One BLS text envelope or an array of them.
+parseBlsJson :: Aeson.Value -> AesonTypes.Parser [TextEnvelope]
+parseBlsJson value = case value of
+  Aeson.Array values -> traverse Aeson.parseJSON (toList values)
+  Aeson.Object _ -> (:[]) <$> Aeson.parseJSON value
+  _ -> fail "Expected a BLS text envelope or an array of envelopes"
 
 parseEnvelope ::
      HasTextEnvelope a
