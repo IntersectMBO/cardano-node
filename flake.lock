@@ -516,13 +516,13 @@
       "locked": {
         "lastModified": 1792660874,
         "narHash": "sha256-mKOOUGZwtRcwOzgT2kxvjyIwXXM1K1pKRIVR/xeZU+o=",
-        "owner": "input-output-hk",
+        "owner": "ican-group",
         "repo": "hackage.nix",
         "rev": "812230c470ba3e13279e2cf24c6f1644702bd4a6",
         "type": "github"
       },
       "original": {
-        "owner": "input-output-hk",
+        "owner": "ican-group",
         "repo": "hackage.nix",
         "type": "github"
       }
@@ -631,13 +631,13 @@
       "locked": {
         "lastModified": 1797363992,
         "narHash": "sha256-wFmZWntpA/xf13lAdbWuwi4jR/cEdi3udA4SP7AOVqw=",
-        "owner": "input-output-hk",
+        "owner": "ican-group",
         "repo": "haskell.nix",
         "rev": "bba768e12b13c77acc46dc23a3c1e0feea5093c6",
         "type": "github"
       },
       "original": {
-        "owner": "input-output-hk",
+        "owner": "ican-group",
         "repo": "haskell.nix",
         "type": "github"
       }
