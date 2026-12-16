@@ -1,12 +1,19 @@
 { pkgs
-## The binaries/scripts to use when calling the workbench.
+## The workbench's curated dependency list (../default.nix).
+## Every package this runner puts on PATH is named out of it, bar the one
+## outsider spelled out at `workbench-deps-hydra` below and explained there.
+, dependencies
+## NOT in the list, and the only caller that still needs it: this
+## shell/checkout's haskell.nix project, for the three things that are not
+## dependencies -- the CHaP input map, the build plan and the node source.
 , haskellProject
 , workbench # The derivation.
-## Nix attrset parameters.
-, profile
-, backend
+## The materialised data the runner describes a run over: the profile, the
+## backend, the bundle of the two for an era, and the two directories they
+## materialise. ../data.nix settles all of it, because it is worth having on
+## its own and not only as a step towards a run.
+, data
 ## This run parameters.
-, eraName
 , batchName
 , workbenchStartArgs
 ##
@@ -17,15 +24,17 @@ let
   # Profile specification and directory data and "run" description.
   ##############################################################################
 
+  ## Everything this file reads off the data it was handed. Named once here,
+  ## so the rest of the file is written against these and not against `data`.
+  inherit (data) profile backend profileBundle profileDataDir backendDataDir;
+  ## The era the data was built for, off the bundle that was built with it:
+  ## not a parameter of the run, however much it reads like one.
+  inherit (data.profileBundle) eraName;
+
   profileName = profile.name;
 
   backendName = backend.name;
   inherit (backend) stateDir basePort useCabalRun profiling;
-
-  profileBundle  = profile.profileBundle { inherit eraName backend; };
-
-  profileDataDir = profile.materialise-profile { inherit profileBundle; };
-  backendDataDir = backend.materialise-profile { inherit profileBundle; };
 
   # Workbench shell setup.
   ##############################################################################
@@ -113,26 +122,25 @@ let
   # Automatic cluster/profile run for CI smoke test.
   ##############################################################################
 
-  # A workbench with the dependencies for this environment / run config.
+  # A workbench with only the dependencies this CI run needs, picked by name
+  # out of the same list everything else here comes from (../default.nix).
   workbench-deps-hydra =
-    [workbench]
-    ++
-    (with pkgs;
-      [
-        bash
-        coreutils
-        moreutils  # `sponge` (genesis)
-        util-linux # flock    (acquire_lock)
-        gnused
-        procps
-        nix
-        git        # `workbench-envars` set the gitrev
-        jq
-      ]
-    )
-    ++
-    [ haskellProject.exes.locli
-      haskellProject.hsPkgs.cardano-cli.components.exes.cardano-cli
+    [ workbench
+      dependencies.runtime.pkgs.bashInteractive.package
+      dependencies.runtime.pkgs.coreutils.package
+      dependencies.runtime.pkgs.moreutils.package        # sponge (genesis)
+      dependencies.runtime.pkgs.util-linux.package       # flock  (acquire_lock)
+      dependencies.runtime.pkgs.gnused.package
+      dependencies.runtime.pkgs.procps.package
+      dependencies.runtime.pkgs.git.package              # `workbench-envars` gitrev
+      dependencies.runtime.pkgs.jq.package
+      dependencies.runtime.cardano.locli.package         # wb analyse
+      dependencies.runtime.cardano.cardano-cli.package
+      # The one outsider: `nix` is not a workbench dependency (the only
+      # `nix eval` left, analyse/analyse.sh:760, sits in
+      # `analysis_config_extract_legacy_tracing`, which nothing calls), so it
+      # is named here rather than earning a place in the list.
+      pkgs.nix
     ]
   ;
 

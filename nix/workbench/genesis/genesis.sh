@@ -11,6 +11,85 @@ if   [[ ${WB_GENESIS_RIPPER:-0} -eq 1 ]]; then genesis_backend=ripper
 else                                           genesis_backend=jq
 fi
 
+## The Blake2b-256 of a file's raw bytes, in hex: the hash an enveloped
+## configuration pins every genesis file but Byron's to
+## (cardano-config's `Cardano.Configuration.Genesis`, `hashWith id bytes`).
+genesis_raw_bytes_hash() {
+  local file=${1:?} hash
+  test -f "$file" || fatal "genesis: no such genesis file: $file"
+  hash=$(b2sum --length 256 "$file" | cut -d ' ' -f 1)
+  [[ $hash =~ ^[0-9a-f]{64}$ ]] ||
+    fatal "genesis: not a hash of $file: '$hash'"
+  echo "$hash"
+}
+
+## Writes the genesis hashes of a run to "config-hashes.json", beside the
+## genesis files they are of.
+## $1: the run's genesis directory (e.g. run/current/genesis).
+##
+## Called by each genesis backend, as the last step of its `derive-from-cache`.
+## That is when the genesis files of a run get their final bytes: two of them
+## carry the start time.
+##
+## The node's "config.json" requires a `*GenesisHash` beside every
+## `*GenesisFile` it is given, and is written before the genesis exists. The
+## node's "start.sh" merges this file into it (service/nodes.nix). The file
+## has the shape of the config's `Configuration` object, so that is a plain
+## merge. It is delivered with the genesis, on every backend.
+##
+## Which key goes where, and how each file is hashed, is cardano-config's
+## own `refreshGenesisHashes` (`Cardano/Configuration/Edit.hs`,
+## `genesisReferences`), the function cardano-testnet calls for this:
+##  - every era but Byron pins the Blake2b-256 of the file's raw bytes,
+##    which is what `b2sum --length 256` prints;
+##  - Byron pins the hash of the genesis' canonical-JSON rendering, which
+##    only the ledger's own reader produces. Hence cardano-cli.
+genesis_write_config_hashes() {
+  local genesis_dir=${1:?}
+  local byron_hash shelley_hash alonzo_hash conway_hash dijkstra_hash
+  test -f "$genesis_dir"/genesis.byron.json ||
+    fatal "genesis: no such genesis file: $genesis_dir/genesis.byron.json"
+  byron_hash=$(
+    cardano-cli byron genesis print-genesis-hash            \
+        --genesis-json "$genesis_dir"/genesis.byron.json    \
+    | tail -n 1)
+  ## Whatever cardano-cli prints that is not a hash (a warning, a version
+  ## banner) fails here, and is not written down as one to surface much later
+  ## as a node hash mismatch.
+  [[ $byron_hash =~ ^[0-9a-f]{64}$ ]] ||
+    fatal "genesis: cardano-cli printed no hash for $genesis_dir/genesis.byron.json: '$byron_hash'"
+  shelley_hash=$( genesis_raw_bytes_hash "$genesis_dir"/genesis.shelley.json)
+  alonzo_hash=$(  genesis_raw_bytes_hash "$genesis_dir"/genesis.alonzo.json)
+  conway_hash=$(  genesis_raw_bytes_hash "$genesis_dir"/genesis.conway.json)
+  # The experimental era is the one genesis the format leaves optional.
+  # Hashed when it is there, left out when it is not: a configuration that
+  # names the file without it is the node's complaint to make, not ours.
+  dijkstra_hash=
+  if test -f "$genesis_dir"/genesis.dijkstra.json
+  then dijkstra_hash=$(genesis_raw_bytes_hash "$genesis_dir"/genesis.dijkstra.json)
+  fi
+
+  # Each hash goes under the section of the configuration that holds it.
+  jq --null-input                     \
+     --arg byron    "$byron_hash"    \
+     --arg shelley  "$shelley_hash"  \
+     --arg alonzo   "$alonzo_hash"   \
+     --arg conway   "$conway_hash"   \
+     --arg dijkstra "$dijkstra_hash" \
+     '{ Protocol:
+          { ByronGenesisHash:    $byron
+          , ShelleyGenesisHash:  $shelley
+          , AlonzoGenesisHash:   $alonzo
+          , ConwayGenesisHash:   $conway
+          }
+      }
+      | if $dijkstra == ""
+        then .
+        else .Testing = { DijkstraGenesisHash: $dijkstra }
+        end'                         \
+  > "$genesis_dir"/config-hashes.json
+}
+
 usage_genesis() {
   usage "genesis" "Genesis" <<EOF
     $(helpcmd prepare-cache-entry '[--force]' PROFILE-JSON '[CACHEDIR]')
@@ -93,8 +172,11 @@ case "$op" in
           # dataset/protocol sub-caches commit themselves independently under
           # genesis_cache_dir.
           progress "genesis | cache" "entry $cache_key:  $(red miss) ($cache_path)"
+          # Under the same cache dir, makes sure `mv` below is a rename, not a copy.
+          local tmp_root="$cacheDir"/.tmp
+          mkdir -p "$tmp_root"
           local tmpdir
-          tmpdir=$(mktemp -d)
+          tmpdir=$(mktemp -d --tmpdir="$tmp_root")
           trap 'rm -rf "$tmpdir"' EXIT
           genesis create-cache "$profile_json" "$tmpdir" "$genesis_cache_dir"
           rm -rf "$cache_path"

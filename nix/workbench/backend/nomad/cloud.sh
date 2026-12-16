@@ -927,6 +927,9 @@ deploy-genesis-nomadcloud() {
     -o  -name "genesis.conway.json"
     -o  -name "genesis.conway.*.json"
     -o  -name "genesis.dijkstra.json"
+    # The hashes of those files, which each node's "start.sh" merges into its
+    # config.
+    -o  -name "config-hashes.json"
     # Per-pool runtime keys read by service/nodes.nix.
     -o  -path "*/genesis/pools-keys/pool*/opcert.cert"
     -o  -path "*/genesis/pools-keys/pool*/kes.skey"
@@ -1155,6 +1158,7 @@ fetch-logs-ssh-node() {
   msg "$(blue Fetching) $(yellow "program \"node\"") run files from $(yellow "\"${node}\" (\"${public_ipv4}\")") ..."
   if ! rsync -e "${ssh_command}" -au                          \
          -f'- start.sh' -f'- config.json' -f'- topology.json' \
+         -f'- hermod-tracing.json'                            \
          -f'- node.socket' -f'- db/'                          \
          "${public_ipv4}":/local/run/current/"${node}"/       \
          "${dir}"/"${node}"/

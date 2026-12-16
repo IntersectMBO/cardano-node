@@ -26,144 +26,35 @@ let
   inherit (pkgs) customConfig;
   inherit (customConfig) withHoogle localCluster;
   inherit (localCluster) profileName eraName workbenchDevMode workbenchStartArgs;
-  inherit (pkgs.haskell-nix) haskellLib;
 
-  # An attrset containing the parsed profiling options.
-  profiling =
-    let
-      # Split nix-shell "profilingType" argument in "PROFILING_MODE+MODIFIERS".
-      profilingTypeParts = lib.strings.splitString "+" profilingType;
-      # Get and check the first part of the "profilingType" nix-shell argument.
-      profilingTypeParam =
-        let
-          # The available profiling modes and if a profiled runtime is required.
-          options =
-            {
-              # Time and allocation profiling.
-              ################################
-              ################################
+  ## The profiling options this shell was asked for, and the haskell.nix
+  ## project they select.
+  inherit (import ./nix/workbench/profiling.nix
+            { inherit pkgs lib profiledBuild profilingType; })
+    profiling project;
 
-              ### `-p`: produces a standard time profile report.
-              "time" = true;
-              ### `-P`: produces a more detailed report containing the actual
-              ### time and allocation data as well (not used much.).
-              "time-detail" = true;
+  ## The workbench, built on that project and not on the plain one: a
+  ## profiled shell wants profiled executables.
+  workbench = import ./nix/workbench { inherit pkgs; haskellProject = project; };
 
-              # RTS options for heap profiling
-              ################################
-              ################################
-
-              # There are several different kinds of heap profile that can be
-              # generated. All the different profile types yield a graph of live
-              # heap against time, but they differ in how the live heap is
-              # broken down into bands. The following RTS options select which
-              # break-down to use:
-
-              ### `-hb` (Requires -prof):
-              ### Breaks down the graph by biography.
-              "space-bio" = true;
-              ### `-hd` (Requires -prof):
-              ### Breaks down the graph by closure description. For actual data,
-              ### the description is just the constructor name, for other
-              ### closures it is a compiler-generated string identifying the
-              ### closure.
-              "space-closure" = true;
-              ### `-hc` (Requires -prof):
-              ### Breaks down the graph by the cost-centre stack which produced
-              ### the data.
-              "space-cost" = true;
-              ### `-hT` (This does not require the profiling runtime):
-              ### Breaks down the graph by heap closure type.
-              "space-heap" = false;
-              ### `-hi` (This does not require the profiling runtime):
-              ### Break down the graph by the address of the info table of a
-              ### closure. For this to produce useful output the program must
-              ### have been compiled with -finfo-table-map but it does not
-              ### require the profiling runtime.
-              "space-info" = false;
-              ### `-hm` (Requires -prof).
-              ### Break down the live heap by the module containing the code
-              ### which produced the data.
-              "space-module" = true;
-              ### `-hr` (Requires -prof):
-              ### Break down the graph by retainer set.
-              "space-retainer" = true;
-              ### `-hy` (Requires -prof):
-              ### Breaks down the graph by type. For closures which have
-              ### function type or unknown/polymorphic type, the string will
-              ### represent an approximation to the actual type.
-              "space-type" = true;
-            }
-          ;
-          requestedPrefix =
-            if (builtins.length profilingTypeParts > 0)
-            then builtins.elemAt profilingTypeParts 0
-            else "none" # For easier handling keep the default as "none".
-          ;
-        in
-          if requestedPrefix == null || requestedPrefix == "" || requestedPrefix == "none"
-          then "none" # For easier handling keep the default as "none".
-          else
-            # Check if the profiling option exists.
-            if  !(__hasAttr requestedPrefix options)
-            then throw "FATAL:  WB_PROFILING must be one of: none, ${toString (pkgs.lib.strings.intersperse "," (__attrNames options))}"
-            else
-              # Check is the profiling options needs a profiled runtime.
-              let needsProfiledBuild = options."${requestedPrefix}";
-              in if needsProfiledBuild && !profiledBuild
-                 then throw "FATAL: profiling type \"${requestedPrefix}\" needs a profiled runtime"
-                 else requestedPrefix
-      ;
-      # Get and check the modifiers of the "profilingType" nix-shell argument.
-      profilingTypeModifiers =
-        let
-          # The available modifiers.
-          options = [ "eventlog" "info-table" ];
-          requestedModifiers =
-            if (builtins.length profilingTypeParts >= 2)
-            then builtins.tail profilingTypeParts
-            else [] # For easier handling keep the default as an empty list.
-          ;
-        in
-          if builtins.all (m: builtins.elem m options) requestedModifiers
-          then requestedModifiers
-          else throw "FATAL: The WB_PROFILING modifiers (PROFILING_MODE+MODIFIER) must be of: none, ${toString (pkgs.lib.strings.intersperse "," options)}"
-      ;
-    in
-      { inherit profiledBuild profilingType;
-        inherit profilingTypeParam;
-        eventlog =  builtins.elem "eventlog" profilingTypeModifiers;
-        infoTable = builtins.elem "info-table" profilingTypeModifiers;
-      }
-  ;
-
-  # Based on the profiling mode requested get the needed haskell.nix project.
-  project =
-    let
-      module = {pkgs, lib, ...}:
-        if profiling.infoTable
-        then
-          { modules = [
-              { # For all reinstalled packages.
-                # Same as `cabal.project`:
-                ### package *
-                ###   ghc-options: -finfo-table-map -fdistinct-constructor-tables
-                ghcOptions = [ "-finfo-table-map" "-fdistinct-constructor-tables" ];
-              }
-            ];
-          }
-        else {}
-      ;
-    in
-      # Even when using `useCabalRun` we want to enter a shell were all the
-      # dependencies are built with the requested profiling/info-table
-      # combination. If not Cabal will re-build all dependencies with profiling
-      # or only add "info-table" to the executable/target.
-      # Note: `base` won't include "info-table" unless you build GHC with it.
-      if profiledBuild
-      then cardanoNodeProject.profiled.appendModule( module )
-      else cardanoNodeProject.appendModule( module )
-  ;
+  ## This shell's run. The runner materialises the profile and the backend
+  ## itself, and the shell reads the two directories off the run it was given
+  ## (`WB_SHELL_PROFILE_DATA` and `WB_BACKEND_DATA`, see
+  ## nix/workbench/backend/runner.nix). Asking for those two without a shell
+  ## is what nix/workbench/export.nix is for.
+  wbRunner = workbench.runner
+    { data = workbench.data
+               { profile = workbench.profile profileName;
+                 backend = workbench.backend
+                             { inherit profiling;
+                               inherit (localCluster)
+                                 backendName useCabalRun stateDir basePort;
+                             };
+                 inherit eraName;
+               };
+      inherit (localCluster) batchName;
+      inherit workbenchStartArgs cardano-node-rev;
+    };
 
   ## The default shell is defined by flake.nix: (cardanoNodeProject = flake.project.${final.system})
   inherit (project) shell;
@@ -182,44 +73,57 @@ let
 
   haveGlibcLocales = pkgs.glibcLocales != null && stdenv.hostPlatform.libc == "glibc";
 
-  workbench = import ./nix/workbench/default.nix
-                { inherit pkgs; haskellProject = project; }
-  ;
-
+  ## The workbench shell: this project's haskell.nix shell, plus the hook and
+  ## the packages the workbench has for this run.
   workbench-shell =
-    with customConfig.localCluster;
-      import ./nix/workbench/shell.nix
-        { inherit pkgs lib haskellLib project;
-          inherit setLocale haveGlibcLocales;
-          inherit workbenchDevMode;
-          inherit withHoogle;
-          workbench-runner = workbench.runner
-            { inherit profiling;
-              inherit profileName eraName backendName;
-              inherit useCabalRun;
-              inherit workbenchStartArgs cardano-node-rev;
-              inherit (customConfig.localCluster) stateDir basePort batchName;
-            };
-        };
+    let wbShell = workbench.shell
+          { runner = wbRunner; inherit workbenchDevMode; };
+    in project.shellFor {
+      name = "workbench-shell";
+
+      shellHook = wbShell.shellHook + setLocale;
+
+      inherit withHoogle;
+
+      # The workbench shell uses cabalWrapped, which removes the `source-repository-package` stanzas
+      # from `cabal.project`. The idea is to use prebuilt ones provided by haskell.nix. However,
+      # haskell.nix is clever enough to not include `source-repository-package`s in the shell
+      # package db, because it knows that cabal will rebuild them. So you just end up with nothing!
+      # We can work around this by overriding haskell.nix's selection of which packages the shell
+      # is prepared for, so that it *doesn't* include the `source-repository-package` ones
+      # (the default is *local* packages which includes them, we select *project* pacakges which doesn't)
+      packages = ps: builtins.attrValues (pkgs.haskell-nix.haskellLib.selectProjectPackages ps);
+
+      tools = {
+      };
+
+      nativeBuildInputs =
+        wbShell.nativeBuildInputs
+        ++ lib.optional haveGlibcLocales pkgs.glibcLocales
+      ;
+    };
 
   devops =
     let profileName = "devops";
         eraName  = "babbage";
         workbench-runner = workbench.runner
-          { inherit profiling;
-            inherit profileName eraName;
-            backendName = "supervisor";
-            useCabalRun = false;
+          { data = workbench.data
+                     { profile = workbench.profile profileName;
+                       backend = workbench.backend
+                                   { inherit profiling;
+                                     backendName = "supervisor";
+                                     useCabalRun = false;
+                                     inherit (customConfig.localCluster)
+                                       stateDir basePort;
+                                   };
+                       inherit eraName;
+                     };
+            inherit (customConfig.localCluster) batchName;
             inherit workbenchStartArgs cardano-node-rev;
-            inherit (customConfig.localCluster) stateDir basePort batchName;
           };
         devopsShell =
-          import ./nix/workbench/shell.nix
-            { inherit pkgs lib haskellLib project;
-              inherit setLocale haveGlibcLocales;
-              inherit workbench-runner workbenchDevMode;
-              inherit withHoogle;
-            };
+          workbench.shell
+            { runner = workbench-runner; inherit workbenchDevMode; };
     in project.shellFor {
     name = "devops-shell";
 

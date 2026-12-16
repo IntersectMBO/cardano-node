@@ -4,6 +4,10 @@
 # To make it easier to improve and debug the almighty workbench!
 ################################################################################
 { pkgs
+  # The workbench's curated dependency list (../default.nix).
+  # This file names nothing from it; it hands the whole list to ../service/
+  # ssh.nix below, which picks what it needs the way every service does.
+, workbenchDependencies
 , stateDir
 , profileBundle
 , generatorTaskName
@@ -825,12 +829,23 @@ let
               error_on_missing_key = true;
               perms = "744"; # Only for every "start.sh" script. Default: "644"
             }
-            ## Node configuration file.
+            ## Node configuration file: the enveloped node config.
             {
               env = false;
               destination = "local/${stateDir}/${nodeSpec.name}/config.json";
               data = escapeTemplate (lib.generators.toJSON {}
                 profileBundle.node-services."${nodeSpec.name}".config);
+              change_mode = "noop";
+              error_on_missing_key = true;
+            }
+            ## Node tracing configuration file: the one the enveloped node
+            ## config references by path, instead of carrying it inline.
+            {
+              env = false;
+              destination =
+                "local/${stateDir}/${nodeSpec.name}/hermod-tracing.json";
+              data = escapeTemplate (lib.generators.toJSON {}
+                profileBundle.node-services."${nodeSpec.name}".hermod-tracing);
               change_mode = "noop";
               error_on_missing_key = true;
             }
@@ -858,14 +873,6 @@ let
                         (coreNode: coreNode.name == nodeSpec.name)
                         profileBundle.topology.value.relayNodes
                       )
-                  )
-                  # The P2P flag.
-                  (if profile.node ? verbatim && profile.node.verbatim ? EnableP2P
-                   then
-                        if profile.node.verbatim.EnableP2P == null
-                        then false
-                        else profile.node.verbatim.EnableP2P
-                   else false
                   )
                 )
               );
@@ -973,8 +980,7 @@ let
                   ../service/ssh.nix
                   {
                     inherit pkgs;
-                    bashInteractive = installables.bashInteractive.nix-store-path;
-                    coreutils = installables.coreutils.nix-store-path;
+                    inherit workbenchDependencies;
                     sshdExecutable = "${installables.openssh_hacks.nix-store-path}/bin/sshd";
                   }
               ;
@@ -1361,21 +1367,19 @@ let
   # a port number will be "{{ SOMETHING }}", so we handle them as strings and
   # replace the values with Nomad template variables.
   #
-  # Input is this node's entry in workbench's "topology.json" and the P2P flag.
-  topologyToGoTemplate = nodeTopology: p2p:
+  # Input is this node's entry in workbench's "topology.json".
+  topologyToGoTemplate = nodeTopology:
     let
       nodesReferencesStr =
           "["
         + (builtins.concatStringsSep
             ","
-            (nodeNamesToGoTemplateList nodeTopology.producers p2p)
+            (nodeNamesToTopologyGoTemplateList nodeTopology.producers)
           )
         + "]"
       ;
       valency = builtins.length nodeTopology.producers;
     in
-      if p2p
-      then
         ''
         { "localRoots": [
             { "accessPoints": ${nodesReferencesStr}
@@ -1386,11 +1390,6 @@ let
           ]
         , "publicRoots": []
         , "useLedgerAfterSlot": -1
-        }
-        ''
-      else
-        ''
-        { "Producers": ${nodesReferencesStr}
         }
         ''
   ;
@@ -1419,54 +1418,54 @@ let
             #     "port": 30000
             #   }
             # ]
-            (nodeNamesToGoTemplateList producerNodes false)
+            (nodeNamesToTargetsGoTemplateList producerNodes)
           }
         ]
       '']
       (lib.generators.toJSON {} (runScript // {targetNodes=null;}))
   ;
 
+  # What Nomad templates will run for interpolation of address and port.
+  # Here we must use the definitions in the "service" Nomad Job stanza
+  # to resolve dynamically, once deployed, the other nodes' IPs and
+  # PORTs. Nomad stanza envars of a Nomad Client will only contain
+  # information about the node it has deployed, the node the "template"
+  # will run.
+  nodeNameToGoTemplateAddr = nodeName:
+    ''{{range nomadService "${(nodeNameToServicePortName nodeName)}"}}{{.Address}}{{end}}'';
+  nodeNameToGoTemplatePort = nodeName:
+    ''{{range nomadService "${(nodeNameToServicePortName nodeName)}"}}{{.Port}}{{end}}'';
+
   # Convert from a list of node names ("node-0", "node-1", etc) to a list of
   # strings having non-valid JSON syntax to use in the topology files of nodes.
-  nodeNamesToGoTemplateList = nodeNames: p2p:
-    let
-      # From node name to node reference object as expected in "topology.json".
-      nodeReferenceToStr = nodeName:
-        let
-          # What Nomad templates will run for interpolation of address and port.
-          # Here we must use the definitions in the "service" Nomad Job stanza
-          # to resolve dynamically, once deployed, the other nodes' IPs and
-          # PORTs. Nomad stanza envars of a Nomad Client will only contain
-          # information about the node it has deployed, the node the "template"
-          # will run.
-          addr = ''{{range nomadService "${(nodeNameToServicePortName nodeName)}"}}{{.Address}}{{end}}'';
-          port = ''{{range nomadService "${(nodeNameToServicePortName nodeName)}"}}{{.Port}}{{end}}'';
-        in
-          # Builds a string with a node's JSON object containing the Nomad
-          # template variables to interpolate address and port.
-          if p2p
-          then
-            # The format of a Node inside "localRoots:[{accessPoints:[ NODE ]}]"
+  # The format of a Node inside "localRoots:[{accessPoints:[ NODE ]}]"
+  nodeNamesToTopologyGoTemplateList = nodeNames:
+    builtins.map
+      (nodeName:
             ''
             {
-              "address": "${addr}"
-            , "port": ${port}
+              "address": "${nodeNameToGoTemplateAddr nodeName}"
+            , "port": ${nodeNameToGoTemplatePort nodeName}
             }
             ''
-          else
-            # The format of a Node inside "Producers:[ NODE ]"
+      )
+      nodeNames
+  ;
+
+  # The same for the generator's "run-script.json".
+  # The format of a Node inside "targetNodes:[ NODE ]"
+  nodeNamesToTargetsGoTemplateList = nodeNames:
+    builtins.map
+      (nodeName:
             ''
             {
-              "addr": "${addr}"
-            , "port": ${port}
+              "addr": "${nodeNameToGoTemplateAddr nodeName}"
+            , "port": ${nodeNameToGoTemplatePort nodeName}
             , "valency": 1
             }
             ''
-      ;
-    in
-      builtins.map
-        (nodeName: nodeReferenceToStr nodeName)
-        nodeNames
+      )
+      nodeNames
   ;
 
 in lib.generators.toJSON {} clusterJob

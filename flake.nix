@@ -7,14 +7,6 @@
   };
 
   inputs = {
-    cardano-automation = {
-      url = "github:input-output-hk/cardano-automation";
-      inputs = {
-        haskellNix.follows = "haskellNix";
-        nixpkgs.follows = "nixpkgs";
-      };
-    };
-
     # Custom user config (default: empty), eg:
     # { outputs = {...}: {
     #   # Customize listening port of node scripts:
@@ -70,7 +62,6 @@
   };
 
   outputs = {
-    cardano-automation,
     cardano-dev,
     CHaP,
     haskellNix,
@@ -114,7 +105,6 @@
       iohkNix.overlays.utils
       (final: prev: {
         inherit customConfig;
-        bench-data-publish = cardano-automation.outputs.packages.${final.stdenv.hostPlatform.system}."bench-data-publish:exe:bench-data-publish";
         gitrev = final.customConfig.gitrev or self.rev or "0000000000000000000000000000000000000000";
         commonLib =
           lib
@@ -269,9 +259,6 @@
             inherit (project) benchmarks;
           });
 
-      # The parameterisable workbench.
-      inherit (pkgs) workbench;
-
       packages =
         exes
         // {
@@ -310,7 +297,7 @@
             workbenchStartArgs = ["--trace"];
           };
 
-          inherit (pkgs) all-profiles-json profile-data-nomadperf;
+          inherit (pkgs) all-profiles-json;
 
           system-tests = pkgs.writeShellApplication {
             name = "system-tests";
@@ -500,9 +487,9 @@
         pkgs = import nixpkgs {
           inherit config system overlays;
         };
-        inherit (mkFlakeAttrs pkgs) environments packages checks apps project ciJobs devShells workbench;
+        inherit (mkFlakeAttrs pkgs) environments packages checks apps project ciJobs devShells;
       in {
-        inherit environments checks project ciJobs devShells workbench;
+        inherit environments checks project ciJobs devShells;
 
         legacyPackages =
           pkgs

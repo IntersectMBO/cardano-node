@@ -312,6 +312,10 @@ derive-from-cache-ripper() {
       printf '}\n'
     } > "$outdir/genesis.conway.json"
   fi
+
+  # Last: every genesis file of the run has its final bytes now, so the
+  # node configurations of the run can state their hashes.
+  genesis_write_config_hashes "$outdir"
 }
 
 # ==============================================================================

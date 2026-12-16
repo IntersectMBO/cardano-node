@@ -86,9 +86,9 @@ trace_check_namespaces() {
              fatal "trace check-namespaces: WB_SHELL_PROFILE_DATA not set (not in a workbench shell?); pass --profile-data or CONFIG"
          local svcs="$data"/node-services.json
          test -f "$svcs" || fatal "trace check-namespaces: no $svcs"
-         cfg="$tmp"/config.json; cfg_label="node-0 of $svcs"
-         jq -e '.["node-0"].config' "$svcs" > "$cfg" ||
-             fatal "trace check-namespaces: no node-0 config in $svcs"
+         cfg="$tmp"/hermod-tracing.json; cfg_label="node-0 of $svcs"
+         jq -e '.["node-0"]["hermod-tracing"]' "$svcs" > "$cfg" ||
+             fatal "trace check-namespaces: no node-0 tracing config in $svcs"
     fi
 
     ## The shell's binaries: Nix store, or `cabal run` functions (lib-cabal.sh);

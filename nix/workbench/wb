@@ -16,7 +16,6 @@ global_basedir=${global_basedir:-$(realpath "$(dirname "$0")")}
 . "$global_basedir"/chain-fragment.sh
 . "$global_basedir"/manifest.sh
 . "$global_basedir"/nomad.sh
-. "$global_basedir"/publish.sh
 . "$global_basedir"/run.sh
 . "$global_basedir"/scenario.sh
 . "$global_basedir"/trace.sh
@@ -41,7 +40,6 @@ usage_main() {
     $(red profile)      ($(red p))      Cluster profile ops.   Default subop is $(yellow "${profile_default_op:?"profile_default_op not set"}")
     $(red run)          ($(red r))      Managing cluster runs. Default subop is $(yellow "${run_default_op:?"run_default_op not set"}")
     $(red analyse)      ($(red a))      Analyse cluster runs.  Default subop is $(yellow "${analyse_default_op:?"analyse_default_op not set"}")
-    $(red publish)      ($(red u))      Bench data publish.    Default subop is $(yellow "${publish_default_op:?"publish_default_op not set"}")
 
     $(blue Secondary top-level OPs):
 
@@ -101,8 +99,6 @@ usage_extra() {
           performance-host                perf-host
           trace-frequencies               trace-freq        freq tf
           chain-rejecta-reasons           chain-rejecta     rejecta
-  ..$(red publish):$(color yellow)
-          local                                             loc
 $(color white)
 EOF
 }
@@ -391,7 +387,6 @@ main() {
                                   profile             "$@";;
         run          | r )        run                 "$@";;
         analyse      | a )        analyse             "$@";;
-        publish      | u )        publish             "$@";;
 
         ## Public, internals-y:
         chaindb      | c )        chaindb             "$@";;

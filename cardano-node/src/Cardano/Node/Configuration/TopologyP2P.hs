@@ -116,9 +116,6 @@ readTopologyFile
       [ "Is your topology file formatted correctly? "
       , "Expecting P2P Topology file format. "
       , "The port and valency fields should be numerical. "
-      , "If you specified the correct topology file "
-      , "make sure that you correctly setup EnableP2P "
-      , "configuration flag. "
       , Text.pack err
       ]
     genesisIncompatible

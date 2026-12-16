@@ -236,5 +236,8 @@ derive-from-cache-jq() {
       "$outdir"/genesis.conway.json |
       sponge "$outdir"/genesis.conway.json
 
+    # Last: every genesis file of the run has its final bytes now, so the
+    # node configurations of the run can state their hashes.
+    genesis_write_config_hashes "$outdir"
 }
 

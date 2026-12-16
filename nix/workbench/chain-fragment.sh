@@ -7,7 +7,8 @@ usage_chain_fragment() {
                                  fragment usable by the $(blue beacon) tool: copies the
                                  node's $(blue db/), the byron/alonzo/conway/dijkstra
                                  genesis files and the untrimmed shelley genesis,
-                                 patches $(blue config.json)'s genesis paths, and adds
+                                 writes the flat $(blue config.json) they read from the
+                                 node's enveloped one, and adds
                                  a minimal $(blue beacon-data/chain/chain-register.json)
                                  entry (with $(blue chFromSlot) left unset, for manual
                                  refinement once a representative starting slot has
@@ -77,9 +78,17 @@ export )
     ## full, untrimmed one it was trimmed from.
     cp -L "$genesis_dir"/genesis.shelley.json.orig "$dest_dir"/genesis.shelley.json
 
-    jq '
-      (.AlonzoGenesisFile, .ByronGenesisFile, .ConwayGenesisFile, .DijkstraGenesisFile, .ShelleyGenesisFile)
-        |= ("./" + (. / "/" | last))
+    ## The consensus tools take the flat format: beacon reads its
+    ## ShelleyGenesisFile at the top level, and db-analyser wants every
+    ## *GenesisHash next to its file. Those are the envelope's Protocol and
+    ## Testing sections, flattened. The shelley genesis copied above is not the
+    ## one the node ran with, so its hash is recomputed.
+    # shellcheck disable=SC2016  # $shelley_hash is a jq --arg binding
+    jq --arg shelley_hash "$(genesis_raw_bytes_hash "$dest_dir"/genesis.shelley.json)" '
+      .Configuration | .Protocol + .Testing
+      | (.AlonzoGenesisFile, .ByronGenesisFile, .ConwayGenesisFile, .DijkstraGenesisFile, .ShelleyGenesisFile)
+          |= ("./" + (. / "/" | last))
+      | .ShelleyGenesisHash = $shelley_hash
     ' "$node_dir"/config.json > "$dest_dir"/config.json
 
     # shellcheck disable=SC2016  # $name/$desc are jq --arg bindings, not shell vars

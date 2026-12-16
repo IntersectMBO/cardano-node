@@ -1,5 +1,4 @@
 { pkgs
-, haskellProject
 , stateDir
 , basePort
 , useCabalRun
@@ -16,7 +15,7 @@ let
   ;
 
   # Backend-specific Nix bits:
-  materialise-profile = { profileBundle }:
+  materialise-backend = { profileBundle }:
     pkgs.runCommand
       "workbench-backend-data-${profileBundle.profile.value.name}-supervisor"
       { # Create a `supervisord.conf`
@@ -38,24 +37,12 @@ let
       ''
   ;
 
-  service-modules = {
-    node =
-      { config, ... }:
-      let selfCfg = config.services.cardano-node;
-          i       = toString selfCfg.nodeId;
-      in
-      { #_file = ./supervisor.nix;
-        services.cardano-node.stateDir = stateDir + "/node-${i}";
-      };
-  };
-
 in
 {
   name = "supervisor";
 
   inherit extraShellPkgs;
-  inherit materialise-profile;
-  inherit service-modules;
+  inherit materialise-backend;
   inherit stateDir basePort;
 
   inherit useCabalRun profiling;

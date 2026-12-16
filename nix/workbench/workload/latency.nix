@@ -1,5 +1,8 @@
 { pkgs
-, haskellProject
+  # The workbench's curated dependency list (../default.nix).
+  # This file names what it needs; the list says where that lives. No package
+  # path is ever spelled out here, so the list stays the single place to look.
+, workbenchDependencies
 , profile
 , nodeSpecs
 , workload
@@ -8,13 +11,26 @@
 with pkgs.lib;
 
 let
-  bashInteractive = pkgs.bashInteractive;
-  coreutils       = pkgs.coreutils;
-  iputils         = pkgs.iputils;
-  jq              = pkgs.jq;
+
+  # What this script needs at run time: every external command it calls, picked
+  # by name from the workbench's curated list (nix/workbench/default.nix). This
+  # module returns the script itself, so nothing is exported alongside it.
+  runtimeDeps =
+    { pkgs = { inherit (workbenchDependencies.runtime.pkgs)
+                 bashInteractive coreutils iputils jq;
+             };
+    }
+  ;
+  # Helpers / shortcuts to use inside the script.
+  bashInteractive = runtimeDeps.pkgs.bashInteractive.package;
+  coreutils       = runtimeDeps.pkgs.coreutils.package;
+  iputils         = runtimeDeps.pkgs.iputils.package;
+  jq              = runtimeDeps.pkgs.jq.package;
+
 # Assumptions:
 # - Command `date` and node's log use the same timezone!
-in ''
+in
+''
 #!${bashInteractive}/bin/sh
 
 ######################################################################
