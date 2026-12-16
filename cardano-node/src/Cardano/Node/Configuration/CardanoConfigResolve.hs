@@ -64,9 +64,11 @@ import           Data.Aeson (Value (..))
 import qualified Data.Aeson.KeyMap as KeyMap
 import           Data.List (isPrefixOf)
 import           Data.Monoid (Last (..))
+import qualified Data.Text as Text
 import qualified Data.Yaml as Yaml
 import qualified Options.Applicative as Opt
 import           System.Environment (getArgs)
+import           System.FilePath (takeDirectory, (</>))
 
 -- | The configuration dialect a node configuration file is written in.
 data ConfigurationDialect
@@ -149,17 +151,22 @@ classifyConfigurationFile fp =
 -- | How to hand a node configuration file's tracing settings to
 -- trace-dispatcher, for a tool with a file and no node to resolve it.
 --
--- Reading a file, the library expects the tracing settings at its root. An
--- envelope puts them at @Configuration.HermodTracing@, so hand over that object
--- instead, which is what 'FromJSONObject' is for. Anything else goes as the
--- file, as before.
+-- Reading a file, the library expects the tracing settings at its root, or a
+-- top-level @HermodTracing@ naming the file that holds them. An envelope puts
+-- either at @Configuration.HermodTracing@: an object is handed over as it is,
+-- which is what 'FromJSONObject' is for; a path is read as that file, relative
+-- to the configuration's directory, as @cardano-config@ resolves it at startup.
+-- Anything else goes as the file, as before.
 tracingConfigSource :: FilePath -> IO ConfigSource
 tracingConfigSource fp =
   Yaml.decodeFileEither fp >>= \case
     Right (Object top)
       | Just (Object cfg) <- KeyMap.lookup "Configuration" top
-      , Just (Object tracing) <- KeyMap.lookup "HermodTracing" cfg ->
-          pure (FromJSONObject tracing)
+      , Just hermod <- KeyMap.lookup "HermodTracing" cfg ->
+          case hermod of
+            Object tracing -> pure (FromJSONObject tracing)
+            String path    -> pure (FromFile (takeDirectory fp </> Text.unpack path))
+            _              -> pure (FromFile fp)
     _ -> pure (FromFile fp)
 
 -- | Resolve a legacy configuration with the node's own POM parser — the result
