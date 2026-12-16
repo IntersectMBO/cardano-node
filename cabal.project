@@ -24,6 +24,9 @@ constraints:
   -- https://github.com/channable/alfred-margaret/pull/76
   , any.alfred-margaret < 2.1.1.0 || > 2.1.1.0
   , any.grapesy >= 1.2.1
+  -- ghc-paths 0.1.0.13 switched to build-type: Hooks, which haskell.nix builds
+  -- as a plain Setup.hs that sees both GHC 9.6's Cabal 3.10 and Cabal 3.16.
+  , any.ghc-paths < 0.1.0.13
 
 -- acts has a finitary flag; disabling it avoids pulling in finitary entirely,
 -- which sidesteps the GHC type-checker plugin incompatibility with
