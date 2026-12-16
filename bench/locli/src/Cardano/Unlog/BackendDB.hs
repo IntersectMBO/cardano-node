@@ -86,7 +86,7 @@ instance LoadFromDB LoadLogObjects where
   loadTimingInfo = (== LoadLogObjectsAll)
 
   -- A DB written before this locli knew the Leios certificate trace holds no
-  -- 'LOBlockCertifiesPredecessorEb', and taking that absence for "no block certifies an
+  -- certifying 'LOBlockForged', and taking that absence for "no block certifies an
   -- endorser block" would be a silent wrong answer rather than a missing one:
   -- every Leios filter would quietly select nothing, or in the case of
   -- "not-certifies-predecessor-eb" everything. The tracefreq table settles which it is,
@@ -107,8 +107,8 @@ instance LoadFromDB LoadLogObjects where
     inLogs      = ML.lookup certifyingTraceFreqKey traceFreqs
     logsHadIt   = maybe False (> 0) inLogs
     streamHasIt = any isCertifying los
-    isCertifying LogObject{loBody=LOBlockCertifiesPredecessorEb{}} = True
-    isCertifying _                                                 = False
+    isCertifying LogObject{loBody=LOBlockForged{loCertifiesEb}} = loCertifiesEb
+    isCertifying _                                              = False
   loadSanity _ _ _ = Right ()
 
 instance LoadFromDB LoadSummaryOnly where

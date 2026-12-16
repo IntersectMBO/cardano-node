@@ -224,11 +224,9 @@ logObjectToSql lo@LogObject{loAt, loBody, loTid} =
     LOTraceLeadershipDecided s b  -> newLOEvent $ Tuple     ("slot", s) ("block", b)
     LOTickedLedgerState s         -> newLOEvent $ Singleton ("slot", s)
     LOMempoolSnapshot s           -> newLOEvent $ Singleton ("slot", s)
-    LOBlockForged s b h1 h2       -> newLOEvent $ Triple    ("slot", s) ("block", b) ("hash", (h1, h2))
+    LOBlockForged s b h1 h2 c     -> newLOEvent $ Triple    ("slot", s) ("block", b) ("hash", (h1, h2, c))
     LOBlockAnnouncesOwnEb h       -> newLOEvent $ Singleton ("hash", h)
     LOOwnEbHasQuorum h            -> newLOEvent $ Singleton ("hash", h)
-    LOBlockCertifiesPredecessorEb h
-                                  -> newLOEvent $ Singleton ("hash", h)
 
     -- diffusion
     LOChainSyncClientSeenHeader s b h
@@ -340,12 +338,12 @@ toLOBodyConverters args = ML.fromList
     )
   , ( "LOTickedLedgerState",  LOTickedLedgerState (fromSqlData slot))
   , ( "LOMempoolSnapshot",    LOMempoolSnapshot (fromSqlData slot))
-  , ( "LOBlockForged",        uncurry (LOBlockForged (fromSqlData slot) (fromSqlData block)) (fromSqlData hash))
+  , ( "LOBlockForged"
+    , let (h1, h2, c) = fromSqlData hash
+      in LOBlockForged (fromSqlData slot) (fromSqlData block) h1 h2 c
+    )
   , ( "LOBlockAnnouncesOwnEb", LOBlockAnnouncesOwnEb (fromSqlData hash))
   , ( "LOOwnEbHasQuorum",      LOOwnEbHasQuorum (fromSqlData hash))
-  , ( "LOBlockCertifiesPredecessorEb"
-    , LOBlockCertifiesPredecessorEb (fromSqlData hash)
-    )
 
   -- diffusion
   , ( "LOChainSyncClientSeenHeader"
@@ -485,13 +483,13 @@ instance AsSQLData TId where
   fromSqlData = TId . fromSqlData
 
 -- a shortcut, so we only need one TEXT argument column in table `event`
-instance AsSQLData (Hash, Hash) where
-  toSqlData (unHash -> h1, unHash -> h2) =
-    SQLText . ShortText.toText $ h1 <> "|" <> h2
+instance AsSQLData (Hash, Hash, Bool) where
+  toSqlData (unHash -> h1, unHash -> h2, c) =
+    SQLText . ShortText.toText $ h1 <> "|" <> h2 <> "|" <> bool "0" "1" c
   fromSqlData = withSqlText $ \t ->
     case TS.splitOn "|" t of
-      [h1, h2] -> (Hash $ ShortText.fromText h1, Hash $ ShortText.fromText h2)
-      _        -> error "fromSqlData(Hash,Hash): unexpected pipe-separation"
+      [h1, h2, c] -> (Hash $ ShortText.fromText h1, Hash $ ShortText.fromText h2, c == "1")
+      _           -> error "fromSqlData(Hash,Hash,Bool): unexpected pipe-separation"
 
 instance AsSQLData ResourceStats where
   toSqlData   = SQLBlob . BSL.toStrict . Aeson.encode

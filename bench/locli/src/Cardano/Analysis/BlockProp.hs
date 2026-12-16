@@ -254,15 +254,12 @@ data MachView
   , mvMemSnap                :: !(SMaybe UTCTime)
     -- | Blocks this host forged that announced an endorser block. Recorded
     --   here as well as on the block, so the order of this trace and the forge
-    --   trace does not matter (the node logs it just after).
+    --   trace does not matter (the node logs it just before).
   , mvAnnouncesOwnEb         :: !(Set Hash)
     -- | Blocks whose own endorser block got a certificate assembled, as this
     --   host saw it. Keyed by the ANNOUNCING block, which this host need not
     --   have forged.
   , mvOwnEbHasQuorum         :: !(Set Hash)
-    -- | Blocks this host forged that carried their predecessor's endorser
-    --   block certificate. A set for the same reason as 'mvAnnouncesOwnEb'.
-  , mvCertifiesPredecessorEb :: !(Set Hash)
   }
   deriving (FromJSON, Generic, NFData, ToJSON)
 
@@ -678,7 +675,6 @@ blockEventMapsFromLogObjects run (f, xs@(x:_)) =
      , mvMemSnap      = SNothing
      , mvAnnouncesOwnEb         = mempty
      , mvOwnEbHasQuorum         = mempty
-     , mvCertifiesPredecessorEb = mempty
      }
 
 blockPropMachEventsStep :: Run -> LogObjectSource -> MachView -> LogObject -> MachView
@@ -722,8 +718,8 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
       (\x -> Right x { boeFetched=SJust loAt })
       mbe0
       & doInsert loBlock
-  -- 2. Leios, in the order an endorser block lives through. Announce and
-  --    certify are the forger's own, just after its LOBlockForged; the quorum
+  -- 2. Leios, in the order an endorser block lives through. Announce is the
+  --    forger's own, just before its LOBlockForged; the quorum
   --    comes from ANY node, so there the block may be observed here rather
   --    than forged. patchThenRecord takes the trace and the block in either
   --    order.
@@ -738,13 +734,8 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
                 (\x -> x { boeOwnEbHasQuorum = True }))
       (\m -> m { mvOwnEbHasQuorum = Set.insert loBlock mvOwnEbHasQuorum })
       loBlock
-  LogObject{loBody=LOBlockCertifiesPredecessorEb{loBlock}} ->
-    patchThenRecord
-      (bimapMbe (\x -> x { bfeCertifiesPredecessorEb = True }) id)
-      (\m -> m { mvCertifiesPredecessorEb = Set.insert loBlock mvCertifiesPredecessorEb })
-      loBlock
   -- 2. Acquire:Forge (forger only)
-  LogObject{loAt, loHost, loBody=LOBlockForged{loBlock,loPrev,loBlockNo,loSlotNo}} ->
+  LogObject{loAt, loHost, loBody=LOBlockForged{loBlock,loPrev,loBlockNo,loSlotNo,loCertifiesEb}} ->
     getBlock loBlock
     <&> bimapMbe'
           (const.Left $
@@ -763,7 +754,7 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
         , bfeBlockSize    = SNothing
         , bfeAnnouncesOwnEb         = loBlock `Set.member` mvAnnouncesOwnEb
         , bfeOwnEbHasQuorum         = loBlock `Set.member` mvOwnEbHasQuorum
-        , bfeCertifiesPredecessorEb = loBlock `Set.member` mvCertifiesPredecessorEb
+        , bfeCertifiesPredecessorEb = loCertifiesEb
         , bfeStarted      = mvStarted
         , bfeBlkCtx       = mvBlkCtx
         , bfeLgrState     = mvLgrState
