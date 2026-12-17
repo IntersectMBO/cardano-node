@@ -37,7 +37,7 @@ import           Cardano.Node.Configuration.LedgerDB
 import           Cardano.Node.Configuration.NodeAddress
 import           Cardano.Node.Configuration.POM (NodeConfiguration (..),
                    PartialNodeConfiguration (..), TimeoutOverride (..),
-                   getForkPolicy)
+                   getForkPolicy, ncTxSubmissionLogic)
 import           Cardano.Node.Configuration.Socket (LocalSocketOrSocketInfo,
                    SocketOrSocketInfo, SocketOrSocketInfo' (..), gatherConfiguredSockets,
                    getSocketOrSocketInfoAddr)
@@ -429,7 +429,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
               onKernel registry nodeKernel
           , rnPeerSharing    = ncPeerSharing nc
           , rnGetUseBootstrapPeers = readTVar useBootstrapVar
-          , rnTxSubmissionLogicVersion = ncTxSubmissionLogicVersion nc
+          , rnTxSubmissionLogic = ncTxSubmissionLogic nc
           , rnTxSubmissionInitDelay = ncTxSubmissionInitDelay nc
           , rnFeatureFlags =
               if ncPerasEnabled nc
