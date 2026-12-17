@@ -101,9 +101,10 @@ cardanoConfigToNodeConfiguration =
 --
 -- Several of the types are now shared rather than mirrored: @cardano-config@
 -- carries @ouroboros-network@'s own 'Cfg.DiffusionMode', 'Cfg.PeerSharing',
--- 'Cfg.AcceptedConnectionsLimit' and 'Cfg.TxSubmissionLogicVersion', which are
--- exactly the types the node's 'PartialNodeConfiguration' holds, so those fields
--- pass through with no conversion.
+-- 'Cfg.AcceptedConnectionsLimit' and, inside its 'Cfg.TxSubmissionLogic',
+-- @cardano-diffusion@'s 'Cfg.NodeTxSubmissionConfig', which are exactly the
+-- types the node's 'PartialNodeConfiguration' holds, so those fields pass
+-- through with no conversion.
 cardanoConfigToPartialNodeConfiguration :: Cfg.NodeConfiguration -> PartialNodeConfiguration
 cardanoConfigToPartialNodeConfiguration cfg =
     defaultPartialNodeConfiguration
@@ -181,8 +182,14 @@ cardanoConfigToPartialNodeConfiguration cfg =
                                  (strictMaybeToMaybe (Cfg.shutdownOnTarget cfg))))))
       , pncResponderCoreAffinityPolicy =
           Last (Just (fromCfgAffinity (runIdentity (Cfg.responderCoreAffinityPolicy netCfg))))
-      , pncTxSubmissionLogicVersion =
-          Last (Just (fst (Cfg.txSubmissionLogicParameters (runIdentity (Cfg.txSubmissionLogic netCfg)))))
+      , -- cardano-config carries the window and request size inside the V2
+        -- logic only; for V1 'Cfg.txSubmissionLogicParameters' gives the
+        -- defaults, which the node ignores under V1 (see 'ncTxSubmissionLogic').
+        pncTxSubmissionLogicVersion = Last (Just txLogicVersion)
+      , pncTxSubmissionMaxUnacknowledgedTxIds =
+          Last (Just (Cfg.maxNumUnacknowledgedTxIds txSubmissionConfig))
+      , pncTxSubmissionMaxTxIdsToRequest =
+          Last (Just (Cfg.maxNumTxIdsToRequest txSubmissionConfig))
       , -- The Genesis tuning flags only feed 'ncGenesisConfig' when the node runs
         -- in Genesis mode (see 'makeNodeConfiguration'); in Praos mode the node
         -- ignores them, so mirror POM and keep the defaults there.
@@ -233,6 +240,8 @@ cardanoConfigToPartialNodeConfiguration cfg =
     ledgerDbCfg = runIdentity (Cfg.ledgerDbConfiguration storeCfg)
     consensusModeVal = runIdentity (Cfg.getConsensusConfiguration (Cfg.consensusConfiguration cfg))
     leiosCfg = Cfg.leiosConfiguration cfg
+    (txLogicVersion, txSubmissionConfig) =
+      Cfg.txSubmissionLogicParameters (runIdentity (Cfg.txSubmissionLogic netCfg))
 
     -- cardano-config rejects the limits consensus does, so none is dropped here.
     fromCfgAnnouncementAgeLimits :: Cfg.LeiosAnnouncementAgeLimits -> Maybe LeiosAnnouncementAgeLimits
