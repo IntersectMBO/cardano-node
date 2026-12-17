@@ -177,8 +177,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 21df5d833b4c080b5656ac8088455d56a2451081
-  --sha256: sha256-X9C37KvK9+hsju/zshkji4x0IAaxqkxaDqdAZVlW0ig=
+  tag: 3a25926d36e2c2c720c57d2e32307695142e0938
+  --sha256: sha256-N/LS1CllFumk9znLRchoq8TyJSKxazhurA7n6tRswFc=
 
 -- cardano-ledger leios-main-compat: master with #6226 and without #6326.
 source-repository-package
@@ -235,12 +235,12 @@ source-repository-package
   --sha256: sha256-3mfBUAWXMC+Fzf4aeogTsU0EwcmOSY01ah+cIjaAYTY=
 
 -- ouroboros-network karknu/leios-main: leios-main-compat with the egress
--- scheduler at karknu/egress_scheduler.main 126bbc1965.
+-- scheduler at karknu/egress_scheduler.main 19d17185cd.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-network
-  tag: 9d2c2c626894d1ff9e4b00be7aa9c7d3f1c08ec1
-  --sha256: sha256-sGvdHSawHN6E+L5xeh+DwROEWlG1cOMHQvDXGatFXeM=
+  tag: c0a5d228075804179c6b6584ff7613905778b1de
+  --sha256: sha256-V2xCVJO8fmmR0wC4qhahu47+pOkLdz7dH5CIRz90x8o=
   subdir:
     ouroboros-network
     cardano-diffusion
