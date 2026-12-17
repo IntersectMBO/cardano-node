@@ -53,6 +53,7 @@ data ChainCommand
 
   |        DumpLogObjects
   |             PrepareDB   String [TextInputFile] SqliteOutputFile
+  |    PrepareDBFromLines   String (JsonInputFile HostSummary) SqliteOutputFile
   | ListInterpretedNamespaces
   |               UnlogDB   (JsonInputFile (RunLogs ()))
   |          DumpTraceFreqs
@@ -125,6 +126,11 @@ parseChainCommand =
      (PrepareDB
        <$> optString                  "mach"            "host's machine name"
        <*> some (optTextInputFile     "log"             "[MULTI] host log file(s)")
+       <*> optSqliteOutputFile        "db"              "DB output file")
+   , op "prepare-db-from-lines" "Prepare an SQLite DB from a host's log lines on stdin (e.g. from bench-parquet lines)"
+     (PrepareDBFromLines
+       <$> optString                  "mach"            "host's machine name"
+       <*> optJsonInputFile           "summary"         "Counts per namespace, first and last timestamp (bench-parquet host-summary)"
        <*> optSqliteOutputFile        "db"              "DB output file")
    , op "list-interpreted-namespaces" "Print the namespaces locli interprets, one per line"
      (ListInterpretedNamespaces & pure)
@@ -447,6 +453,14 @@ runChainCommand s
   c@(PrepareDB machName inFiles outFile) = do
     progress "prepare-db" (Q $ printf "preparing DB %s from '%s' logs" (unSqliteOutputFile outFile) machName)
     prepareDB machName (map unTextInputFile inFiles) (unSqliteOutputFile outFile)
+      & firstExceptT (CommandError c . pack)
+    pure s
+
+runChainCommand s
+  c@(PrepareDBFromLines machName summaryFile outFile) = do
+    progress "prepare-db-from-lines" (Q $ printf "preparing DB %s from '%s' lines on stdin" (unSqliteOutputFile outFile) machName)
+    summary <- readJsonData summaryFile (CommandError c)
+    prepareDBFromLines machName summary (unSqliteOutputFile outFile)
       & firstExceptT (CommandError c . pack)
     pure s
 
