@@ -13,7 +13,8 @@ import           Cardano.Api (File (..))
 
 import           Cardano.Crypto.ProtocolMagic (RequiresNetworkMagic (..))
 import           Cardano.Network.ConsensusMode (ConsensusMode (..))
-import           Cardano.Network.Diffusion.Configuration (defaultNumberOfBigLedgerPeers)
+import           Cardano.Network.Diffusion.Configuration (defaultNodeTxSubmissionConfig,
+                   defaultNumberOfBigLedgerPeers)
 import           Cardano.Network.NodeToNode (AcceptedConnectionsLimit (..),
                    DiffusionMode (InitiatorAndResponderDiffusionMode))
 import           Cardano.Node.Configuration.LedgerDB
@@ -188,6 +189,8 @@ testPartialYamlConfig =
     , pncRpcConfig = mempty
     , pncTxSubmissionLogicVersion = mempty
     , pncTxSubmissionInitDelay = mempty
+    , pncTxSubmissionMaxUnacknowledgedTxIds = mempty
+    , pncTxSubmissionMaxTxIdsToRequest = mempty
     }
 
 -- | Example partial configuration theoretically created
@@ -244,6 +247,8 @@ testPartialCliConfig =
     , pncRpcConfig = mempty
     , pncTxSubmissionLogicVersion = mempty
     , pncTxSubmissionInitDelay = mempty
+    , pncTxSubmissionMaxUnacknowledgedTxIds = mempty
+    , pncTxSubmissionMaxTxIdsToRequest = mempty
     }
 
 -- | Expected final NodeConfiguration
@@ -308,6 +313,7 @@ eExpectedConfig = do
     , ncRpcConfig
     , ncTxSubmissionLogicVersion = TxSubmissionLogicV1
     , ncTxSubmissionInitDelay = defaultTxSubmissionInitDelay
+    , ncTxSubmissionConfig = defaultNodeTxSubmissionConfig
     }
 
 -- | Test that the legacy flat LedgerDB snapshot config format (options directly

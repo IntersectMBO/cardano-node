@@ -78,7 +78,9 @@ import           Ouroboros.Consensus.Protocol.Praos.AgentClient (KESAgentClientT
 import           Ouroboros.Consensus.Ledger.SupportsMempool (GenTxId)
 import           Ouroboros.Consensus.Node (PreparationLeadSlots (..), RunNodeArgs (..),
                    SnapshotPolicyArgs (..), StdRunNodeArgs (..))
-import qualified Ouroboros.Consensus.Node as Node (NodeDatabasePaths (..), getChainDB, run)
+import qualified Ouroboros.Consensus.Node as Node (LowLevelRunNodeArgs (..),
+                   NodeDatabasePaths (..), NodeKernelArgs (..), RunNode, getChainDB, runWith,
+                   stdLowLevelRunNodeArgsIO)
 import           Ouroboros.Consensus.Node.Genesis
 import           Ouroboros.Consensus.Node.NetworkProtocolVersion
 import           Ouroboros.Consensus.Node.ProtocolInfo
@@ -117,6 +119,10 @@ import           Ouroboros.Network.Mux (noBindForkPolicy, responderForkPolicy, F
 import           Cardano.Network.NodeToClient (LocalAddress (..), LocalSocket (..))
 import           Cardano.Network.NodeToNode (AcceptedConnectionsLimit (..), ConnectionId,
                    PeerSelectionTargets (..), RemoteAddress, keepAliveMiniProtocolNum)
+import qualified Cardano.Network.NodeToNode as NodeToNode (MiniProtocolParameters (..),
+                   NodeTxSubmissionConfig)
+import           Ouroboros.Network.PeerSelection.PeerSharing.Codec (decodeRemoteAddress,
+                   encodeRemoteAddress)
 import           Ouroboros.Consensus.Network.LeiosNotify (leiosNotifyMiniProtocolNum)
 import           Ouroboros.Network.PeerSelection.Governor.Types (PeerSelectionState,
                    PublicPeerSelectionState, makePublicPeerSelectionStateVar, BootstrapPeersCriticalTimeoutError)
@@ -496,7 +502,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
               nc
       in
       withAsync (rpcServerLoop (startupTracer tracers) (rpcTracer tracers) rpcConfigVar networkMagic nodeKernelAccessRef) $ \_ ->
-        Node.run
+        runWithTxSubmissionConfig (ncTxSubmissionConfig nc)
           nodeArgs {
               rnNodeKernelHook = \registry nodeKernel -> do
                 -- reinstall `SIGHUP` handler
@@ -867,6 +873,32 @@ updateRpcConfiguration tracer cmdPc rpcConfigVar = do
 --------------------------------------------------------------------------------
 -- Helper functions
 --------------------------------------------------------------------------------
+
+-- | 'Ouroboros.Consensus.Node.run' with the node's tx-submission window and
+-- request size in the mini-protocol parameters, in place of the defaults that
+-- 'Node.stdLowLevelRunNodeArgsIO' starts from.  The node kernel checks them
+-- ('mkNodeTxDecisionPolicy') and halts on an insane value.
+runWithTxSubmissionConfig
+  :: Node.RunNode blk
+  => NodeToNode.NodeTxSubmissionConfig
+  -> RunNodeArgs IO RemoteAddress LocalAddress blk
+  -> StdRunNodeArgs IO blk
+  -> IO ()
+runWithTxSubmissionConfig txSubmissionConfig args stdArgs = do
+    lowLevelArgs <- Node.stdLowLevelRunNodeArgsIO args stdArgs
+    Node.runWith args encodeRemoteAddress decodeRemoteAddress
+      lowLevelArgs {
+          Node.llrnCustomiseNodeKernelArgs =
+            withTxSubmissionConfig . Node.llrnCustomiseNodeKernelArgs lowLevelArgs
+        }
+  where
+    withTxSubmissionConfig nodeKernelArgs =
+      nodeKernelArgs {
+          Node.miniProtocolParameters =
+            (Node.miniProtocolParameters nodeKernelArgs) {
+                NodeToNode.nodeTxSubmissionConfig = txSubmissionConfig
+              }
+        }
 
 canonDbPath :: NodeConfiguration -> IO Node.NodeDatabasePaths
 canonDbPath NodeConfiguration{ncDatabaseFile = nodeDatabaseFps} =
