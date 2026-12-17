@@ -27,7 +27,6 @@ import           Cardano.Api (File (..), FileDirection (..))
 import           Cardano.Api.Error (displayError)
 import qualified Cardano.Api as Api
 import           Cardano.Base.FeatureFlags (CardanoFeatureFlag (..))
-import qualified Cardano.Configuration as Cfg
 import           System.Random (randomIO)
 
 import qualified Cardano.Crypto.Init as Crypto
@@ -38,7 +37,7 @@ import           Cardano.Node.Configuration.LedgerDB
 import           Cardano.Node.Configuration.NodeAddress
 import           Cardano.Node.Configuration.POM (NodeConfiguration (..),
                    PartialNodeConfiguration (..), TimeoutOverride (..),
-                   getForkPolicy)
+                   getForkPolicy, ncTxSubmissionLogic)
 import           Cardano.Node.Configuration.Socket (LocalSocketOrSocketInfo,
                    SocketOrSocketInfo, SocketOrSocketInfo' (..), gatherConfiguredSockets,
                    getSocketOrSocketInfoAddr)
@@ -430,10 +429,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
               onKernel registry nodeKernel
           , rnPeerSharing    = ncPeerSharing nc
           , rnGetUseBootstrapPeers = readTVar useBootstrapVar
-          , rnTxSubmissionLogic = case ncTxSubmissionLogicVersion nc of
-              Configuration.TxSubmissionLogicV1 -> Cfg.TxSubmissionLogicV1
-              Configuration.TxSubmissionLogicV2 ->
-                Cfg.TxSubmissionLogicV2 Configuration.defaultNodeTxSubmissionConfig
+          , rnTxSubmissionLogic = ncTxSubmissionLogic nc
           , rnTxSubmissionInitDelay = ncTxSubmissionInitDelay nc
           , rnFeatureFlags =
               if ncPerasEnabled nc

@@ -4,6 +4,17 @@
 
 - Requires a patched GHC to avoid overwhelming the TimerManager. See [this GHC issue](https://gitlab.haskell.org/ghc/ghc/-/issues/9809) and [merge request](https://gitlab.haskell.org/ghc/ghc/-/merge_requests/16863), as well as this [haskell.nix PR](https://github.com/ican-group/haskell.nix/pull/2609). The GHC versions used by the nix build are
 patched [here](https://github.com/ican-group/haskell.nix/blob/dce9fb235b635754403e624fe1cbadc57200f3b2/overlays/bootstrap.nix#L444-L458)
+- New configuration keys `TxSubmissionMaxUnacknowledgedTxIds` and
+  `TxSubmissionMaxTxIdsToRequest` (default 10 each) set the tx-submission
+  window and the most txids the node requests from a peer at a time. They apply
+  with `TxSubmissionLogicV2` on connections that negotiate `NodeToNodeV_16` or
+  later, and are ignored with `TxSubmissionLogicV1`.
+- Requires `cardano-config` 4.0, which reads format version 4 of the
+  configuration. There the two keys sit inside the V2 logic,
+  `Network.TxSubmissionLogic: { "V2": { "MaxUnacknowledgedTxIds": …,
+  "MaxTxIdsToRequest": … } }`, and cardano-config's migration moves the flat
+  keys there. The node hands the logic to consensus as cardano-config's
+  `TxSubmissionLogic` (`rnTxSubmissionLogic`).
 
 ## 11.2.4 -- 2026-12-08
 

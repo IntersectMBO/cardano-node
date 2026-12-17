@@ -23,10 +23,12 @@ module Cardano.Node.Configuration.POM
   , parseNodeConfigurationFP
   , pncProtocol
   , ncProtocol
+  , ncTxSubmissionLogic
   , getForkPolicy
   )
 where
 
+import qualified Cardano.Configuration as Cfg
 import           Cardano.Crypto (RequiresNetworkMagic (..))
 import           Cardano.Ledger.BaseTypes.NonZero (nonZero)
 import           Cardano.Logging.Types
@@ -59,6 +61,8 @@ import           Ouroboros.Network.Hashable (mkSaltIO)
 import qualified Ouroboros.Network.Mux as Mux
 import           Ouroboros.Network.OrphanInstances ()
 import qualified Ouroboros.Network.PeerSelection.Governor as PeerSelection
+import           Ouroboros.Network.Protocol.TxSubmission2.Type (NumTxIdsToAck (..),
+                   NumTxIdsToReq (..))
 import           Ouroboros.Network.TxSubmission.Inbound.V2.Types (TxSubmissionInitDelay (..),
                    TxSubmissionLogicVersion (..), defaultTxSubmissionInitDelay)
 
@@ -223,6 +227,10 @@ data NodeConfiguration
 
        , ncTxSubmissionLogicVersion :: TxSubmissionLogicVersion
        , ncTxSubmissionInitDelay :: TxSubmissionInitDelay
+         -- | The tx-submission window and request size.  Only used with
+         -- 'TxSubmissionLogicV2' on connections that negotiate
+         -- @NodeToNodeV_16@ or later; otherwise the fixed window of 10 applies.
+       , ncTxSubmissionConfig :: Cardano.NodeTxSubmissionConfig
        } deriving (Eq, Show)
 
 -- | We expose the `Ouroboros.Network.Mux.ForkPolicy` as a `NodeConfiguration` field.
@@ -327,6 +335,8 @@ data PartialNodeConfiguration
 
        , pncTxSubmissionLogicVersion :: !(Last TxSubmissionLogicVersion)
        , pncTxSubmissionInitDelay :: !(Last TxSubmissionInitDelay)
+       , pncTxSubmissionMaxUnacknowledgedTxIds :: !(Last NumTxIdsToAck)
+       , pncTxSubmissionMaxTxIdsToRequest :: !(Last NumTxIdsToReq)
 
          -- gRPC
        , pncRpcConfig :: !PartialRpcConfig
@@ -447,6 +457,10 @@ instance FromJSON PartialNodeConfiguration where
             maybe (pncTxSubmissionInitDelay defaultPartialNodeConfiguration) (fmap TxSubmissionInitDelay)
               <$> v .:? "TxSubmissionInitDelay"
       pncTxSubmissionInitDelay <- parseInitDelay
+      pncTxSubmissionMaxUnacknowledgedTxIds <-
+        Last . fmap NumTxIdsToAck <$> v .:? "TxSubmissionMaxUnacknowledgedTxIds"
+      pncTxSubmissionMaxTxIdsToRequest <-
+        Last . fmap NumTxIdsToReq <$> v .:? "TxSubmissionMaxTxIdsToRequest"
       pure PartialNodeConfiguration {
              pncProtocolConfig
            , pncSocketConfig = Last . Just $ SocketConfig mempty mempty mempty pncSocketPath
@@ -497,6 +511,8 @@ instance FromJSON PartialNodeConfiguration where
            , pncRpcConfig
            , pncTxSubmissionLogicVersion = txSubmissionLogicVersion
            , pncTxSubmissionInitDelay
+           , pncTxSubmissionMaxUnacknowledgedTxIds
+           , pncTxSubmissionMaxTxIdsToRequest
            }
     where
       parseMempoolCapacityBytesOverride v = parseNoOverride <|> parseOverride
@@ -876,6 +892,10 @@ defaultPartialNodeConfiguration =
 
     , pncTxSubmissionLogicVersion = Last $ Just TxSubmissionLogicV1
     , pncTxSubmissionInitDelay = Last $ Just defaultTxSubmissionInitDelay
+    , pncTxSubmissionMaxUnacknowledgedTxIds =
+        Last $ Just $ Cardano.maxNumUnacknowledgedTxIds Cardano.defaultNodeTxSubmissionConfig
+    , pncTxSubmissionMaxTxIdsToRequest =
+        Last $ Just $ Cardano.maxNumTxIdsToRequest Cardano.defaultNodeTxSubmissionConfig
     }
 
 lastOption :: Parser a -> Parser (Last a)
@@ -1003,6 +1023,15 @@ makeNodeConfiguration pnc = do
 
   ncTxSubmissionLogicVersion <- lastToEither "Missing TxSubmissionLogicVersion" $ pncTxSubmissionLogicVersion pnc
   ncTxSubmissionInitDelay <- lastToEither "Missing TxSubmissionInitDelay" $ pncTxSubmissionInitDelay pnc
+  txSubmissionMaxUnacknowledgedTxIds <-
+    lastToEither "Missing TxSubmissionMaxUnacknowledgedTxIds" $ pncTxSubmissionMaxUnacknowledgedTxIds pnc
+  txSubmissionMaxTxIdsToRequest <-
+    lastToEither "Missing TxSubmissionMaxTxIdsToRequest" $ pncTxSubmissionMaxTxIdsToRequest pnc
+  let ncTxSubmissionConfig =
+        Cardano.NodeTxSubmissionConfig {
+          Cardano.maxNumUnacknowledgedTxIds = txSubmissionMaxUnacknowledgedTxIds,
+          Cardano.maxNumTxIdsToRequest      = txSubmissionMaxTxIdsToRequest
+        }
 
   let deadlineTargets =
         PeerSelectionTargets {
@@ -1090,7 +1119,17 @@ makeNodeConfiguration pnc = do
              , ncRpcConfig
              , ncTxSubmissionLogicVersion
              , ncTxSubmissionInitDelay
+             , ncTxSubmissionConfig
              }
+
+-- | The tx-submission logic the node runs, in the shape consensus takes it
+-- (@rnTxSubmissionLogic@). The window and request size ('ncTxSubmissionConfig')
+-- belong to the V2 logic only, so under V1 they are dropped.
+ncTxSubmissionLogic :: NodeConfiguration -> Cfg.TxSubmissionLogic
+ncTxSubmissionLogic nc =
+  case ncTxSubmissionLogicVersion nc of
+    TxSubmissionLogicV1 -> Cfg.TxSubmissionLogicV1
+    TxSubmissionLogicV2 -> Cfg.TxSubmissionLogicV2 (ncTxSubmissionConfig nc)
 
 ncProtocol :: NodeConfiguration -> Protocol
 ncProtocol nc =
