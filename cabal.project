@@ -162,21 +162,33 @@ source-repository-package
   subdir:
     cardano-cli
 
--- Points to ouroboros-consensus ch1bo/tx-submission-config
--- (https://github.com/IntersectMBO/ouroboros-consensus/pull/2600:
--- RunNodeArgs taking cardano-config's TxSubmissionLogic)
+-- ouroboros-consensus leios-main: main with adaptive endorsements, the fetch
+-- policy and the egress scheduler's fresh bytes
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 624e6c9522a3407933281e575b8959929855f70e
-  --sha256: sha256-3GCYpT7iOhGDybbJr5ErloJ5ek/yspPXoJNxoQbMvoU=
+  tag: ee9649b0d1e10ad522f925ea2f7ec4150e454e88
+  --sha256: sha256-0OxreK4Yk6qKEAOgf0oH2c+UwiU0jdxWdf+G3TXPPUk=
 
--- cardano-config 4.0 on main, unreleased, with TxSubmissionLogic
+-- cardano-config leios-main: 4.0.0.0 with EgressBudgetMbps and
+-- AdaptiveEndorsements
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-config
-  tag: 2ba6b29eeaa7824f27d2e95f4a40f2565d2ec166
-  --sha256: sha256-iCPun6+tC98WHRO3DEnVvew49WaZ2OORvfXRhREepE8=
+  tag: b63157081759ac8b8cb9108f20e4bf2a8732384f
+  --sha256: sha256-WubQet3S8CwtROQduz1SmmilUmNsArWIp0Tlq3715y8=
+
+-- ouroboros-network leios-main: 3.0.0.0 with the egress scheduler and the
+-- progress driver of the Leios fetch policy
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-network
+  tag: b658ab887dc2f852b71521b53a3aa92d2c8ff3b6
+  --sha256: sha256-oS+YTgjdO9mSPzIuhCJHSEA4NT1FvkmS82cbUlG9lA4=
+  subdir:
+    ouroboros-network
+    cardano-diffusion
+    network-mux
 
 -- Points to cardano-ledger/master
 source-repository-package
