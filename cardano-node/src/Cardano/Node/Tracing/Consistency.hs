@@ -49,6 +49,7 @@ import           Ouroboros.Consensus.Genesis.Governor (TraceGDDEvent (..))
 import           Ouroboros.Consensus.Ledger.Query (Query)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, GenTxId)
 import           Ouroboros.Consensus.Leios.Types (EndorserBlock, LeiosPoint, LeiosTx, LeiosVote)
+import           Ouroboros.Consensus.Leios.AdaptiveEndorsements (TraceLeiosAdaptiveEb)
 import           Ouroboros.Consensus.Leios.VoteState (TraceLeiosVoteState)
 import           Ouroboros.Consensus.Leios.Voting (TraceLeiosVoting)
 import           Ouroboros.Consensus.Mempool (TraceEventMempool (..))
@@ -268,6 +269,8 @@ getAllNamespaces =
                         (allNamespaces :: [Namespace TraceLeiosVoting])
         leiosVoteStateNS = map (nsGetTuple . nsReplacePrefix ["Leios", "VoteState"])
                         (allNamespaces :: [Namespace TraceLeiosVoteState])
+        leiosAdaptiveEbNS = map (nsGetTuple . nsReplacePrefix ["Leios", "AdaptiveEndorsements"])
+                        (allNamespaces :: [Namespace TraceLeiosAdaptiveEb])
         localTxSubmissionServerNS = map (nsGetTuple . nsReplacePrefix
                                             ["TxSubmission", "LocalServer"])
                         (allNamespaces :: [Namespace
@@ -526,6 +529,7 @@ getAllNamespaces =
 -- Leios
             <> leiosVotingNS
             <> leiosVoteStateNS
+            <> leiosAdaptiveEbNS
             <> leiosNotifyNS
             <> leiosFetchNS
             <> leiosFetchClientNS
