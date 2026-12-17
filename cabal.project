@@ -160,12 +160,21 @@ source-repository-package
   subdir:
     cardano-cli
 
--- Points to ouroboros-consensus/main
+-- Points to ouroboros-consensus ch1bo/tx-submission-config
+-- (https://github.com/IntersectMBO/ouroboros-consensus/pull/2600:
+-- RunNodeArgs taking cardano-config's TxSubmissionLogic)
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 828f5bec437607566c6fa00948468eda82007660
-  --sha256: sha256-ClIBzZ60woTXFHSXGVMcAMXq1eG6GqGo8AbfDc+HnzY=
+  tag: 624e6c9522a3407933281e575b8959929855f70e
+  --sha256: sha256-3GCYpT7iOhGDybbJr5ErloJ5ek/yspPXoJNxoQbMvoU=
+
+-- cardano-config 4.0 on main, unreleased, with TxSubmissionLogic
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-config
+  tag: 2ba6b29eeaa7824f27d2e95f4a40f2565d2ec166
+  --sha256: sha256-iCPun6+tC98WHRO3DEnVvew49WaZ2OORvfXRhREepE8=
 
 -- Points to cardano-ledger/master
 source-repository-package
@@ -208,3 +217,10 @@ source-repository-package
 allow-newer:
     , ekg-forward:network-mux
     , ekg-forward:ouroboros-network
+
+-- Until cardano-api and cardano-cli admit cardano-config 4.0. They use only
+-- cardano-config's reading and resolving functions and its error type, which
+-- 4.0 leaves unchanged.
+allow-newer:
+    , cardano-api:cardano-config
+    , cardano-cli:cardano-config

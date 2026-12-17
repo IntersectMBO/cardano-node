@@ -23,10 +23,12 @@ module Cardano.Node.Configuration.POM
   , parseNodeConfigurationFP
   , pncProtocol
   , ncProtocol
+  , ncTxSubmissionLogic
   , getForkPolicy
   )
 where
 
+import qualified Cardano.Configuration as Cfg
 import           Cardano.Crypto (RequiresNetworkMagic (..))
 import           Cardano.Ledger.BaseTypes.NonZero (nonZero)
 import           Cardano.Logging.Types
@@ -43,6 +45,8 @@ import           Cardano.Rpc.Server.Config (PartialRpcConfig, RpcConfig, RpcConf
                    RpcEndpoint (..), RpcTlsFiles (..), defaultRpcListenAddress, makeRpcConfig)
 import           Ouroboros.Consensus.Ledger.SupportsMempool
 import           Ouroboros.Consensus.Mempool (MempoolCapacityBytesOverride (..))
+import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Client.Announcements.Validation
+                   (LeiosAnnouncementAgeLimits, mkLeiosAnnouncementAgeLimits)
 import           Ouroboros.Consensus.Node (NodeDatabasePaths (..))
 import           Ouroboros.Consensus.Node.Genesis (GenesisConfig, GenesisConfigFlags,
                    defaultGenesisConfigFlags, mkGenesisConfig)
@@ -57,6 +61,8 @@ import           Ouroboros.Network.Hashable (mkSaltIO)
 import qualified Ouroboros.Network.Mux as Mux
 import           Ouroboros.Network.OrphanInstances ()
 import qualified Ouroboros.Network.PeerSelection.Governor as PeerSelection
+import           Ouroboros.Network.Protocol.TxSubmission2.Type (NumTxIdsToAck (..),
+                   NumTxIdsToReq (..))
 import           Ouroboros.Network.TxSubmission.Inbound.V2.Types (TxSubmissionInitDelay (..),
                    TxSubmissionLogicVersion (..), defaultTxSubmissionInitDelay)
 
@@ -173,6 +179,14 @@ data NodeConfiguration
           -- capacity, ie it's full, ie no tx can be added.
        , ncMempoolTimeoutCapacity :: DiffTime
 
+         -- | Whether a block producer prepares its block in the slot before
+         -- the one it leads.
+       , ncPreparedForging :: !Bool
+
+         -- | How old a Leios announcement the node relays and accepts;
+         -- 'Nothing' keeps the consensus defaults.
+       , ncLeiosAnnouncementAgeLimits :: !(Maybe LeiosAnnouncementAgeLimits)
+
          -- | Node AcceptedConnectionsLimit
        , ncAcceptedConnectionsLimit :: !AcceptedConnectionsLimit
 
@@ -213,6 +227,10 @@ data NodeConfiguration
 
        , ncTxSubmissionLogicVersion :: TxSubmissionLogicVersion
        , ncTxSubmissionInitDelay :: TxSubmissionInitDelay
+         -- | The tx-submission window and request size.  Only used with
+         -- 'TxSubmissionLogicV2' on connections that negotiate
+         -- @NodeToNodeV_16@ or later; otherwise the fixed window of 10 applies.
+       , ncTxSubmissionConfig :: Cardano.NodeTxSubmissionConfig
        } deriving (Eq, Show)
 
 -- | We expose the `Ouroboros.Network.Mux.ForkPolicy` as a `NodeConfiguration` field.
@@ -278,6 +296,9 @@ data PartialNodeConfiguration
        , pncMempoolTimeoutHard :: !(Last DiffTime)
        , pncMempoolTimeoutCapacity :: !(Last DiffTime)
 
+       , pncPreparedForging :: !(Last Bool)
+       , pncLeiosAnnouncementAgeLimits :: !(Last LeiosAnnouncementAgeLimits)
+
          -- AcceptedConnectionsLimit
        , pncAcceptedConnectionsLimit :: !(Last AcceptedConnectionsLimit)
 
@@ -314,6 +335,8 @@ data PartialNodeConfiguration
 
        , pncTxSubmissionLogicVersion :: !(Last TxSubmissionLogicVersion)
        , pncTxSubmissionInitDelay :: !(Last TxSubmissionInitDelay)
+       , pncTxSubmissionMaxUnacknowledgedTxIds :: !(Last NumTxIdsToAck)
+       , pncTxSubmissionMaxTxIdsToRequest :: !(Last NumTxIdsToReq)
 
          -- gRPC
        , pncRpcConfig :: !PartialRpcConfig
@@ -412,6 +435,10 @@ instance FromJSON PartialNodeConfiguration where
       pncMempoolTimeoutHard <- Last <$> v .:? "MempoolTimeoutHard"
       pncMempoolTimeoutCapacity <- Last <$> v .:? "MempoolTimeoutCapacity"
 
+      pncPreparedForging <- Last <$> v .:? "PreparedForging"
+      pncLeiosAnnouncementAgeLimits <-
+        Last <$> (traverse parseLeiosAnnouncementAgeLimits =<< v .:? "LeiosAnnouncementAgeLimits")
+
       -- Peer Sharing
       pncPeerSharing <- Last <$> v .:? "PeerSharing"
 
@@ -430,6 +457,10 @@ instance FromJSON PartialNodeConfiguration where
             maybe (pncTxSubmissionInitDelay defaultPartialNodeConfiguration) (fmap TxSubmissionInitDelay)
               <$> v .:? "TxSubmissionInitDelay"
       pncTxSubmissionInitDelay <- parseInitDelay
+      pncTxSubmissionMaxUnacknowledgedTxIds <-
+        Last . fmap NumTxIdsToAck <$> v .:? "TxSubmissionMaxUnacknowledgedTxIds"
+      pncTxSubmissionMaxTxIdsToRequest <-
+        Last . fmap NumTxIdsToReq <$> v .:? "TxSubmissionMaxTxIdsToRequest"
       pure PartialNodeConfiguration {
              pncProtocolConfig
            , pncSocketConfig = Last . Just $ SocketConfig mempty mempty mempty pncSocketPath
@@ -454,6 +485,8 @@ instance FromJSON PartialNodeConfiguration where
            , pncMempoolTimeoutSoft
            , pncMempoolTimeoutHard
            , pncMempoolTimeoutCapacity
+           , pncPreparedForging
+           , pncLeiosAnnouncementAgeLimits
            , pncEgressPollInterval
            , pncAcceptedConnectionsLimit
            , pncDeadlineTargetOfRootPeers
@@ -478,6 +511,8 @@ instance FromJSON PartialNodeConfiguration where
            , pncRpcConfig
            , pncTxSubmissionLogicVersion = txSubmissionLogicVersion
            , pncTxSubmissionInitDelay
+           , pncTxSubmissionMaxUnacknowledgedTxIds
+           , pncTxSubmissionMaxTxIdsToRequest
            }
     where
       parseMempoolCapacityBytesOverride v = parseNoOverride <|> parseOverride
@@ -781,7 +816,7 @@ defaultPartialNodeConfiguration =
     , pncExperimentalProtocolsEnabled = Last $ Just False
     , pncPerasEnabled = Last $ Just False
     , pncTopologyFile = Last . Just $ TopologyFile "configuration/cardano/mainnet-topology.json"
-    , pncProtocolFiles = Last . Just $ ProtocolFilepaths Nothing Nothing Nothing Nothing Nothing Nothing
+    , pncProtocolFiles = Last . Just $ ProtocolFilepaths Nothing Nothing Nothing Nothing Nothing Nothing Nothing
     , pncValidateDB = Last $ Just False
     , pncShutdownConfig = Last . Just $ ShutdownConfig Nothing Nothing
     , pncStartAsNonProducingNode = Last $ Just False
@@ -821,6 +856,9 @@ defaultPartialNodeConfiguration =
     , pncMempoolTimeoutSoft       = mempty
     , pncMempoolTimeoutHard       = mempty
     , pncMempoolTimeoutCapacity   = mempty
+      -- As cardano-config's PreparedForging defaults to.
+    , pncPreparedForging          = Last (Just True)
+    , pncLeiosAnnouncementAgeLimits = mempty
 
     -- these targets are set properly in makeNodeConfiguration below
     , pncDeadlineTargetOfRootPeers                 = mempty
@@ -854,6 +892,10 @@ defaultPartialNodeConfiguration =
 
     , pncTxSubmissionLogicVersion = Last $ Just TxSubmissionLogicV1
     , pncTxSubmissionInitDelay = Last $ Just defaultTxSubmissionInitDelay
+    , pncTxSubmissionMaxUnacknowledgedTxIds =
+        Last $ Just $ Cardano.maxNumUnacknowledgedTxIds Cardano.defaultNodeTxSubmissionConfig
+    , pncTxSubmissionMaxTxIdsToRequest =
+        Last $ Just $ Cardano.maxNumTxIdsToRequest Cardano.defaultNodeTxSubmissionConfig
     }
 
 lastOption :: Parser a -> Parser (Last a)
@@ -957,6 +999,10 @@ makeNodeConfiguration pnc = do
       (Nothing, Nothing, Nothing) -> pure (1, 1.5, 5)
       _ -> Left "Mempool timeouts must be either all set or all unset"
 
+  ncPreparedForging <-
+    lastToEither "Missing PreparedForging"
+    $ pncPreparedForging pnc
+
   let ncPeerSharing =
         case pncPeerSharing pnc of
           Last Nothing ->
@@ -977,6 +1023,15 @@ makeNodeConfiguration pnc = do
 
   ncTxSubmissionLogicVersion <- lastToEither "Missing TxSubmissionLogicVersion" $ pncTxSubmissionLogicVersion pnc
   ncTxSubmissionInitDelay <- lastToEither "Missing TxSubmissionInitDelay" $ pncTxSubmissionInitDelay pnc
+  txSubmissionMaxUnacknowledgedTxIds <-
+    lastToEither "Missing TxSubmissionMaxUnacknowledgedTxIds" $ pncTxSubmissionMaxUnacknowledgedTxIds pnc
+  txSubmissionMaxTxIdsToRequest <-
+    lastToEither "Missing TxSubmissionMaxTxIdsToRequest" $ pncTxSubmissionMaxTxIdsToRequest pnc
+  let ncTxSubmissionConfig =
+        Cardano.NodeTxSubmissionConfig {
+          Cardano.maxNumUnacknowledgedTxIds = txSubmissionMaxUnacknowledgedTxIds,
+          Cardano.maxNumTxIdsToRequest      = txSubmissionMaxTxIdsToRequest
+        }
 
   let deadlineTargets =
         PeerSelectionTargets {
@@ -1038,6 +1093,8 @@ makeNodeConfiguration pnc = do
              , ncMempoolTimeoutSoft
              , ncMempoolTimeoutHard
              , ncMempoolTimeoutCapacity
+             , ncPreparedForging
+             , ncLeiosAnnouncementAgeLimits = getLast $ pncLeiosAnnouncementAgeLimits pnc
              , ncEgressPollInterval
              , ncAcceptedConnectionsLimit
              , ncDeadlineTargetOfRootPeers
@@ -1062,7 +1119,17 @@ makeNodeConfiguration pnc = do
              , ncRpcConfig
              , ncTxSubmissionLogicVersion
              , ncTxSubmissionInitDelay
+             , ncTxSubmissionConfig
              }
+
+-- | The tx-submission logic the node runs, in the shape consensus takes it
+-- (@rnTxSubmissionLogic@). The window and request size ('ncTxSubmissionConfig')
+-- belong to the V2 logic only, so under V1 they are dropped.
+ncTxSubmissionLogic :: NodeConfiguration -> Cfg.TxSubmissionLogic
+ncTxSubmissionLogic nc =
+  case ncTxSubmissionLogicVersion nc of
+    TxSubmissionLogicV1 -> Cfg.TxSubmissionLogicV1
+    TxSubmissionLogicV2 -> Cfg.TxSubmissionLogicV2 (ncTxSubmissionConfig nc)
 
 ncProtocol :: NodeConfiguration -> Protocol
 ncProtocol nc =
@@ -1083,3 +1150,10 @@ parseNodeConfigurationFP (Just (ConfigYamlFilePath fp)) = do
     nc <- decodeFileThrow fp
     -- Make all the files be relative to the location of the config file.
     pure $ adjustFilePaths (takeDirectory fp </>) nc
+
+-- | As cardano-config's @LeiosAnnouncementAgeLimits@, in seconds.
+parseLeiosAnnouncementAgeLimits :: Value -> Aeson.Parser LeiosAnnouncementAgeLimits
+parseLeiosAnnouncementAgeLimits = withObject "LeiosAnnouncementAgeLimits" $ \o -> do
+  send <- o .: "Send"
+  receive <- o .: "Receive"
+  either (fail . show) pure $ mkLeiosAnnouncementAgeLimits send receive

@@ -37,7 +37,7 @@ import           Cardano.Node.Configuration.LedgerDB
 import           Cardano.Node.Configuration.NodeAddress
 import           Cardano.Node.Configuration.POM (NodeConfiguration (..),
                    PartialNodeConfiguration (..), TimeoutOverride (..),
-                   getForkPolicy)
+                   getForkPolicy, ncTxSubmissionLogic)
 import           Cardano.Node.Configuration.Socket (LocalSocketOrSocketInfo,
                    SocketOrSocketInfo, SocketOrSocketInfo' (..), gatherConfiguredSockets,
                    getSocketOrSocketInfoAddr)
@@ -429,13 +429,16 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
               onKernel registry nodeKernel
           , rnPeerSharing    = ncPeerSharing nc
           , rnGetUseBootstrapPeers = readTVar useBootstrapVar
-          , rnTxSubmissionLogicVersion = ncTxSubmissionLogicVersion nc
+          , rnTxSubmissionLogic = ncTxSubmissionLogic nc
           , rnTxSubmissionInitDelay = ncTxSubmissionInitDelay nc
           , rnFeatureFlags =
               if ncPerasEnabled nc
                 then Set.singleton PerasFlag
                 else Set.empty
-          , rnPreparedForgingLeadSlots = OneSlotBefore -- Defaults until it is read from config.
+          , rnPreparedForgingLeadSlots =
+              if ncPreparedForging nc
+                then OneSlotBefore
+                else NoPreparation
           }
 #ifdef UNIX
     -- initial `SIGHUP` handler, which rereads the topology file and the RPC config from the main configuration file
@@ -532,7 +535,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
             , srnSnapshotPolicyArgs           = snapshotPolicyArgs
             , srnQueryBatchSize               = queryBatchSize
             , srnLedgerDbBackendArgs          = selectorToArgs ldbBackend (nonImmutableDbPath dbPath)
-            , srnLeiosAnnouncementAgeLimits   = Nothing
+            , srnLeiosAnnouncementAgeLimits   = ncLeiosAnnouncementAgeLimits nc
             }
  where
   shelleyGenesisFile :: Api.ShelleyGenesisFile In
