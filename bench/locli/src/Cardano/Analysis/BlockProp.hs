@@ -12,6 +12,8 @@ module Cardano.Analysis.BlockProp
   , MachView(..)
   , MachBlockEvents(..)
   , buildMachViews
+  , blockEventMapsFromLogObjects
+  , machViewForges
   , rebuildChain
   , blockProp
   , BlockPropError(..)
@@ -41,9 +43,20 @@ summariseMultiBlockProp centiles bs@(headline:_) = do
   cdfForgerLgrState         <- cdf2OfCDFs comb $ bs <&> cdfForgerLgrState
   cdfForgerLgrView          <- cdf2OfCDFs comb $ bs <&> cdfForgerLgrView
   cdfForgerLead             <- cdf2OfCDFs comb $ bs <&> cdfForgerLead
+  cdfForgerPrepStart        <- cdf2OfCDFs comb $ bs <&> cdfForgerPrepStart
+  cdfForgerPrepTicked       <- cdf2OfCDFs comb $ bs <&> cdfForgerPrepTicked
+  cdfForgerPrepCert         <- cdf2OfCDFs comb $ bs <&> cdfForgerPrepCert
+  cdfForgerPrepMemSnap      <- cdf2OfCDFs comb $ bs <&> cdfForgerPrepMemSnap
+  cdfForgerPrepTxs          <- cdf2OfCDFs comb $ bs <&> cdfForgerPrepTxs
+  cdfForgerPreparation      <- cdf2OfCDFs comb $ bs <&> cdfForgerPreparation
+  cdfForgerPrepared         <- cdf2OfCDFs comb $ bs <&> cdfForgerPrepared
+  cdfForgerStartForge       <- cdf2OfCDFs comb $ bs <&> cdfForgerStartForge
   cdfForgerTicked           <- cdf2OfCDFs comb $ bs <&> cdfForgerTicked
   cdfForgerMemSnap          <- cdf2OfCDFs comb $ bs <&> cdfForgerMemSnap
+  cdfForgerTxsSelected      <- cdf2OfCDFs comb $ bs <&> cdfForgerTxsSelected
+  cdfForgerEbForge          <- cdf2OfCDFs comb $ bs <&> cdfForgerEbForge
   cdfForgerForge            <- cdf2OfCDFs comb $ bs <&> cdfForgerForge
+  cdfForgerForgedCum        <- cdf2OfCDFs comb $ bs <&> cdfForgerForgedCum
   cdfForgerAnnounce         <- cdf2OfCDFs comb $ bs <&> cdfForgerAnnounce
   cdfForgerSend             <- cdf2OfCDFs comb $ bs <&> cdfForgerSend
   cdfForgerAdoption         <- cdf2OfCDFs comb $ bs <&> cdfForgerAdoption
@@ -58,6 +71,11 @@ summariseMultiBlockProp centiles bs@(headline:_) = do
   cdfSlotBattle             <- cdf2OfCDFs comb $ nonEmptyCDFs $ bs <&> cdfSlotBattle
   cdfHeightBattle           <- cdf2OfCDFs comb $ nonEmptyCDFs $ bs <&> cdfHeightBattle
   cdfBlockSize              <- cdf2OfCDFs comb $ bs <&> cdfBlockSize
+  cdfBlockPrepared          <- cdf2OfCDFs comb $ bs <&> cdfBlockPrepared
+  cdfBlockUnprepared        <- cdf2OfCDFs comb $ bs <&> cdfBlockUnprepared
+  cdfBlockStale             <- cdf2OfCDFs comb $ bs <&> cdfBlockStale
+  cdfBlockTxsPartial        <- cdf2OfCDFs comb $ bs <&> cdfBlockTxsPartial
+  cdfBlockCertifying        <- cdf2OfCDFs comb $ bs <&> cdfBlockCertifying
   cdfBlocksPerHost          <- cdf2OfCDFs comb $ bs <&> cdfBlocksPerHost
   cdfBlocksFilteredRatio    <- cdf2OfCDFs comb $ bs <&> cdfBlocksFilteredRatio
   cdfBlocksChainedRatio     <- cdf2OfCDFs comb $ bs <&> cdfBlocksChainedRatio
@@ -235,20 +253,59 @@ mbeBlockNo = mapMbe bfeBlockNo boeBlockNo (const (-1))
 type MachHashBlockEvents a
   =  Map.Map Hash (MachBlockEvents a)
 
+-- | The forge-loop events about one slot, collected until its block is forged. Events before
+-- StartForgePrepared / StartForgeUnprepared were done ahead of the slot, the ones after it in
+-- the slot; without StartForge* (nodes before 11.3) every step is in the slot. Of each kind of
+-- event, the first one counts.
+data ForgeLoopInstants
+  = ForgeLoopInstants
+  { fliStarted     :: !(SMaybe UTCTime)
+  , fliBlkCtx      :: !(SMaybe UTCTime)
+  , fliLgrView     :: !(SMaybe UTCTime)
+  , fliLeading     :: !(SMaybe UTCTime)
+  , fliPrepStart   :: !(SMaybe UTCTime)
+  , fliCert        :: !(SMaybe (UTCTime, CertOutcomeKind))
+  , fliStartForge  :: !(SMaybe (UTCTime, ForgePath))
+  , fliAhead       :: !(SMaybe ForgeSteps) -- ^ The steps before StartForge*
+  , fliSteps       :: !ForgeSteps          -- ^ The steps after StartForge*, or all without it
+  , fliEbForged    :: !(SMaybe (UTCTime, Hash)) -- ^ With the block announcing it
+  }
+  deriving (FromJSON, Generic, NFData, ToJSON)
+
+-- | The steps a node can take ahead of the slot and again in it.
+data ForgeSteps
+  = ForgeSteps
+  { fsLgrState     :: !(SMaybe UTCTime)
+  , fsTicked       :: !(SMaybe UTCTime)
+  , fsMemSnap      :: !(SMaybe UTCTime)
+  , fsTxs          :: !(SMaybe (UTCTime, PreparedTxCounts, Bool)) -- ^ With the counts, and whether partial
+  }
+  deriving (FromJSON, Generic, NFData, ToJSON)
+
+noForgeLoopInstants :: ForgeLoopInstants
+noForgeLoopInstants =
+  ForgeLoopInstants SNothing SNothing SNothing SNothing SNothing SNothing SNothing SNothing noForgeSteps SNothing
+
+noForgeSteps :: ForgeSteps
+noForgeSteps = ForgeSteps SNothing SNothing SNothing SNothing
+
 -- An accumulator for: tip-block-events & the set of all blocks events
 data MachView
   = MachView
   { mvHost         :: !Host
   , mvHashBlocks   :: !(MachHashBlockEvents UTCTime)
-  , mvStarted      :: !(SMaybe UTCTime)
-  , mvBlkCtx       :: !(SMaybe UTCTime)
-  , mvLgrState     :: !(SMaybe UTCTime)
-  , mvLgrView      :: !(SMaybe UTCTime)
-  , mvLeading      :: !(SMaybe UTCTime)
-  , mvTicked       :: !(SMaybe UTCTime)
-  , mvMemSnap      :: !(SMaybe UTCTime)
+  , mvForgeLoop    :: !(Map.Map Word64 ForgeLoopInstants)
+    -- ^ Keyed by the number of the slot the events are about, which a node preparing its block checks and
+    --   prepares ahead of the slot.
+  , mvPreparing    :: !(SMaybe Word64)
+    -- ^ The slot of the preparation under way (StartPreparing until its PreparedTxs): the
+    --   certification outcome belongs to it, whatever slot the outcome itself names.
   }
   deriving (FromJSON, Generic, NFData, ToJSON)
+
+-- | The host's forged blocks, with their timings.
+machViewForges :: MachView -> [ForgerEvents NominalDiffTime]
+machViewForges = mapMaybe (mbeForge . deltifyEvents . snd) . Map.toList . mvHashBlocks
 
 mvForges :: MachView -> [ForgerEvents UTCTime]
 mvForges = mapMaybe (mbeForge . snd) . Map.toList . mvHashBlocks
@@ -262,7 +319,7 @@ machViewMaxBlock MachView{..} =
 
 beForgedAt :: BlockEvents -> UTCTime
 beForgedAt BlockEvents{beForge=BlockForge{..}} =
-  bfForged `afterSlot` bfSlotStart
+  bfForgedCum `afterSlot` bfSlotStart
 
 buildMachViews :: Run -> [(LogObjectSource, [LogObject])] -> IO [(LogObjectSource, MachView)]
 buildMachViews run = mapConcurrentlyPure (fst &&& blockEventMapsFromLogObjects run)
@@ -410,9 +467,20 @@ rebuildChain Run{genesis} flts _fltNames (fmap snd -> machViews) =
           , bfLgrState   = bfeLgrState
           , bfLgrView    = bfeLgrView
           , bfLeading    = bfeLeading   & handleMiss "dt Leading"
+          , bfPrepStart   = bfePrepStart
+          , bfPrepTicked  = bfePrepTicked
+          , bfPrepCert    = bfePrepCert
+          , bfPrepMemSnap = bfePrepMemSnap
+          , bfPrepTxs     = bfePrepTxs
+          , bfPreparation = bfePreparation
+          , bfPrepared    = bfePrepared
+          , bfStartForge  = bfeStartForge
           , bfTicked     = bfeTicked
           , bfMemSnap    = bfeMemSnap
+          , bfTxsSelected = bfeTxsSelected
+          , bfEbForge    = bfeEbForged
           , bfForged     = bfeForged    & handleMiss "dt Forged"
+          , bfForgedCum  = bfeForgedCum & handleMiss "dt ForgedCum"
           -- Missing for a forger without downstream peers (a solo node), or that adopted
           -- the block only later, after a chain switch: not available, not an error.
           , bfAnnounced    = bfeAnnounced
@@ -420,6 +488,13 @@ rebuildChain Run{genesis} flts _fltNames (fmap snd -> machViews) =
           , bfSending      = bfeSending
           , bfAdopted      = bfeAdopted
           , bfChainDelta = bfeChainDelta
+          , bfPath        = bfePath
+          , bfPrepAhead   = bfePrepAhead
+          , bfCertOutcome = bfeCertOutcome
+          , bfTxCounts    = bfeTxCounts
+          , bfTxsPartial  = bfeTxsPartial
+          , bfCertifies   = bfeCertifies
+          , bfAnnouncesEb = bfeAnnouncesEb
           }
         , beSlotBattle   = unsafeCoerceCount $ countListAll slotRivals
         , beHeightBattle = unsafeCoerceCount $ countListAll heightRivals
@@ -526,9 +601,20 @@ blockProp _ Chain{..} = do
     , cdfForgerLgrState    = forgerCDF c           (bfLgrState  . beForge)
     , cdfForgerLgrView     = forgerCDF c           (bfLgrView   . beForge)
     , cdfForgerLead        = forgerCDF c   (SJust . bfLeading   . beForge)
+    , cdfForgerPrepStart   = forgerCDF c           (bfPrepStart   . beForge)
+    , cdfForgerPrepTicked  = forgerCDF c           (bfPrepTicked  . beForge)
+    , cdfForgerPrepCert    = forgerCDF c           (bfPrepCert    . beForge)
+    , cdfForgerPrepMemSnap = forgerCDF c           (bfPrepMemSnap . beForge)
+    , cdfForgerPrepTxs     = forgerCDF c           (bfPrepTxs     . beForge)
+    , cdfForgerPreparation = forgerCDF c           (bfPreparation . beForge)
+    , cdfForgerPrepared    = forgerCDF c           (bfPrepared    . beForge)
+    , cdfForgerStartForge  = forgerCDF c           (bfStartForge  . beForge)
     , cdfForgerTicked      = forgerCDF c           (bfTicked    . beForge)
     , cdfForgerMemSnap     = forgerCDF c           (bfMemSnap   . beForge)
+    , cdfForgerTxsSelected = forgerCDF c           (bfTxsSelected . beForge)
+    , cdfForgerEbForge     = forgerCDF c           (bfEbForge   . beForge)
     , cdfForgerForge       = forgerCDF c   (SJust . bfForged    . beForge)
+    , cdfForgerForgedCum   = forgerCDF c   (SJust . bfForgedCum . beForge)
     , cdfForgerAnnounce    = forgerCDF c   (bfAnnounced . beForge)
     , cdfForgerAnnounceCum = forgerCDF c   (bfAnnouncedCum . beForge)
     , cdfForgerSend        = forgerCDF c   (bfSending   . beForge)
@@ -547,6 +633,12 @@ blockProp _ Chain{..} = do
     , cdfSlotBattle          = forgerCDF battles (SJust . unCount . beSlotBattle)
     , cdfHeightBattle        = forgerCDF battles (SJust . unCount . beHeightBattle)
     , cdfBlockSize           = forgerCDF c (SJust . bfBlockSize . beForge)
+      -- 0 or 1 per block: the average is the share of the analysed blocks.
+    , cdfBlockPrepared       = forgerCDF c (share $ (== SJust ForgePrepared) . bfPath)
+    , cdfBlockUnprepared     = forgerCDF c (share $ \f -> bfPath f == SJust ForgeUnprepared && not (bfPrepAhead f))
+    , cdfBlockStale          = forgerCDF c (share $ \f -> bfPath f == SJust ForgeUnprepared && bfPrepAhead f)
+    , cdfBlockTxsPartial     = forgerCDF c (share $ (== SJust True) . bfTxsPartial)
+    , cdfBlockCertifying     = forgerCDF c (share bfCertifies)
     , bpVersion              = getLocliVersion
     , cdfBlocksPerHost       = cdf stdCentiles (hostBlockStats
                                                 <&> unCount . hbsTotal)
@@ -569,6 +661,9 @@ blockProp _ Chain{..} = do
    -- a block propagated or what it contains, and would bias the counts: a contested block is
    -- often adopted later, by fewer nodes, or through a fork switch.
    battles = filter (all snd . filter (cfIsSlotCond . fst) . beAcceptance) cMainChain
+
+   share :: (BlockForge -> Bool) -> BlockEvents -> SMaybe Int
+   share p = SJust . fromEnum . p . beForge
 
    boFetchedCum :: BlockObservation -> NominalDiffTime
    boFetchedCum BlockObservation{..} = boNoticed + boRequested + boFetched
@@ -613,13 +708,8 @@ blockEventMapsFromLogObjects run (f, xs@(x:_)) =
      MachView
      { mvHost         = loHost x
      , mvHashBlocks   = mempty
-     , mvStarted      = SNothing
-     , mvBlkCtx       = SNothing
-     , mvLgrState     = SNothing
-     , mvLgrView      = SNothing
-     , mvLeading      = SNothing
-     , mvTicked       = SNothing
-     , mvMemSnap      = SNothing
+     , mvForgeLoop    = mempty
+     , mvPreparing    = SNothing
      }
 
 blockPropMachEventsStep :: Run -> LogObjectSource -> MachView -> LogObject -> MachView
@@ -662,7 +752,15 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
       mbe0
       & doInsert loBlock
   -- 2. Acquire:Forge (forger only)
-  LogObject{loAt, loHost, loBody=LOBlockForged{loBlock,loPrev,loBlockNo,loSlotNo}} ->
+  LogObject{loAt, loHost, loBody=LOBlockForged{loBlock,loPrev,loBlockNo,loSlotNo,loCertified}} ->
+    let ForgeLoopInstants{..} = Map.lookup (unSlotNo loSlotNo) mvForgeLoop & fromMaybe noForgeLoopInstants
+        -- Without StartForge* every step was taken in the slot.
+        ahead  = if isSJust fliStartForge then fliAhead else SNothing
+        aheadStep :: (ForgeSteps -> SMaybe b) -> SMaybe b
+        aheadStep f = smaybe SNothing f ahead
+        -- The transactions that went into the block: selected in the slot, else ahead.
+        feeding = fsTxs fliSteps <|> aheadStep fsTxs
+    in
     getBlock loBlock
     <&> bimapMbe'
           (const.Left $
@@ -679,22 +777,41 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
         , bfeSlotStart    = slotStart genesis loSlotNo
         , bfeEpochNo      = fst $ genesis `unsafeParseSlot` loSlotNo
         , bfeBlockSize    = SNothing
-        , bfeStarted      = mvStarted
-        , bfeBlkCtx       = mvBlkCtx
-        , bfeLgrState     = mvLgrState
-        , bfeLgrView      = mvLgrView
-        , bfeLeading      = mvLeading
-        , bfeTicked       = mvTicked
-        , bfeMemSnap      = mvMemSnap
+        , bfeStarted      = fliStarted
+        , bfeBlkCtx       = fliBlkCtx
+        , bfeLgrState     = fsLgrState fliSteps
+        , bfeLgrView      = fliLgrView
+        , bfeLeading      = fliLeading
+        , bfePrepStart    = fliPrepStart
+        , bfePrepTicked   = aheadStep fsTicked
+        , bfePrepCert     = fst <$> fliCert
+        , bfePrepMemSnap  = aheadStep fsMemSnap
+        , bfePrepTxs      = fst3 <$> aheadStep fsTxs
+        , bfePreparation  = SNothing -- computed in deltifyEvents
+        , bfePrepared     = SNothing -- computed in deltifyEvents
+        , bfeStartForge   = fst <$> fliStartForge
+        , bfeTicked       = fsTicked fliSteps
+        , bfeMemSnap      = fsMemSnap fliSteps
+        , bfeTxsSelected  = fst3 <$> fsTxs fliSteps
+        , bfeEbForged     = fst <$> fliEbForged
         , bfeForged       = SJust loAt
+        , bfeForgedCum    = SNothing -- computed in deltifyEvents
         , bfeAnnounced    = SNothing
         , bfeAnnouncedCum = SNothing
         , bfeSending      = SNothing
         , bfeAdopted      = SNothing
         , bfeChainDelta   = 0
+        , bfePath         = snd <$> fliStartForge
+        , bfePrepAhead    = isSJust fliPrepStart
+        , bfeCertOutcome  = snd <$> fliCert
+        , bfeTxCounts     = snd3 <$> feeding
+        , bfeTxsPartial   = thd3 <$> feeding
+        , bfeCertifies    = isSJust loCertified
+        , bfeAnnouncesEb  = (snd <$> fliEbForged) == SJust loBlock
         , bfeErrs         = []
         })
     & doInsert loBlock
+    & \mv' -> mv' { mvForgeLoop = Map.dropWhileAntitone (< unSlotNo loSlotNo) mvForgeLoop }
   -- 3. Adopt
   LogObject{loAt, loHost,
             loBody=LOBlockAddedToCurrentChain{loBlock,loLength,loSize}} ->
@@ -733,21 +850,49 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
       (\x -> x { boeSending=SJust loAt })
       mbe0
       & doInsert loBlock
-  LogObject{loAt, loBody=LOTraceStartLeadershipCheck{}} ->
-    mv { mvStarted = SJust loAt }
-  LogObject{loAt, loBody=LOBlockContext{}} ->
-    mv { mvBlkCtx = SJust loAt }
-  LogObject{loAt, loBody=LOLedgerState{}} ->
-    mv { mvLgrState = SJust loAt }
-  LogObject{loAt, loBody=LOLedgerView{}} ->
-    mv { mvLgrView = SJust loAt }
-  LogObject{loAt, loBody=LOTraceLeadershipDecided _ leading} ->
+  -- Forge-loop events, by the slot they are about.  A check also drops the slots before it that
+  -- the node didn't lead.
+  LogObject{loAt, loBody=LOTraceStartLeadershipCheck checked _} ->
+    mv
+    { mvForgeLoop =
+        Map.insertWith (\_ old -> old { fliStarted = fliStarted old <|> SJust loAt }) (unSlotNo checked)
+          (noForgeLoopInstants { fliStarted = SJust loAt }) $
+        Map.filterWithKey (\s x -> s >= unSlotNo checked || isSJust (fliLeading x)) mvForgeLoop
+    }
+  LogObject{loAt, loBody=LOBlockContext slot _} ->
+    onForgeLoop slot \x -> x { fliBlkCtx = fliBlkCtx x <|> SJust loAt }
+  LogObject{loAt, loBody=LOLedgerState slot} ->
+    onSteps slot \s -> s { fsLgrState = fsLgrState s <|> SJust loAt }
+  LogObject{loAt, loBody=LOLedgerView slot} ->
+    onForgeLoop slot \x -> x { fliLgrView = fliLgrView x <|> SJust loAt }
+  LogObject{loAt, loBody=LOTraceLeadershipDecided slot leading} ->
     if not leading then mv
-    else mv { mvLeading = SJust loAt }
-  LogObject{loAt, loBody=LOTickedLedgerState {}} ->
-    mv { mvTicked  = SJust loAt }
-  LogObject{loAt, loBody=LOMempoolSnapshot{}} ->
-    mv { mvMemSnap = SJust loAt }
+    else onForgeLoop slot \x -> x { fliLeading = fliLeading x <|> SJust loAt }
+  LogObject{loAt, loBody=LOStartPreparing slot _} ->
+    (onForgeLoop slot \x -> x { fliPrepStart = fliPrepStart x <|> SJust loAt })
+    { mvPreparing = SJust (unSlotNo slot) }
+  -- The outcome names another block's slot for most kinds: it belongs to the preparation under way.
+  LogObject{loAt, loBody=LOCertOutcome kind _ _} ->
+    case mvPreparing of
+      SJust slot -> onForgeLoop (SlotNo slot) \x -> x { fliCert = fliCert x <|> SJust (loAt, kind) }
+      SNothing   -> mv
+  LogObject{loAt, loBody=LOTickedLedgerState slot} ->
+    onSteps slot \s -> s { fsTicked = fsTicked s <|> SJust loAt }
+  LogObject{loAt, loBody=LOMempoolSnapshot slot} ->
+    onSteps slot \s -> s { fsMemSnap = fsMemSnap s <|> SJust loAt }
+  LogObject{loAt, loBody=LOPreparedTxs slot counts (PreparedPartial partial)} ->
+    (onSteps slot \s -> s { fsTxs = fsTxs s <|> SJust (loAt, counts, partial) })
+    { mvPreparing = if mvPreparing == SJust (unSlotNo slot) then SNothing else mvPreparing }
+  -- The steps so far were taken ahead of the slot; the ones that follow, in it.
+  LogObject{loAt, loBody=LOStartForge slot prepared} ->
+    onForgeLoop slot \x ->
+      if isSJust (fliStartForge x) then x else
+      x { fliStartForge = SJust (loAt, if prepared then ForgePrepared else ForgeUnprepared)
+        , fliAhead      = SJust (fliSteps x)
+        , fliSteps      = noForgeSteps
+        }
+  LogObject{loAt, loBody=LOForgedEndorserBlock{loSlotNo, loRankingBlock}} ->
+    onForgeLoop loSlotNo \x -> x { fliEbForged = fliEbForged x <|> SJust (loAt, loRankingBlock) }
   _ -> mv
  where
    fail' :: Host -> Hash -> BPErrorKind -> BPError
@@ -759,6 +904,13 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
    getBlock :: Hash -> Maybe (MachBlockEvents UTCTime)
    getBlock k = Map.lookup k mvHashBlocks
 
+   onForgeLoop :: SlotNo -> (ForgeLoopInstants -> ForgeLoopInstants) -> MachView
+   onForgeLoop slot f =
+     mv { mvForgeLoop = Map.alter (Just . f . fromMaybe noForgeLoopInstants) (unSlotNo slot) mvForgeLoop }
+
+   onSteps :: SlotNo -> (ForgeSteps -> ForgeSteps) -> MachView
+   onSteps slot f = onForgeLoop slot \x -> x { fliSteps = f (fliSteps x) }
+
    doInsert :: Hash -> MachBlockEvents UTCTime -> MachView
    doInsert k x = mv { mvHashBlocks = Map.insert k x mvHashBlocks }
 
@@ -767,21 +919,35 @@ deltifyEvents (MBE e) = MBE e
 deltifyEvents (MFE x@ForgerEvents{..}) =
   MFE x
   { bfeStarted   = bfeStarted  <&> (`sinceSlot` bfeSlotStart)
-  , bfeBlkCtx    = diffUTCTime <$> bfeBlkCtx    <*> bfeStarted
-  , bfeLgrState  = diffUTCTime <$> bfeLgrState  <*> bfeBlkCtx
-  , bfeLgrView   = diffUTCTime <$> bfeLgrView   <*> bfeLgrState
-  , bfeLeading   = (diffUTCTime <$> bfeLeading   <*> bfeLgrView)
-                   <|>
-                   (diffUTCTime <$> bfeLeading   <*> bfeStarted)
-  , bfeTicked    = diffUTCTime <$> bfeTicked     <*> bfeLeading
-  , bfeMemSnap   = diffUTCTime <$> bfeMemSnap    <*> bfeTicked
-  , bfeForged    = (diffUTCTime <$> bfeForged    <*> bfeMemSnap)
-                   <|>
-                   (diffUTCTime <$> bfeForged    <*> bfeLeading)
-  , bfeAnnounced = diffUTCTime <$> bfeAnnounced <*> bfeForged
+  , bfeBlkCtx    = bfeBlkCtx    `since` bfeStarted
+  , bfeLgrState  = case bfePath of
+                     SJust _  -> bfeLgrState `since` bfeStartForge
+                     SNothing -> bfeLgrState `since` bfeBlkCtx
+  , bfeLgrView   = bfeLgrView   `since` bfeLgrState
+  , bfeLeading   = (bfeLeading `since` bfeLgrView) <|> (bfeLeading `since` bfeStarted)
+  , bfePrepStart   = bfePrepStart   `since` bfeLeading
+  , bfePrepTicked  = bfePrepTicked  `since` bfePrepStart
+  , bfePrepCert    = bfePrepCert    `since` bfePrepTicked
+  , bfePrepMemSnap = bfePrepMemSnap `since` (bfePrepCert <|> bfePrepTicked)
+  , bfePrepTxs     = bfePrepTxs     `since` bfePrepMemSnap
+  , bfePreparation = bfePrepTxs     `since` bfePrepStart
+  , bfePrepared    = bfePrepTxs     <&> (`sinceSlot` bfeSlotStart)
+  , bfeStartForge  = bfeStartForge  <&> (`sinceSlot` bfeSlotStart)
+  , bfeTicked    = case bfePath of
+                     SJust _  -> bfeTicked `since` (bfeLgrState <|> bfeStartForge)
+                     SNothing -> bfeTicked `since` bfeLeading
+  , bfeMemSnap   = bfeMemSnap     `since` bfeTicked
+  , bfeTxsSelected = bfeTxsSelected `since` bfeMemSnap
+  , bfeEbForged  = bfeEbForged    `since` bfeStartForge
+  , bfeForged    = case bfePath of
+                     SJust ForgePrepared   -> bfeForged `since` (bfeEbForged <|> bfeStartForge)
+                     SJust ForgeUnprepared -> bfeForged `since` (bfeTxsSelected <|> bfeMemSnap <|> bfeTicked <|> bfeStartForge)
+                     SNothing -> (bfeForged `since` bfeMemSnap) <|> (bfeForged `since` bfeLeading)
+  , bfeForgedCum = bfeForged      <&> (`sinceSlot` bfeSlotStart)
+  , bfeAnnounced = bfeAnnounced `since` bfeForged
   , bfeAnnouncedCum = bfeAnnounced <&> (`sinceSlot` bfeSlotStart)
-  , bfeSending   = diffUTCTime <$> bfeSending   <*> bfeForged
-  , bfeAdopted   = diffUTCTime <$> bfeAdopted   <*> bfeForged
+  , bfeSending   = bfeSending   `since` bfeForged
+  , bfeAdopted   = bfeAdopted   `since` bfeForged
   } & \case
   v@(MFE x') -> MFE x' { bfeErrs = collectEventErrors v
                          [Forge, Adopt, Announce, Send] }
@@ -799,6 +965,10 @@ deltifyEvents (MOE x@ObserverEvents{..}) =
     MOE x' { boeErrorsCrit = collectEventErrors v [Notice, Request, Fetch, Adopt]
            , boeErrorsSoft = collectEventErrors v [Announce, Send]}
   _ -> error "Impossible"
+
+-- | The time from one event to another, when both happened.
+since :: SMaybe UTCTime -> SMaybe UTCTime -> SMaybe NominalDiffTime
+since later earlier = diffUTCTime <$> later <*> earlier
 
 collectEventErrors :: MachBlockEvents NominalDiffTime -> [Phase] -> [BPError]
 collectEventErrors mbe phases =

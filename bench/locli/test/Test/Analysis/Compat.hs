@@ -150,9 +150,14 @@ prop_blockForge_optional_phases = withTests 1 $ property $ do
   let bf = BlockForge
         { bfForger = Host "node-0", bfSlotStart = SlotStart zeroUTCTime, bfBlockGap = 1, bfBlockSize = 100
         , bfStarted = 0.1, bfBlkCtx = SNothing, bfLgrState = SNothing, bfLgrView = SNothing, bfLeading = 0.2
-        , bfTicked = SNothing, bfMemSnap = SNothing, bfForged = 0.3
+        , bfPrepStart = SNothing, bfPrepTicked = SNothing, bfPrepCert = SNothing, bfPrepMemSnap = SNothing
+        , bfPrepTxs = SNothing, bfPreparation = SNothing, bfPrepared = SNothing, bfStartForge = SNothing
+        , bfTicked = SNothing, bfMemSnap = SNothing, bfTxsSelected = SNothing, bfEbForge = SNothing
+        , bfForged = 0.3, bfForgedCum = 0.3
         , bfAnnounced = SNothing, bfAnnouncedCum = SNothing, bfSending = SNothing, bfAdopted = SNothing
-        , bfChainDelta = 1 }
+        , bfChainDelta = 1
+        , bfPath = SNothing, bfPrepAhead = False, bfCertOutcome = SNothing, bfTxCounts = SNothing
+        , bfTxsPartial = SNothing, bfCertifies = False, bfAnnouncesEb = False }
       phases b = [bfAnnounced b, bfAnnouncedCum b, bfSending b, bfAdopted b]
   back <- evalEither (eitherDecode (encode bf))
   phases back === replicate 4 SNothing

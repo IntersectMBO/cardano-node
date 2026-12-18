@@ -564,6 +564,7 @@ data CertOutcomeKind
   deriving anyclass NFData
 
 instance ToJSON CertOutcomeKind
+instance FromJSON CertOutcomeKind
 
 -- | Transactions selected for a block, and for the endorser block it announces.
 data PreparedTxCounts
@@ -575,6 +576,7 @@ data PreparedTxCounts
   deriving anyclass NFData
 
 instance ToJSON PreparedTxCounts
+instance FromJSON PreparedTxCounts
 
 -- | Whether the time limit cut the transaction selection short.
 newtype PreparedPartial = PreparedPartial Bool
