@@ -176,7 +176,7 @@ cardanoConfigToPartialNodeConfiguration cfg =
       , pncResponderCoreAffinityPolicy =
           Last (Just (fromCfgAffinity (runIdentity (Cfg.responderCoreAffinityPolicy netCfg))))
       , pncTxSubmissionLogicVersion =
-          Last (Just (runIdentity (Cfg.txSubmissionLogicVersion netCfg)))
+          Last (Just (fst (Cfg.txSubmissionLogicParameters (runIdentity (Cfg.txSubmissionLogic netCfg)))))
       , -- The Genesis tuning flags only feed 'ncGenesisConfig' when the node runs
         -- in Genesis mode (see 'makeNodeConfiguration'); in Praos mode the node
         -- ignores them, so mirror POM and keep the defaults there.
