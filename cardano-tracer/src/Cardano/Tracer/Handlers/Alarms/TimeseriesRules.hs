@@ -174,7 +174,7 @@ ruleRequests rule@TimeseriesAlarmRule{tarFor, tarRepeatEvery} now samples prev =
       results  = map
                    (\k -> advance k (Map.lookup k touched) (Map.findWithDefault Inactive k prev))
                    allKeys
-      newState = Map.fromList [ (k, s) | (k, s, _) <- results ]
+      newState = Map.fromList [ (k, s) | (k, s, _) <- results, s /= Inactive ]
       reqs     = [ req | (_, _, Just req) <- results ]
   in (newState, reqs)
  where
