@@ -13,6 +13,7 @@ module Cardano.Unlog.BackendDB
        , getSummary
        , getLastUTxOSize
        , getTraceFreqs
+       , forgeLoopGuard
        , selectAll
        , sqlGetEvent
        , sqlGetTxns
@@ -38,7 +39,7 @@ import           Data.List (sort)
 import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as Map
 import           Data.Maybe
-import qualified Data.Text.Short as ShortText (unpack)
+import qualified Data.Text.Short as ShortText (ShortText, unpack)
 import           Data.Time.Clock (UTCTime, getCurrentTime)
 import           Data.Time.Format.ISO8601
 import           Data.Word (Word64)
@@ -62,6 +63,10 @@ class LoadFromDB l where
   loadTimingInfo  :: l -> Bool
   loadTimingInfo  = const False
 
+  -- | Refuse a DB whose logs carried forge-loop events it holds none of (see 'forgeLoopGuard').
+  loadGuard       :: l -> Bool
+  loadGuard       = const False
+
 data LoadLogObjects =
     LoadLogObjectsAll
   | LoadLogObjectsWith [SQLSelect6Cols]
@@ -81,6 +86,7 @@ instance LoadFromDB LoadLogObjects where
     LoadTraceFreqsOnly         -> Nothing
   loadConvert    = const sqlToLogObject
   loadTimingInfo = (== LoadLogObjectsAll)
+  loadGuard      = (== LoadLogObjectsAll)
 
 instance LoadFromDB LoadSummaryOnly where
   type instance LoadResult LoadSummaryOnly = SummaryDB
@@ -265,6 +271,47 @@ getTraceFreqs =
   ML.fromList . map fromSqlDataPair
     <$> run "SELECT * FROM tracefreq"
 
+-- | The log object constructors in a table, with their row counts.
+getConsCounts :: SQL -> SQLite TraceFreqs
+getConsCounts table =
+  ML.fromList . map fromSqlDataPair
+    <$> run ("SELECT cons, count(*) FROM " <> table <> " GROUP BY cons")
+
+-- | The forge-loop events of nodes from 11.3 on, with the log object constructor they are stored as.
+forgeLoopEvents :: [([ShortText.ShortText], ShortText.ShortText)]
+forgeLoopEvents =
+  [ (["Forge.Loop.StartPreparing"],                                    "LOStartPreparing")
+  , (["Forge.Loop.StartForgePrepared", "Forge.Loop.StartForgeUnprepared"], "LOStartForge")
+  , (["Forge.Loop.PreparedTxs"],                                       "LOPreparedTxs")
+  , ( [ "Forge.Loop.NotCertifiable", "Forge.Loop.NoLeiosCert", "Forge.Loop.NoEndorserBlock"
+      , "Forge.Loop.EndorserBlockNotApplicable", "Forge.Loop.EndorserBlockCutShort", "Forge.Loop.Certifying" ]
+    , "LOCertOutcome")
+  , (["Forge.Loop.ForgedEndorserBlock"],                               "LOForgedEndorserBlock")
+  ]
+
+-- | A DB written by a locli that didn't interpret these events (or stored forged blocks in table
+--   event) would read as blocks without a preparation, without certificates and without measure.
+--   The trace frequencies count every log line, interpreted or not, so they tell whether the logs
+--   carried the events. DBs of older nodes pass: their logs carry none of them.
+forgeLoopGuard :: FilePath -> TraceFreqs -> TraceFreqs -> TraceFreqs -> Either String ()
+forgeLoopGuard dbFile traceFreqs eventCons forgeCons
+  | null missing && (not carried || legacyForged == 0) = Right ()
+  | otherwise = Left $ unlines $
+      ("loadHostLogsDB: " <> dbFile <> ":")
+      : [ "  holds no " <> ShortText.unpack cons <> " rows; its logs carried " <> show n <> " of "
+          <> unwords (ShortText.unpack <$> nss)
+        | (nss, cons, n) <- missing ]
+      <> [ "  holds " <> show legacyForged <> " forged blocks in table event (expected: table forge)"
+         | carried, legacyForged > 0 ]
+      <> [ "  expected: a DB written by this locli from those logs" ]
+  where
+    inLogs nss  = sum $ mapMaybe (`ML.lookup` traceFreqs) nss
+    inDB cons   = ML.findWithDefault 0 cons eventCons + ML.findWithDefault 0 cons forgeCons
+    carried     = any ((> 0) . inLogs . fst) forgeLoopEvents
+    missing     = [ (nss, cons, n) | (nss, cons) <- forgeLoopEvents
+                                   , let n = inLogs nss, n > 0, inDB cons == 0 ]
+    legacyForged = ML.findWithDefault 0 "LOBlockForged" eventCons
+
 loadHostLogsDB :: LoadFromDB l => l -> HostLogs a -> IO (HostLogs [LoadResult l])
 loadHostLogsDB loadMode HostLogs{..} =
   case fst hlLogs of
@@ -281,6 +328,11 @@ loadHostLogsDB loadMode HostLogs{..} =
         traceFreqs            <- if loadTraceFreqs loadMode
                                    then getTraceFreqs
                                    else pure hlRawTraceFreqs
+        when (loadGuard loadMode) $ do
+          eventCons <- getConsCounts "event"
+          forgeCons <- getConsCounts "forge"
+          either (liftIO . fail) pure $ forgeLoopGuard dbFile traceFreqs eventCons forgeCons
+
         rows                  <- maybe (pure []) run (loadQuery loadMode)
 
         -- Count while the rows are at hand; forced, so the count doesn't keep them alive.

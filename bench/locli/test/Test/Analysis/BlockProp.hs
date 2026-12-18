@@ -6,11 +6,16 @@ module Test.Analysis.BlockProp where
 
 import           Cardano.Prelude
 
+import qualified Data.Aeson as AE
+import           Data.List (nub, sortOn)
+import qualified Data.ByteString.Char8 as BS
 import qualified Data.Map.Strict as Map
 import           Data.Text.Short (ShortText)
+import qualified Data.Text.Short as ST
 
 import           Cardano.Analysis.API
 import           Cardano.Analysis.BlockProp
+import           Cardano.Unlog.LogObject
 import           Cardano.Util
 
 import           Hedgehog
@@ -25,9 +30,16 @@ forge host blk prev height slot delta = ForgerEvents
   , bfeBlockNo = BlockNo height, bfeSlotNo = SlotNo slot, bfeSlotStart = SlotStart start
   , bfeEpochNo = EpochNo 0, bfeBlockSize = SJust 1000
   , bfeStarted = SJust (at 0.01), bfeBlkCtx = SNothing, bfeLgrState = SNothing, bfeLgrView = SNothing
-  , bfeLeading = SJust (at 0.02), bfeTicked = SNothing, bfeMemSnap = SNothing, bfeForged = SJust (at 0.03)
+  , bfeLeading = SJust (at 0.02)
+  , bfePrepStart = SNothing, bfePrepTicked = SNothing, bfePrepCert = SNothing, bfePrepMemSnap = SNothing
+  , bfePrepTxs = SNothing, bfePreparation = SNothing, bfePrepared = SNothing, bfeStartForge = SNothing
+  , bfeTicked = SNothing, bfeMemSnap = SNothing, bfeTxsSelected = SNothing, bfeEbForged = SNothing
+  , bfeForged = SJust (at 0.03), bfeForgedCum = SNothing
   , bfeAnnounced = SNothing, bfeAnnouncedCum = SNothing, bfeSending = SNothing, bfeAdopted = SJust (at 0.04)
-  , bfeChainDelta = delta, bfeErrs = [] }
+  , bfeChainDelta = delta
+  , bfePath = SNothing, bfePrepAhead = False, bfeCertOutcome = SNothing, bfeTxCounts = SNothing
+  , bfeTxsPartial = SNothing, bfeCertifies = False, bfeAnnouncesEb = False
+  , bfeErrs = [] }
  where start = addUTCTime (fromIntegral slot) t0
        at    = (`addUTCTime` start)
 
@@ -51,8 +63,8 @@ machViews =
   [ (LogObjectSourceOther (show host), MachView
       { mvHost = host
       , mvHashBlocks = Map.fromList [ (bfeBlock f, MFE f) | f <- forges, bfeHost f == host ]
-      , mvStarted = SNothing, mvBlkCtx = SNothing, mvLgrState = SNothing, mvLgrView = SNothing
-      , mvLeading = SNothing, mvTicked = SNothing, mvMemSnap = SNothing })
+      , mvForgeLoop = mempty
+      , mvPreparing = SNothing })
   | host <- ["A", "B", "C", "D"] ]
 
 -- | Slot battles count the other blocks for a block's slot (also at other heights), height
@@ -69,6 +81,79 @@ prop_blockProp_slot_and_height_battles = withTests 1 $ property $ do
   (cdfSize (cdfHeightBattle bp), cdfAverageVal (cdfHeightBattle bp)) === (4, 0.5)
   -- propagation only covers blocks passing all conditions: b2, b4, b5
   cdfSize (cdfForgerForge bp) === 3
+
+-- | The forger record from real forge-loop lines (test/data/forge-loop-fixture.jsonl): one host
+--   per source, renamed so each gets its own view -- node 11.1.1 ("pre113"), 11.3 with prepared
+--   forging off ("nopf"), 11.3 prepared and discarded preparation ("prepared"), and a Leios log in
+--   the settled form ("leios"; certifying and not, with endorser blocks, and a discarded
+--   certifying preparation). Expected values follow the forger bucket spec (11.3_BP.md), computed
+--   from the lines independently of locli; timings in ns.
+prop_forger_record_from_real_lines = withTests 1 $ property $ do
+  los <- evalIO readForgeLoopFixture
+  let hosts  = nub (loHost <$> los)
+      hostForges = concat
+        [ machViewForges (blockEventMapsFromLogObjects (runFrom (systemStarts Map.! h))
+                                                       (LogObjectSourceOther (show h), filter ((== h) . loHost) los))
+          <&> \f -> (ST.toText (unHost h), f)
+        | h <- hosts ]
+      actual :: [(Text, Word64, [(Text, Maybe Integer)], ForgeAttrs)]
+      actual = sortOn (\(h, f) -> (h, bfeSlotNo f)) hostForges <&> \(h, f@ForgerEvents{..}) ->
+        ( h, unSlotNo bfeSlotNo
+        , [ ("Started", ns bfeStarted), ("BlkCtx", ns bfeBlkCtx), ("LgrState", ns bfeLgrState)
+          , ("LgrView", ns bfeLgrView), ("Leading", ns bfeLeading), ("PrepStart", ns bfePrepStart)
+          , ("PrepTicked", ns bfePrepTicked), ("PrepCert", ns bfePrepCert), ("PrepMemSnap", ns bfePrepMemSnap)
+          , ("PrepTxs", ns bfePrepTxs), ("Preparation", ns bfePreparation), ("Prepared", ns bfePrepared)
+          , ("StartForge", ns bfeStartForge), ("Ticked", ns bfeTicked), ("MemSnap", ns bfeMemSnap)
+          , ("TxsSelected", ns bfeTxsSelected), ("EbForge", ns bfeEbForged), ("Forged", ns bfeForged)
+          , ("ForgedCum", ns bfeForgedCum) ]
+        , attrs f )
+  actual === sortOn (\(h, s, _, _) -> (h, s)) expectedForges
+ where
+   ns :: SMaybe NominalDiffTime -> Maybe Integer
+   ns = fmap (round . (* 1e9)) . lazySMaybe
+   attrs ForgerEvents{..} =
+     ForgeAttrs (lazySMaybe bfePath) bfePrepAhead (lazySMaybe bfeCertOutcome)
+                (lazySMaybe bfeTxCounts <&> \PreparedTxCounts{..} -> (ptcRankingBlock, ptcEndorserBlock))
+                (lazySMaybe bfeTxsPartial) bfeCertifies bfeAnnouncesEb
+   runFrom start = run { genesis = (genesis run) { systemStart = start } }
+   systemStarts = Map.fromList
+     [ (Host "pre113",   posix 1790598334), (Host "nopf",  posix 1797590820)
+     , (Host "prepared", posix 1797588278), (Host "leios", posix 1797499385) ]
+   posix :: Integer -> UTCTime
+   posix = posixSecondsToUTCTime . fromInteger
+
+data ForgeAttrs
+  = ForgeAttrs (Maybe ForgePath) Bool (Maybe CertOutcomeKind) (Maybe (Word32, Word32)) (Maybe Bool) Bool Bool
+  deriving (Eq, Show)
+
+readForgeLoopFixture :: IO [LogObject]
+readForgeLoopFixture = do
+  ls <- filter (not . BS.null) . BS.lines <$> BS.readFile "test/data/forge-loop-fixture.jsonl"
+  pure $ ls <&> \l -> either (panic . toS) identity (AE.eitherDecodeStrict l)
+
+expectedForges =
+  [ ( "pre113", 59
+    , [ ("Started", (Just (1400728))), ("BlkCtx", (Just (100510))), ("LgrState", (Just (137691))), ("LgrView", (Just (32733))), ("Leading", (Just (501435))), ("PrepStart", Nothing), ("PrepTicked", Nothing), ("PrepCert", Nothing), ("PrepMemSnap", Nothing), ("PrepTxs", Nothing), ("Preparation", Nothing), ("Prepared", Nothing), ("StartForge", Nothing), ("Ticked", (Just (116367))), ("MemSnap", (Just (16334435))), ("TxsSelected", Nothing), ("EbForge", Nothing), ("Forged", (Just (412376))), ("ForgedCum", (Just (19036275))) ]
+    , ForgeAttrs Nothing False Nothing Nothing Nothing False False )
+  , ( "nopf", 478
+    , [ ("Started", (Just (530892))), ("BlkCtx", Nothing), ("LgrState", (Just (52490))), ("LgrView", Nothing), ("Leading", (Just (358129))), ("PrepStart", Nothing), ("PrepTicked", Nothing), ("PrepCert", Nothing), ("PrepMemSnap", Nothing), ("PrepTxs", Nothing), ("Preparation", Nothing), ("Prepared", Nothing), ("StartForge", (Just (921381))), ("Ticked", (Just (66640))), ("MemSnap", (Just (12835069))), ("TxsSelected", (Just (4670))), ("EbForge", Nothing), ("Forged", (Just (634568))), ("ForgedCum", (Just (14514818))) ]
+    , ForgeAttrs (Just ForgeUnprepared) False Nothing (Just (50, 0)) (Just False) False False )
+  , ( "prepared", 173
+    , [ ("Started", (Just (-998953231))), ("BlkCtx", Nothing), ("LgrState", Nothing), ("LgrView", Nothing), ("Leading", (Just (433399))), ("PrepStart", (Just (72390))), ("PrepTicked", (Just (84519))), ("PrepCert", (Just (27720))), ("PrepMemSnap", (Just (11513672))), ("PrepTxs", (Just (4720))), ("Preparation", (Just (11630631))), ("Prepared", (Just (-986816811))), ("StartForge", (Just (1137070))), ("Ticked", Nothing), ("MemSnap", Nothing), ("TxsSelected", Nothing), ("EbForge", Nothing), ("Forged", (Just (760448))), ("ForgedCum", (Just (1897518))) ]
+    , ForgeAttrs (Just ForgePrepared) True (Just NotCertifiable) (Just (50, 0)) (Just False) False False )
+  , ( "prepared", 1798
+    , [ ("Started", (Just (-999604495))), ("BlkCtx", Nothing), ("LgrState", (Just (68759))), ("LgrView", Nothing), ("Leading", (Just (318749))), ("PrepStart", (Just (60240))), ("PrepTicked", (Just (60619))), ("PrepCert", (Just (21200))), ("PrepMemSnap", (Just (18475794))), ("PrepTxs", (Just (6100))), ("Preparation", (Just (18563713))), ("Prepared", (Just (-980661793))), ("StartForge", (Just (457743))), ("Ticked", (Just (248180))), ("MemSnap", (Just (16120140))), ("TxsSelected", (Just (5420))), ("EbForge", Nothing), ("Forged", (Just (759938))), ("ForgedCum", (Just (17660180))) ]
+    , ForgeAttrs (Just ForgeUnprepared) True (Just NotCertifiable) (Just (171, 0)) (Just False) False False )
+  , ( "leios", 2283
+    , [ ("Started", (Just (-999208453))), ("BlkCtx", Nothing), ("LgrState", Nothing), ("LgrView", Nothing), ("Leading", (Just (361645))), ("PrepStart", (Just (71488))), ("PrepTicked", (Just (61520))), ("PrepCert", (Just (33672))), ("PrepMemSnap", (Just (99833433))), ("PrepTxs", (Just (10590))), ("Preparation", (Just (99939215))), ("Prepared", (Just (-898836105))), ("StartForge", (Just (346762))), ("Ticked", Nothing), ("MemSnap", Nothing), ("TxsSelected", Nothing), ("EbForge", (Just (5704216))), ("Forged", (Just (64679))), ("ForgedCum", (Just (6115657))) ]
+    , ForgeAttrs (Just ForgePrepared) True (Just NotCertifiable) (Just (38, 435)) (Just False) False True )
+  , ( "leios", 3666
+    , [ ("Started", (Just (-999485361))), ("BlkCtx", Nothing), ("LgrState", Nothing), ("LgrView", Nothing), ("Leading", (Just (351071))), ("PrepStart", (Just (66857))), ("PrepTicked", (Just (197298))), ("PrepCert", (Just (70643647))), ("PrepMemSnap", (Just (161834745))), ("PrepTxs", (Just (8940))), ("Preparation", (Just (232684630))), ("Prepared", (Just (-766382803))), ("StartForge", (Just (813431))), ("Ticked", Nothing), ("MemSnap", Nothing), ("TxsSelected", Nothing), ("EbForge", (Just (3006046))), ("Forged", (Just (75382))), ("ForgedCum", (Just (3894859))) ]
+    , ForgeAttrs (Just ForgePrepared) True (Just Certifying) (Just (0, 435)) (Just False) True True )
+  , ( "leios", 13635
+    , [ ("Started", (Just (-998837289))), ("BlkCtx", Nothing), ("LgrState", (Just (99000))), ("LgrView", Nothing), ("Leading", (Just (403091))), ("PrepStart", (Just (87099))), ("PrepTicked", (Just (15226446))), ("PrepCert", (Just (41660199))), ("PrepMemSnap", (Just (82084593))), ("PrepTxs", (Just (10557))), ("Preparation", (Just (138981795))), ("Prepared", (Just (-859365304))), ("StartForge", (Just (847296))), ("Ticked", (Just (14112107))), ("MemSnap", (Just (20526325))), ("TxsSelected", (Just (7762))), ("EbForge", Nothing), ("Forged", (Just (702250))), ("ForgedCum", (Just (36294740))) ]
+    , ForgeAttrs (Just ForgeUnprepared) True (Just Certifying) (Just (65, 0)) (Just False) False False )
+  ]
 
 tests :: IO Bool
 tests =

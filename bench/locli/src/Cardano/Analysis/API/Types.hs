@@ -111,9 +111,20 @@ data BlockProp f
     , cdfForgerLgrState      :: !(CDF f NominalDiffTime)
     , cdfForgerLgrView       :: !(CDF f NominalDiffTime)
     , cdfForgerLead          :: !(CDF f NominalDiffTime)
+    , cdfForgerPrepStart     :: !(CDF f NominalDiffTime)
+    , cdfForgerPrepTicked    :: !(CDF f NominalDiffTime)
+    , cdfForgerPrepCert      :: !(CDF f NominalDiffTime)
+    , cdfForgerPrepMemSnap   :: !(CDF f NominalDiffTime)
+    , cdfForgerPrepTxs       :: !(CDF f NominalDiffTime)
+    , cdfForgerPreparation   :: !(CDF f NominalDiffTime)
+    , cdfForgerPrepared      :: !(CDF f NominalDiffTime)
+    , cdfForgerStartForge    :: !(CDF f NominalDiffTime)
     , cdfForgerTicked        :: !(CDF f NominalDiffTime)
     , cdfForgerMemSnap       :: !(CDF f NominalDiffTime)
+    , cdfForgerTxsSelected   :: !(CDF f NominalDiffTime)
+    , cdfForgerEbForge       :: !(CDF f NominalDiffTime)
     , cdfForgerForge         :: !(CDF f NominalDiffTime)
+    , cdfForgerForgedCum     :: !(CDF f NominalDiffTime)
     , cdfForgerAnnounce      :: !(CDF f NominalDiffTime)
     , cdfForgerAdoption      :: !(CDF f NominalDiffTime)
     , cdfForgerSend          :: !(CDF f NominalDiffTime)
@@ -131,6 +142,11 @@ data BlockProp f
     , cdfSlotBattle          :: !(CDF f Int)
     , cdfHeightBattle        :: !(CDF f Int)
     , cdfBlockSize           :: !(CDF f Int)
+    , cdfBlockPrepared       :: !(CDF f Int)
+    , cdfBlockUnprepared     :: !(CDF f Int)
+    , cdfBlockStale          :: !(CDF f Int)
+    , cdfBlockTxsPartial     :: !(CDF f Int)
+    , cdfBlockCertifying     :: !(CDF f Int)
     , bpPropagation          :: !(Map Text (CDF f NominalDiffTime))
     }
   deriving (Generic)
@@ -239,17 +255,43 @@ data ForgerEvents a
   , bfeLgrState     :: !(SMaybe a)
   , bfeLgrView      :: !(SMaybe a)
   , bfeLeading      :: !(SMaybe a)
+  -- Steps done ahead of the slot (before StartForgePrepared / StartForgeUnprepared):
+  , bfePrepStart    :: !(SMaybe a)
+  , bfePrepTicked   :: !(SMaybe a)
+  , bfePrepCert     :: !(SMaybe a)
+  , bfePrepMemSnap  :: !(SMaybe a)
+  , bfePrepTxs      :: !(SMaybe a)
+  , bfePreparation  :: !(SMaybe a)
+  , bfePrepared     :: !(SMaybe a)
+  , bfeStartForge   :: !(SMaybe a)
+  -- Steps in the slot (all of them, for a node without StartForge*):
   , bfeTicked       :: !(SMaybe a)
   , bfeMemSnap      :: !(SMaybe a)
+  , bfeTxsSelected  :: !(SMaybe a)
+  , bfeEbForged     :: !(SMaybe a)
   , bfeForged       :: !(SMaybe a)
+  , bfeForgedCum    :: !(SMaybe a)
   , bfeAnnounced    :: !(SMaybe a)
   , bfeAnnouncedCum :: !(SMaybe a)
   , bfeSending      :: !(SMaybe a)
   , bfeAdopted      :: !(SMaybe a)
   , bfeChainDelta   :: !Int
+  , bfePath         :: !(SMaybe ForgePath)
+  , bfePrepAhead    :: !Bool
+  , bfeCertOutcome  :: !(SMaybe CertOutcomeKind)
+  , bfeTxCounts     :: !(SMaybe PreparedTxCounts)
+  , bfeTxsPartial   :: !(SMaybe Bool)
+  , bfeCertifies    :: !Bool
+  , bfeAnnouncesEb  :: !Bool
   , bfeErrs         :: [BPError]
   }
   deriving (Generic, NFData, FromJSON, ToJSON, Show)
+
+-- | How the node says it forged a block: the block it prepared for the slot, or not.
+data ForgePath
+  = ForgePrepared
+  | ForgeUnprepared
+  deriving (Eq, Generic, NFData, FromJSON, ToJSON, Show)
 
 -- | All events related to a block.
 data BlockEvents
@@ -282,14 +324,27 @@ data BlockForge
   , bfSlotStart    :: !SlotStart
   , bfBlockGap     :: !NominalDiffTime -- ^ Since previous forge event
   , bfBlockSize    :: !Int             -- ^ Bytes
-  , bfStarted      :: !NominalDiffTime -- ^ Since slot start
-  , bfBlkCtx       :: !(SMaybe NominalDiffTime) -- ^ Since forge loop start
-  , bfLgrState     :: !(SMaybe NominalDiffTime) -- ^ Since block context
+  -- Offsets are relative to the slot start (negative: before it); the other timings are steps,
+  -- each since the event before it. Steps done ahead of the slot are the Prep* ones.
+  , bfStarted      :: !NominalDiffTime -- ^ Offset of the leadership check
+  , bfBlkCtx       :: !(SMaybe NominalDiffTime) -- ^ Since the leadership check
+  , bfLgrState     :: !(SMaybe NominalDiffTime) -- ^ Since StartForgeUnprepared; without StartForge*: since block context
   , bfLgrView      :: !(SMaybe NominalDiffTime) -- ^ Since ledger state
-  , bfLeading      :: !NominalDiffTime -- ^ Since ledger view OR loop start
-  , bfTicked       :: !(SMaybe NominalDiffTime) -- ^ Since leading
+  , bfLeading      :: !NominalDiffTime -- ^ Since ledger view OR leadership check
+  , bfPrepStart    :: !(SMaybe NominalDiffTime) -- ^ Since leading
+  , bfPrepTicked   :: !(SMaybe NominalDiffTime) -- ^ Since preparation start
+  , bfPrepCert     :: !(SMaybe NominalDiffTime) -- ^ Since ticked (ahead)
+  , bfPrepMemSnap  :: !(SMaybe NominalDiffTime) -- ^ Since certification outcome OR ticked (ahead)
+  , bfPrepTxs      :: !(SMaybe NominalDiffTime) -- ^ Since mempool snapshot (ahead)
+  , bfPreparation  :: !(SMaybe NominalDiffTime) -- ^ Preparation start to transactions selected (ahead)
+  , bfPrepared     :: !(SMaybe NominalDiffTime) -- ^ Offset of the transactions selected ahead
+  , bfStartForge   :: !(SMaybe NominalDiffTime) -- ^ Offset of StartForgePrepared / StartForgeUnprepared
+  , bfTicked       :: !(SMaybe NominalDiffTime) -- ^ Since the previous step in the slot
   , bfMemSnap      :: !(SMaybe NominalDiffTime) -- ^ Since ticked
-  , bfForged       :: !NominalDiffTime -- ^ Since ticked OR loop start
+  , bfTxsSelected  :: !(SMaybe NominalDiffTime) -- ^ Since mempool snapshot (in the slot)
+  , bfEbForge      :: !(SMaybe NominalDiffTime) -- ^ Since StartForgePrepared
+  , bfForged       :: !NominalDiffTime -- ^ Since the last step before it
+  , bfForgedCum    :: !NominalDiffTime -- ^ Offset of the forged block
   -- The phases after forging are missing for a forger without downstream peers (a solo node),
   -- or that adopted the block only later, after a chain switch.
   , bfAnnounced    :: !(SMaybe NominalDiffTime) -- ^ Since forging
@@ -297,6 +352,13 @@ data BlockForge
   , bfSending      :: !(SMaybe NominalDiffTime) -- ^ Since announcement
   , bfAdopted      :: !(SMaybe NominalDiffTime) -- ^ Since announcement
   , bfChainDelta   :: !Int             -- ^ ChainDelta during adoption
+  , bfPath         :: !(SMaybe ForgePath)  -- ^ As the node states it; none without StartForge*
+  , bfPrepAhead    :: !Bool                -- ^ A preparation ran ahead (with path unprepared: discarded)
+  , bfCertOutcome  :: !(SMaybe CertOutcomeKind) -- ^ What the preparation decided
+  , bfTxCounts     :: !(SMaybe PreparedTxCounts) -- ^ Of the selection that fed the block
+  , bfTxsPartial   :: !(SMaybe Bool)       -- ^ Of the selection that fed the block
+  , bfCertifies    :: !Bool                -- ^ The block certifies an endorser block
+  , bfAnnouncesEb  :: !Bool                -- ^ The block announces an endorser block of its own
   }
   deriving (Generic, FromJSON, ToJSON, Show)
 
@@ -309,8 +371,16 @@ allBlockForgeTimes  f BlockForge{..}
   <> smaybe mempty (f "bfLgrState") bfLgrState
   <> smaybe mempty (f "bfLgrView")  bfLgrView
   <>                f "bfLeading"   bfLeading
+  <> smaybe mempty (f "bfPrepStart")   bfPrepStart
+  <> smaybe mempty (f "bfPrepTicked")  bfPrepTicked
+  <> smaybe mempty (f "bfPrepCert")    bfPrepCert
+  <> smaybe mempty (f "bfPrepMemSnap") bfPrepMemSnap
+  <> smaybe mempty (f "bfPrepTxs")     bfPrepTxs
+  <> smaybe mempty (f "bfPreparation") bfPreparation
   <> smaybe mempty (f "bfTicked")   bfTicked
   <> smaybe mempty (f "bfMemSnap")  bfMemSnap
+  <> smaybe mempty (f "bfTxsSelected") bfTxsSelected
+  <> smaybe mempty (f "bfEbForge")  bfEbForge
   <>                f "bfForged"    bfForged
   <> smaybe mempty (f "bfAnnounced") bfAnnounced
   <> smaybe mempty (f "bfAnnouncedCum") bfAnnouncedCum
