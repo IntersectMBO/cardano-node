@@ -376,6 +376,7 @@ let
                   ${exportCliPath}
                   export CARDANO_TESTNET=${config.hsPkgs.cardano-testnet.components.exes.cardano-testnet}/bin/cardano-testnet${pkgs.stdenv.hostPlatform.extensions.executable}
                   export CARDANO_NODE_SRC=${filteredProjectBase}
+                  export TASTY_NUM_THREADS=1
                 '';
               # cardano-tracer-test-ext, will default to /tmp/testTracerExt, which means
               # if this test is run in parallel, things will just hang; or break.
