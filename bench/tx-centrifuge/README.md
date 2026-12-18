@@ -23,7 +23,7 @@ A basic configuration defines the recycle signing key, the local node socket use
   "builder": {
     "type": "value",
     "params": { "fee": 1000000 },
-    "recycle": { "type": "on_pull" }
+    "recycle": { "type": "on_confirm", "params": "local-follower" }
   },
   "rate_limit": { "type": "token_bucket", "params": { "tps": 10 } },
   "workloads": {
@@ -259,12 +259,17 @@ changes to refresh these checks. `Builder.NewTx` traces include
 
 ## Usage
 
+Set `nodeConfig` to the node's legacy flat configuration or its `cardano-config` envelope. From the repository root, build the executable and check the configuration, funds and observer connection before starting the workload.
+
 ```bash
-tx-centrifuge config.json
-tx-centrifuge --help
+nix build .#tx-centrifuge
+./result/bin/tx-centrifuge config.json --preflight
+./result/bin/tx-centrifuge config.json
 ```
 
 ## Detailed Examples
+
+Every declared observer must be referenced by an `on_confirm` builder. The first two snippets illustrate recycling modes for workloads that share a configuration with an `on_confirm` workload. For a single workload, start with the minimal example above.
 
 ### 1. High-Throughput (On-Build Recycling)
 Optimized for maximum TPS using simple 1-in/1-out transactions. Outputs are recycled immediately after building (`on_build`), before the transaction enters the payload queue.

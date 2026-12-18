@@ -73,9 +73,9 @@ executable tx-centrifuge
                     , ouroboros-network:{framework}
                     , stm
                     , text
-                    , transformers
                     , tx-centrifuge:pull-fiction
                     , tx-centrifuge:tx-centrifuge-lib
+                    , tx-generator
 
 --------------------------------------------------------------------------------
 

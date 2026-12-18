@@ -18,11 +18,9 @@ module Main (main) where
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, catch, finally)
 import Control.Monad (forM_, unless, when)
-import Data.Bifunctor (bimap, first)
 import Data.List (partition)
 import Data.List.NonEmpty qualified as NE
 import Data.Maybe (fromMaybe, mapMaybe)
-import Data.Monoid (Last(..))
 import Numeric (readHex)
 import Numeric.Natural (Natural)
 import System.Environment (getArgs)
@@ -58,23 +56,7 @@ import Cardano.Ledger.Coin qualified as L
 ------------------
 -- cardano-node --
 ------------------
-import Cardano.Node.Configuration.POM
-  ( parseNodeConfigurationFP
-  , makeNodeConfiguration
-  , defaultPartialNodeConfiguration
-  , PartialNodeConfiguration(..)
-  , NodeConfiguration
-  , ncProtocolConfig
-  )
-import Cardano.Node.Handlers.Shutdown (ShutdownConfig(..))
-import Cardano.Node.Protocol.Cardano (mkSomeConsensusProtocolCardano)
 import Cardano.Node.Protocol.Types (SomeConsensusProtocol(..))
-import Cardano.Node.Types
-  ( ConfigYamlFilePath(..)
-  , KESSource(..)
-  , NodeProtocolConfiguration(..)
-  , ProtocolFilepaths(..)
-  )
 ----------------
 -- containers --
 ----------------
@@ -99,9 +81,9 @@ import Ouroboros.Network.IOManager (withIOManager)
 ---------
 import Control.Concurrent.STM qualified as STM
 ------------------
--- transformers --
+-- tx-generator --
 ------------------
-import Control.Monad.Trans.Except (runExceptT)
+import Cardano.TxGenerator.Setup.NodeConfig qualified as NodeConfig
 ------------------
 -- pull-fiction --
 ------------------
@@ -902,8 +884,9 @@ loadConfig = do
   -- NetworkId/NetworkMagic are derived here; they are needed before the UTxO
   -- query (for both address derivation and the LocalStateQuery connection).
   hPutStrLn stderr $ "Loading node config from: " ++ nodeConfigPath
-  nodeConfig <- mkNodeConfig nodeConfigPath >>= either die pure
-  protocol   <- mkConsensusProtocol nodeConfig >>= either die pure
+  let orDie result = either (die . Api.docToString . Api.prettyError) pure result
+  nodeConfig <- NodeConfig.mkNodeConfig nodeConfigPath >>= orDie
+  protocol   <- NodeConfig.mkConsensusProtocol nodeConfig >>= orDie
   codecConfig  <- protocolToCodecConfig protocol
   networkId    <- protocolToNetworkId protocol
   networkMagic <- protocolToNetworkMagic protocol
@@ -940,42 +923,8 @@ loadConfig = do
        )
 
 --------------------------------------------------------------------------------
--- Protocol helpers (inlined from NodeConfig.hs and OuroborosImports.hs)
+-- Protocol helpers
 --------------------------------------------------------------------------------
-
-mkNodeConfig :: FilePath -> IO (Either String NodeConfiguration)
-mkNodeConfig configFp_ = do
-  configYamlPc <- parseNodeConfigurationFP . Just $ configFp
-  pure $ first show $ makeNodeConfiguration (configYamlPc <> filesPc)
-  where
-    configFp = ConfigYamlFilePath configFp_
-    filesPc :: PartialNodeConfiguration
-    filesPc = defaultPartialNodeConfiguration
-      { pncProtocolFiles = Last . Just $
-          ProtocolFilepaths
-          { byronCertFile        = Just ""
-          , byronKeyFile         = Just ""
-          , shelleyKESSource     = Just (KESKeyFilePath "")
-          , shelleyVRFFile       = Just ""
-          , shelleyBLSFile       = Nothing
-          , shelleyCertFile      = Just ""
-          , shelleyBulkCredsFile = Just ""
-          }
-      , pncShutdownConfig = Last $ Just $ ShutdownConfig Nothing Nothing
-      , pncConfigFile = Last $ Just configFp
-      }
-
-mkConsensusProtocol
-  :: NodeConfiguration -> IO (Either String SomeConsensusProtocol)
-mkConsensusProtocol nodeConfig =
-  case ncProtocolConfig nodeConfig of
-    NodeProtocolConfigurationCardano
-      byronCfg shelleyCfg alonzoCfg conwayCfg
-      dijkstraCfg hardforkCfg checkpointsCfg ->
-        bimap show fst <$>
-          runExceptT (mkSomeConsensusProtocolCardano
-            byronCfg shelleyCfg alonzoCfg conwayCfg
-            dijkstraCfg hardforkCfg checkpointsCfg Nothing)
 
 protocolToCodecConfig :: SomeConsensusProtocol -> IO (CodecConfig Block.CardanoBlock)
 protocolToCodecConfig (SomeConsensusProtocol Api.CardanoBlockType info) =

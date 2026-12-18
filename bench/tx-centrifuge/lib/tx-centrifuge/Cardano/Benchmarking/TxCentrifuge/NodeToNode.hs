@@ -187,7 +187,7 @@ mkBlockFetchMiniProtocol
 mkBlockFetchMiniProtocol codecs client = NetMux.MiniProtocol
   { NetMux.miniProtocolNum    = NetMux.MiniProtocolNum 3
   , NetMux.miniProtocolStart  = Mux.StartOnDemand
-  , NetMux.miniProtocolLimits = blockFetchLimits
+  , NetMux.miniProtocolLimits = NetMux.symmetricLimits blockFetchLimits
   , NetMux.miniProtocolRun    = NetMux.InitiatorProtocolOnly
       $ NetMux.MiniProtocolCb $ \_ctx channel ->
           Driver.runPeer mempty (NetN2N.cBlockFetchCodec codecs) channel
@@ -210,7 +210,7 @@ mkChainSyncMiniProtocol
 mkChainSyncMiniProtocol codecs client = NetMux.MiniProtocol
   { NetMux.miniProtocolNum    = NetMux.MiniProtocolNum 2
   , NetMux.miniProtocolStart  = Mux.StartOnDemand
-  , NetMux.miniProtocolLimits = chainSyncLimits
+  , NetMux.miniProtocolLimits = NetMux.symmetricLimits chainSyncLimits
   , NetMux.miniProtocolRun    = NetMux.InitiatorProtocolOnly
       $ NetMux.MiniProtocolCb $ \_ctx channel ->
           Driver.runPeer mempty (NetN2N.cChainSyncCodec codecs) channel
@@ -234,7 +234,7 @@ mkKeepAliveMiniProtocol
 mkKeepAliveMiniProtocol codecs tracers client = NetMux.MiniProtocol
   { NetMux.miniProtocolNum    = NetMux.MiniProtocolNum 8
   , NetMux.miniProtocolStart  = Mux.StartOnDemandAny
-  , NetMux.miniProtocolLimits = keepAliveLimits
+  , NetMux.miniProtocolLimits = NetMux.symmetricLimits keepAliveLimits
   , NetMux.miniProtocolRun    = NetMux.InitiatorProtocolOnly
       $ NetMux.MiniProtocolCb $ \_ctx channel ->
           Driver.runPeerWithLimits
@@ -263,7 +263,7 @@ mkTxSubmissionMiniProtocol
 mkTxSubmissionMiniProtocol codecs tracers client = NetMux.MiniProtocol
   { NetMux.miniProtocolNum    = NetMux.MiniProtocolNum 4
   , NetMux.miniProtocolStart  = Mux.StartOnDemand
-  , NetMux.miniProtocolLimits = txSubmissionLimits
+  , NetMux.miniProtocolLimits = NetMux.symmetricLimits txSubmissionLimits
   , NetMux.miniProtocolRun    = NetMux.InitiatorProtocolOnly
       $ NetMux.MiniProtocolCb $ \_ctx channel ->
           Driver.runPeer (Tracing.trTxSubmission2 tracers)
