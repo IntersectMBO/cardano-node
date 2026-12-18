@@ -43,6 +43,8 @@ import           Cardano.Rpc.Server.Config (PartialRpcConfig, RpcConfig, RpcConf
                    RpcEndpoint (..), RpcTlsFiles (..), defaultRpcListenAddress, makeRpcConfig)
 import           Ouroboros.Consensus.Ledger.SupportsMempool
 import           Ouroboros.Consensus.Mempool (MempoolCapacityBytesOverride (..))
+import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Client.Announcements.Validation
+                   (LeiosAnnouncementAgeLimits, mkLeiosAnnouncementAgeLimits)
 import           Ouroboros.Consensus.Node (NodeDatabasePaths (..))
 import           Ouroboros.Consensus.Node.Genesis (GenesisConfig, GenesisConfigFlags,
                    defaultGenesisConfigFlags, mkGenesisConfig)
@@ -173,6 +175,14 @@ data NodeConfiguration
           -- capacity, ie it's full, ie no tx can be added.
        , ncMempoolTimeoutCapacity :: DiffTime
 
+         -- | Whether a block producer prepares its block in the slot before
+         -- the one it leads.
+       , ncPreparedForging :: !Bool
+
+         -- | How old a Leios announcement the node relays and accepts;
+         -- 'Nothing' keeps the consensus defaults.
+       , ncLeiosAnnouncementAgeLimits :: !(Maybe LeiosAnnouncementAgeLimits)
+
          -- | Node AcceptedConnectionsLimit
        , ncAcceptedConnectionsLimit :: !AcceptedConnectionsLimit
 
@@ -277,6 +287,9 @@ data PartialNodeConfiguration
        , pncMempoolTimeoutSoft :: !(Last DiffTime)
        , pncMempoolTimeoutHard :: !(Last DiffTime)
        , pncMempoolTimeoutCapacity :: !(Last DiffTime)
+
+       , pncPreparedForging :: !(Last Bool)
+       , pncLeiosAnnouncementAgeLimits :: !(Last LeiosAnnouncementAgeLimits)
 
          -- AcceptedConnectionsLimit
        , pncAcceptedConnectionsLimit :: !(Last AcceptedConnectionsLimit)
@@ -412,6 +425,10 @@ instance FromJSON PartialNodeConfiguration where
       pncMempoolTimeoutHard <- Last <$> v .:? "MempoolTimeoutHard"
       pncMempoolTimeoutCapacity <- Last <$> v .:? "MempoolTimeoutCapacity"
 
+      pncPreparedForging <- Last <$> v .:? "PreparedForging"
+      pncLeiosAnnouncementAgeLimits <-
+        Last <$> (traverse parseLeiosAnnouncementAgeLimits =<< v .:? "LeiosAnnouncementAgeLimits")
+
       -- Peer Sharing
       pncPeerSharing <- Last <$> v .:? "PeerSharing"
 
@@ -454,6 +471,8 @@ instance FromJSON PartialNodeConfiguration where
            , pncMempoolTimeoutSoft
            , pncMempoolTimeoutHard
            , pncMempoolTimeoutCapacity
+           , pncPreparedForging
+           , pncLeiosAnnouncementAgeLimits
            , pncEgressPollInterval
            , pncAcceptedConnectionsLimit
            , pncDeadlineTargetOfRootPeers
@@ -821,6 +840,9 @@ defaultPartialNodeConfiguration =
     , pncMempoolTimeoutSoft       = mempty
     , pncMempoolTimeoutHard       = mempty
     , pncMempoolTimeoutCapacity   = mempty
+      -- As cardano-config's PreparedForging defaults to.
+    , pncPreparedForging          = Last (Just True)
+    , pncLeiosAnnouncementAgeLimits = mempty
 
     -- these targets are set properly in makeNodeConfiguration below
     , pncDeadlineTargetOfRootPeers                 = mempty
@@ -957,6 +979,10 @@ makeNodeConfiguration pnc = do
       (Nothing, Nothing, Nothing) -> pure (1, 1.5, 5)
       _ -> Left "Mempool timeouts must be either all set or all unset"
 
+  ncPreparedForging <-
+    lastToEither "Missing PreparedForging"
+    $ pncPreparedForging pnc
+
   let ncPeerSharing =
         case pncPeerSharing pnc of
           Last Nothing ->
@@ -1038,6 +1064,8 @@ makeNodeConfiguration pnc = do
              , ncMempoolTimeoutSoft
              , ncMempoolTimeoutHard
              , ncMempoolTimeoutCapacity
+             , ncPreparedForging
+             , ncLeiosAnnouncementAgeLimits = getLast $ pncLeiosAnnouncementAgeLimits pnc
              , ncEgressPollInterval
              , ncAcceptedConnectionsLimit
              , ncDeadlineTargetOfRootPeers
@@ -1083,3 +1111,10 @@ parseNodeConfigurationFP (Just (ConfigYamlFilePath fp)) = do
     nc <- decodeFileThrow fp
     -- Make all the files be relative to the location of the config file.
     pure $ adjustFilePaths (takeDirectory fp </>) nc
+
+-- | As cardano-config's @LeiosAnnouncementAgeLimits@, in seconds.
+parseLeiosAnnouncementAgeLimits :: Value -> Aeson.Parser LeiosAnnouncementAgeLimits
+parseLeiosAnnouncementAgeLimits = withObject "LeiosAnnouncementAgeLimits" $ \o -> do
+  send <- o .: "Send"
+  receive <- o .: "Receive"
+  either (fail . show) pure $ mkLeiosAnnouncementAgeLimits send receive
