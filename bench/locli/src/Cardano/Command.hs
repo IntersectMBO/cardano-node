@@ -542,15 +542,23 @@ runChainCommand s@State{sRun=Just _run, sChain=Just Chain{..}}
 runChainCommand _ c@TimelineChain{} = missingCommandData c
   ["run metadata & genesis", "chain"]
 
-runChainCommand s@State{sRun=Just run, sRunLogs=Just (rlLogs -> objs)}
+runChainCommand s@State{sRun=Just run, sRunLogs=Just runLogs}
   c@(CollectSlots ignores) = do
-  let nonIgnored = flip filter objs $ (`notElem` ignores) . fst
+  let objs = rlLogs runLogs
+      nonIgnored = flip filter objs $ (`notElem` ignores) . fst
+      -- Block numbers from adoptions for the nodes whose logs carry no BlockContext; unknown
+      -- trace frequencies keep BlockContext.
+      adoptionSources =
+        [ fst (hlLogs hl) | hl <- Map.elems (rlHostLogs runLogs)
+                          , let tf = hlRawTraceFreqs hl
+                          , not (Map.null tf)
+                          , Map.findWithDefault 0 "Forge.Loop.BlockContext" tf == 0 ]
   forM_ ignores $
     progress "perf-ignored-log" . R . logObjectSourceFile
   progress "slots" (Q $ printf "building %d slot timelines" $ length objs)
   performGC
   (scalars, slotsRaw) <-
-    fmap (mapAndUnzip redistribute) <$> collectSlotStats run nonIgnored
+    fmap (mapAndUnzip redistribute) <$> collectSlotStats run (`elem` adoptionSources) nonIgnored
     & newExceptT
     & firstExceptT (CommandError c)
   pure s { sScalars  = Just scalars

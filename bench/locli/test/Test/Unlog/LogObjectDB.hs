@@ -100,6 +100,36 @@ prop_LogObject_sqlite_roundtrip = withTests 1 $ property $ do
     loBody back === loBody orig
     assert $ abs (diffUTCTime (loAt back) (loAt orig)) <= maxClockDrift
 
+-- An adoption from the ChainDB carries the new tip's block number (newSuffixSelectView.blockNo of
+-- the real line), the forge loop's own adoption none.
+prop_adoption_block_number_from_real_lines = withTests 1 $ property $ do
+  ls <- evalIO $ filter (\l -> BS.isInfixOf "AddedToCurrentChain" l || BS.isInfixOf "Forge.Loop.AdoptedBlock" l)
+                 . BS.lines <$> BS.readFile fixtureFile
+  pairs <- forM ls \l -> do
+    lo <- evalEither $ AE.eitherDecodeStrict @LogObject l
+    expected <- evalEither $ AE.eitherDecodeStrict l >>= AE.parseEither (AE.withObject "line" \o -> do
+      d <- o AE..: "data"
+      v <- d AE..:? "newSuffixSelectView"
+      maybe (pure Nothing) (AE..:? "blockNo") (v :: Maybe AE.Object))
+    pure (loBody lo, expected)
+  assert $ any (isJust . snd) pairs
+  assert $ any (isNothing . snd) pairs
+  for_ pairs \case
+    (LOBlockAddedToCurrentChain{loTipBlockNo, loLength}, expected) -> do
+      loTipBlockNo === maybe SNothing (SJust . BlockNo) expected
+      loLength === 1
+    (other, _) -> annotateShow other >> failure
+
+-- An adoption row of a DB before 3.1 kept the chain length delta (always 1) in column block: it
+-- reads back as block number 1, which only nodes without BlockContext consult.
+prop_adoption_row_before_block_numbers = withTests 1 $ property $ do
+  bodies <- evalIO $ withDb ":memory:" $ do
+    mapM_ run createSchema
+    void $ runWith "INSERT INTO event (at, cons, slot, block, hash) VALUES (?,?,?,?,?)"
+      [SQLFloat 1.0, SQLText "LOBlockAddedToCurrentChain", SQLNull, SQLInteger 1, SQLText "abc"]
+    map (loBody . sqlToLogObject fixtureSummary) <$> run selectAll
+  bodies === [LOBlockAddedToCurrentChain (Hash "abc") SNothing 1 (SJust (BlockNo 1))]
+
 -- The final UTxO size comes from the DB: the UTxO size of the latest LedgerMetrics by
 -- timestamp, not by insertion order. Earlier LedgerMetrics with other UTxO sizes,
 -- written first and last, must not be picked.

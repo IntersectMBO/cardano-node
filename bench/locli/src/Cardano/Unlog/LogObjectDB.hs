@@ -47,6 +47,7 @@ import           Data.Aeson as Aeson (decodeStrict, encode)
 import           Data.Bool (bool)
 import qualified Data.ByteString.Lazy.Char8 as BSL (toStrict)
 import           Data.Data (dataTypeConstrs, dataTypeOf, showConstr, toConstr)
+import           Data.Word (Word64)
 import qualified Data.Map.Lazy as ML
 import           Data.Maybe
 import qualified Data.Set as Set
@@ -175,6 +176,12 @@ resourceArgs at rs@Resources{rCentiCpu, rRSS, rHeap, rAlloc} =
 
 -- table slot
 
+-- One row per leadership check. The column names are kept for compatibility, not for meaning:
+--  - slot:       the slot checked;
+--  - utxo_size:  the check's lead, i.e. the slot checked minus the slot the check happens in
+--                (0 when the node checks each slot in itself);
+--  - chain_dens: unused, written as 0.
+-- DBs whose checks carried a UTxO size here predate the compatibility window; reading one fails.
 createSlot, insertSlot :: SQL
 createSlot = "CREATE TABLE slot (at REAL NOT NULL, slot INTEGER, utxo_size INTEGER, chain_dens REAL)"
 insertSlot = "INSERT INTO slot VALUES (?,?,?,?)"
@@ -215,8 +222,8 @@ logObjectToSql lo@LogObject{loAt, loBody, loTid} =
 
     LOResources stats             -> Just (insertResource, resourceArgs loAt stats)
 
-    LOTraceStartLeadershipCheck slot utxoSize chainDensity
-                                  -> Just (insertSlot, slotArgs loAt (Triple ("", slot) ("", utxoSize) ("", chainDensity)))
+    LOTraceStartLeadershipCheck slot current
+                                  -> Just (insertSlot, slotArgs loAt (Triple ("", slot) ("", leadershipCheckLead slot current) ("", 0 :: Double)))
     -- forging
     LOBlockContext slot block     -> newLOEvent $ Tuple     ("slot", slot) ("block", block)
     LOLedgerState s               -> newLOEvent $ Singleton ("slot", s)
@@ -237,8 +244,9 @@ logObjectToSql lo@LogObject{loAt, loBody, loTid} =
                                   -> newLOEvent $ Singleton ("hash", h)
     LOBlockFetchServerSending h
                                   -> newLOEvent $ Singleton ("hash", h)
-    LOBlockAddedToCurrentChain h mSz len
-                                  -> newLOEvent $ Triple    ("slot", mSz) ("block", len) ("hash", h)
+    -- column block: the block number (before 3.1: the chain length delta, always 1)
+    LOBlockAddedToCurrentChain h mSz _ bn
+                                  -> newLOEvent $ Triple    ("slot", mSz) ("block", bn) ("hash", h)
 
     LOLedgerTookSnapshot dt       -> newLOEvent $ Singleton ("hash", dt)
     LOLedgerMetrics slot utxoSize chainDensity
@@ -324,7 +332,7 @@ toLOBodyConverters args = ML.fromList
   [ ( "LOResources",          LOResources (fromSqlData $ last args))
 
   , ( "LOTraceStartLeadershipCheck"
-    , LOTraceStartLeadershipCheck (fromSqlData slot) (fromSqlData utxoSize) (fromSqlData chainDens)
+    , leadershipCheckFromLead (fromSqlData slot) (fromSqlData utxoSize)
     )
 
   -- forging
@@ -355,7 +363,7 @@ toLOBodyConverters args = ML.fromList
     , LOBlockFetchServerSending (fromSqlData hash)
     )
   , ( "LOBlockAddedToCurrentChain"
-    , LOBlockAddedToCurrentChain (fromSqlData hash) (fromSqlData slot) (fromSqlData block)
+    , LOBlockAddedToCurrentChain (fromSqlData hash) (fromSqlData slot) 1 (fromSqlData block)
     )
 
   , ( "LOLedgerTookSnapshot", LOLedgerTookSnapshot (fromSqlData hash))
@@ -391,6 +399,21 @@ toLOBodyConverters args = ML.fromList
 
     -- table: txns
     count : rejected : _ = args
+
+-- | The lead of a leadership check, as the slot table stores it: the slot checked minus the slot
+-- the check happens in.
+leadershipCheckLead :: SlotNo -> SlotNo -> Word64
+leadershipCheckLead (SlotNo slot) (SlotNo current) =
+  if current > slot then 0 else slot - current
+
+-- | A leadership check from the slot table's slot and lead. A lead beyond the slot is a UTxO size
+-- in a DB from before the compatibility window.
+leadershipCheckFromLead :: SlotNo -> Word64 -> LOBody
+leadershipCheckFromLead (SlotNo slot) lead
+  | lead > slot = error $ mconcat
+      [ "slot table: lead ", show lead, " exceeds slot ", show slot
+      , ": the DB predates the leadership check lead; rebuild it with prepare-db" ]
+  | otherwise = LOTraceStartLeadershipCheck (SlotNo slot) (SlotNo $ slot - lead)
 
 toLOBody :: [SQLData] -> LOBody
 toLOBody (SQLText cons : args) = fromMaybe unresolved resolve

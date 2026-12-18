@@ -34,7 +34,7 @@ forge host blk prev height slot delta = ForgerEvents
 -- | The chain is b0 .. b5 (b6 is the tip, which the rebuild leaves out as not yet settled).
 --   Rivals: x1 for slot 1; x2, x2' for slot 2; y3 at height 3 for slot 3; z5 at height 3
 --   for slot 5 (a node that missed b3 and y3): a height rival of b3 and a slot rival of b4.
---   b3 was adopted through a chain switch (chain delta 2).
+--   b3 has chain delta 2 (synthetic: nodes don't trace the delta, which reads as 1).
 forges :: [ForgerEvents UTCTime]
 forges =
   [ forge "A" "b0" "g"  0 0 1
@@ -57,8 +57,8 @@ machViews =
 
 -- | Slot battles count the other blocks for a block's slot (also at other heights), height
 --   battles those at its height for other slots. The CDFs cover the chain blocks in the
---   analysed slots (slot conditions apply), regardless of block conditions: b3, adopted through
---   a chain switch, fails the unitary chain delta, yet its height battles count.
+--   analysed slots (slot conditions apply), regardless of block conditions: b3 fails the unitary
+--   chain delta, yet its height battles count.
 prop_blockProp_slot_and_height_battles = withTests 1 $ property $ do
   let filters = [CSlot (SlotGEq 2), CBlock BUnitaryChainDelta]
       chain   = rebuildChain run filters [] machViews

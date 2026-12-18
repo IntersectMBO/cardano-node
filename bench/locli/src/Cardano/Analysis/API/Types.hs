@@ -456,6 +456,7 @@ data SlotStats a
     , slLgrView      :: !(SMaybe a)
     , slTicked       :: !(SMaybe a)
     , slMemSnap      :: !(SMaybe a)
+    , slStartForge   :: !(SMaybe a)
     , slLeading      :: !(SMaybe a)
     , slForged       :: !(SMaybe a)
     , slMempoolTxs   :: !Word64
@@ -509,7 +510,7 @@ isValidBlockObservation BlockObservation{..} =
   -- 1. All phases are present
   null boErrorsCrit
   &&
-  -- 2. All timings account for processing of a single block
+  -- 2. A single block fetched (the adoption's chain length delta isn't traced)
   boChainDelta == 1
 
 testSlotStats :: Genesis -> SlotStats a -> SlotCond -> Bool

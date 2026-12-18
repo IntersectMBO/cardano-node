@@ -38,7 +38,7 @@ import           Prelude (show)
 
 import qualified Data.Aeson as AE
 import qualified Data.Aeson.KeyMap as KeyMap
-import           Data.Aeson.Types (Parser)
+import           Data.Aeson.Types (Parser, parseMaybe)
 import           Data.Data (Data)
 import           Data.Hashable (hash)
 import qualified Data.Map.Lazy as ML (Map)
@@ -164,10 +164,10 @@ interpreters = Map.fromList
 
   -- Leadership:
   , (,) "Forge.Loop.StartLeadershipCheck" $
-    \v -> LOTraceStartLeadershipCheck
-            <$> v .: "slot"
-            <*> (v .:? "utxoSize"     <&> fromMaybe 0)
-            <*> (v .:? "chainDensity" <&> fromMaybe 0)
+    \v -> do
+      slot <- v .: "slot"
+      -- Nodes that check each slot in itself carry no "currentSlot".
+      LOTraceStartLeadershipCheck slot <$> (v .:? "currentSlot" <&> fromMaybe slot)
 
   , (,) "Forge.Loop.BlockContext" $
     \v -> LOBlockContext
@@ -260,15 +260,18 @@ interpreters = Map.fromList
     \v -> LOBlockAddedToCurrentChain
             <$> ((v .: "newtip")     <&> hashFromPoint)
             <*> pure SNothing
-            <*> (v .:? "chainLengthDelta"
-                -- Compat for node versions 1.27 and older:
-                 <&> fromMaybe 1)
+            <*> pure 1
+            -- The block number is optional: any other shape reads as none, keeping the adoption.
+            <*> (v .:? "newSuffixSelectView" <&> \case
+                   Just (Object o) -> maybe SNothing SJust (parseMaybe (.: "blockNo") o)
+                   _               -> SNothing)
 
   , (,) "Forge.Loop.AdoptedBlock" $
     \v -> LOBlockAddedToCurrentChain
             <$> v .: "blockHash"
             <*> ((v .: "blockSize") <&> SJust)
             <*> pure 1
+            <*> pure SNothing
 
   -- Ledger related:
   , (,) "ChainDB.LedgerEvent.Snapshot.TookSnapshot" $
@@ -343,7 +346,9 @@ data LOBody
   -- Every second:
   = LOResources !ResourceStats
   -- Leadership:
-  | LOTraceStartLeadershipCheck !SlotNo !Word64 !Double
+  | LOTraceStartLeadershipCheck
+      !SlotNo -- ^ the slot checked
+      !SlotNo -- ^ the slot the check happens in: earlier when the block is prepared ahead
   | LOBlockContext
     { loSlotNo           :: !SlotNo
     , loBlockNo          :: !BlockNo
@@ -395,7 +400,8 @@ data LOBody
   | LOBlockAddedToCurrentChain
     { loBlock            :: !Hash
     , loSize             :: !(SMaybe Int)
-    , loLength           :: !Int
+    , loLength           :: !Int           -- ^ chain length delta: not traced, always 1
+    , loTipBlockNo       :: !(SMaybe BlockNo) -- ^ the new tip's block number (ChainDB only)
     }
   -- Ledger related:
   | LOLedgerTookSnapshot

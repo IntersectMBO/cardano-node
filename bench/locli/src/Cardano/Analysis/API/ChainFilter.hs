@@ -30,8 +30,9 @@ data ChainFilter
 
 -- | Block classification -- primary for validity as subjects of analysis.
 data BlockCond
-  = BUnitaryChainDelta            -- ^ All timings account for
-                                  --    processing of a single block.
+    -- | The forger's adoption extended its chain by one block. The node doesn't trace the
+    --   chain length delta, which reads as 1, so every block passes.
+  = BUnitaryChainDelta
   | BFullnessGEq           Double -- ^ Block fullness is above fraction.
   | BFullnessLEq           Double -- ^ Block fullness is below fraction.
   | BSizeGEq               Word64
