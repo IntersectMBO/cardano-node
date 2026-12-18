@@ -23,6 +23,9 @@ module Cardano.Unlog.LogObject
   , loPretty
   , logObjectStreamInterpreterKeys
   , LOBody (..)
+  , CertOutcomeKind (..)
+  , PreparedTxCounts (..)
+  , PreparedPartial (..)
   , LOAnyType (..)
   , fromTextRef
   , textRefEquals
@@ -34,7 +37,7 @@ import           Cardano.Logging.Resources.Types
 import           Cardano.Prelude hiding (Text, show, toText)
 import           Cardano.Util
 
-import           Prelude (show)
+import           Prelude (fail, show)
 
 import qualified Data.Aeson as AE
 import qualified Data.Aeson.KeyMap as KeyMap
@@ -203,6 +206,40 @@ interpreters = Map.fromList
     \v -> LOMempoolSnapshot
             <$> v .: "slot"
 
+  -- Preparing a block, ahead of its slot or in it:
+  , (,) "Forge.Loop.StartPreparing" $
+    \v -> LOStartPreparing
+            <$> v .: "slot"
+            <*> (fromText <$> v .: "tip")
+
+  , (,) "Forge.Loop.NotCertifiable" $
+    \v -> LOCertOutcome NotCertifiable
+            <$> (SJust <$> v .: "slot")
+            <*> (fromText <$> v .: "reason")
+
+  , (,) "Forge.Loop.Certifying" $
+    \v -> LOCertOutcome Certifying
+            <$> (SJust <$> v .: "slot")
+            <*> (fromText <$> v .: "endorserBlock")
+
+  , (,) "Forge.Loop.PreparedTxs" $
+    \v -> LOPreparedTxs
+            <$> v .: "slot"
+            <*> (PreparedTxCounts
+                 <$> (v .: "rankingBlockTxs"  >>= txCount)
+                 <*> (v .: "endorserBlockTxs" >>= txCount))
+            <*> (PreparedPartial <$> v .: "partial")
+
+  , (,) "Forge.Loop.StartForgePrepared" $
+    \v -> LOStartForge
+            <$> v .: "slot"
+            <*> pure True
+
+  , (,) "Forge.Loop.StartForgeUnprepared" $
+    \v -> LOStartForge
+            <$> v .: "slot"
+            <*> pure False
+
   -- Forging:
   , (,) "Forge.Loop.ForgedBlock" $
     \v -> LOBlockForged
@@ -366,6 +403,24 @@ data LOBody
   | LOMempoolSnapshot
     { loSlotNo           :: !SlotNo
     }
+  | LOStartPreparing
+    { loSlotNo           :: !SlotNo
+    , loTip              :: !ShortText -- ^ the point prepared on, as logged
+    }
+  | LOCertOutcome
+    { loCertOutcome      :: !CertOutcomeKind
+    , loCertSlot         :: !(SMaybe SlotNo) -- ^ as logged: the slot prepared for, an endorser block's, or none
+    , loCertDetail       :: !ShortText       -- ^ as logged: reason, endorser block, announcing block
+    }
+  | LOPreparedTxs
+    { loSlotNo           :: !SlotNo
+    , loTxCounts         :: !PreparedTxCounts
+    , loPartial          :: !PreparedPartial
+    }
+  | LOStartForge
+    { loSlotNo           :: !SlotNo
+    , loPrepared         :: !Bool -- ^ forging the block prepared for this slot
+    }
   -- Forging:
   | LOBlockForged
     { loSlotNo           :: !SlotNo
@@ -436,6 +491,43 @@ deriving instance Eq       ResourceStats
 deriving instance Data     ResourceStats
 
 instance ToJSON LOBody
+
+-- | How preparing a block settled whether it certifies an endorser block. Each preparation has
+-- exactly one. The order is part of the SQLite format (stored as its index): only append.
+data CertOutcomeKind
+  = NotCertifiable
+  | NoLeiosCert
+  | NoEndorserBlock
+  | EndorserBlockNotApplicable
+  | EndorserBlockCutShort
+  | Certifying
+  deriving (Bounded, Data, Enum, Eq, Generic, Show)
+  deriving anyclass NFData
+
+instance ToJSON CertOutcomeKind
+
+-- | Transactions selected for a block, and for the endorser block it announces.
+data PreparedTxCounts
+  = PreparedTxCounts
+  { ptcRankingBlock  :: !Word32
+  , ptcEndorserBlock :: !Word32
+  }
+  deriving (Data, Eq, Generic, Show)
+  deriving anyclass NFData
+
+instance ToJSON PreparedTxCounts
+
+-- | Whether the time limit cut the transaction selection short.
+newtype PreparedPartial = PreparedPartial Bool
+  deriving (Data, Eq, Generic, Show)
+  deriving anyclass NFData
+
+instance ToJSON PreparedPartial
+
+txCount :: Int -> Parser Word32
+txCount n
+  | n < 0 || n > fromIntegral (maxBound :: Word32) = fail $ "transaction count out of range: " <> show n
+  | otherwise = pure $ fromIntegral n
 
 instance FromJSON LogObject where
   parseJSON = AE.withObject "LogObject" $ \v -> do

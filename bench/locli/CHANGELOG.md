@@ -5,6 +5,7 @@
 * Leadership checks record the slot they happen in besides the slot they check (prepared forging).
 * Machine timeline: forge-loop events count in the slot they happen in.
 * Block propagation: a block's forger timings come from the forge-loop events about its slot.
+* Interprets and stores the block preparation events: start of preparation, certification outcome, transactions selected, start of forging (prepared or not).
 * New CLI command `list-interpreted-namespaces`: print the namespaces locli interprets, one per line.
 * New CLI command `prepare-db-from-lines`: build a host's SQLite DB from log lines on stdin, usually only those of the interpreted namespaces (e.g. from Parquet via `bench-parquet lines`), with the counts per namespace and the first / last timestamp given as a host summary (`bench-parquet host-summary`). The DB equals one built by `prepare-db` from the host's stdout, except that text lines leave no error rows.
 * `prepare-db` runs in constant memory: finding a log's last timestamp kept the whole log file in memory (1.8 GiB heap for a 1.26 GB log, now under 300 MiB).

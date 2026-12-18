@@ -47,6 +47,7 @@ import           Data.Aeson as Aeson (decodeStrict, encode)
 import           Data.Bool (bool)
 import qualified Data.ByteString.Lazy.Char8 as BSL (toStrict)
 import           Data.Data (dataTypeConstrs, dataTypeOf, showConstr, toConstr)
+import           Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import           Data.Word (Word64)
 import qualified Data.Map.Lazy as ML
 import           Data.Maybe
@@ -231,6 +232,10 @@ logObjectToSql lo@LogObject{loAt, loBody, loTid} =
     LOTraceLeadershipDecided s b  -> newLOEvent $ Tuple     ("slot", s) ("block", b)
     LOTickedLedgerState s         -> newLOEvent $ Singleton ("slot", s)
     LOMempoolSnapshot s           -> newLOEvent $ Singleton ("slot", s)
+    LOStartPreparing s tip        -> newLOEvent $ Tuple     ("slot", s) ("hash", tip)
+    LOCertOutcome k s detail      -> newLOEvent $ Triple    ("slot", s) ("block", k) ("hash", detail)
+    LOPreparedTxs s counts p      -> newLOEvent $ Triple    ("slot", s) ("block", counts) ("hash", p)
+    LOStartForge s prepared       -> newLOEvent $ Tuple     ("slot", s) ("block", prepared)
     LOBlockForged s b h1 h2       -> newLOEvent $ Triple    ("slot", s) ("block", b) ("hash", (h1, h2))
 
     -- diffusion
@@ -343,6 +348,10 @@ toLOBodyConverters args = ML.fromList
     )
   , ( "LOTickedLedgerState",  LOTickedLedgerState (fromSqlData slot))
   , ( "LOMempoolSnapshot",    LOMempoolSnapshot (fromSqlData slot))
+  , ( "LOStartPreparing",     LOStartPreparing (fromSqlData slot) (fromSqlData hash))
+  , ( "LOCertOutcome",        LOCertOutcome (fromSqlData block) (fromSqlData slot) (fromSqlData hash))
+  , ( "LOPreparedTxs",        LOPreparedTxs (fromSqlData slot) (fromSqlData block) (fromSqlData hash))
+  , ( "LOStartForge",         LOStartForge (fromSqlData slot) (fromSqlData block))
   , ( "LOBlockForged",        uncurry (LOBlockForged (fromSqlData slot) (fromSqlData block)) (fromSqlData hash))
 
   -- diffusion
@@ -505,6 +514,31 @@ instance AsSQLData (Hash, Hash) where
     case TS.splitOn "|" t of
       [h1, h2] -> (Hash $ ShortText.fromText h1, Hash $ ShortText.fromText h2)
       _        -> error "fromSqlData(Hash,Hash): unexpected pipe-separation"
+
+-- the INTEGER column of table `event`: the outcome's index
+instance AsSQLData CertOutcomeKind where
+  toSqlData   = SQLInteger . fromIntegral . fromEnum
+  fromSqlData = withSqlInteger $ \i ->
+    if i < fromIntegral (fromEnum (minBound :: CertOutcomeKind))
+       || i > fromIntegral (fromEnum (maxBound :: CertOutcomeKind))
+    then error $ "fromSqlData(CertOutcomeKind): unknown index " ++ show i
+    else toEnum (fromIntegral i)
+
+-- the INTEGER column of table `event`: the endorser block's count in the high 32 bits
+instance AsSQLData PreparedTxCounts where
+  toSqlData (PreparedTxCounts rb eb) =
+    SQLInteger . fromIntegral $ (fromIntegral eb `shiftL` 32) .|. (fromIntegral rb :: Word64)
+  fromSqlData = withSqlInteger $ \i ->
+    let w = fromIntegral i :: Word64
+    in PreparedTxCounts (fromIntegral $ w .&. 0xffffffff) (fromIntegral $ w `shiftR` 32)
+
+-- the TEXT column of table `event`: 'partial', or NULL
+instance AsSQLData PreparedPartial where
+  toSqlData (PreparedPartial partial) = if partial then SQLText "partial" else SQLNull
+  fromSqlData = \case
+    SQLNull           -> PreparedPartial False
+    SQLText "partial" -> PreparedPartial True
+    x                 -> error $ "fromSqlData(PreparedPartial): unexpected " ++ show x
 
 instance AsSQLData ResourceStats where
   toSqlData   = SQLBlob . BSL.toStrict . Aeson.encode
