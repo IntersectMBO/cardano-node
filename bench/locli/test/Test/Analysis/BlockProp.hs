@@ -51,8 +51,7 @@ machViews =
   [ (LogObjectSourceOther (show host), MachView
       { mvHost = host
       , mvHashBlocks = Map.fromList [ (bfeBlock f, MFE f) | f <- forges, bfeHost f == host ]
-      , mvStarted = SNothing, mvBlkCtx = SNothing, mvLgrState = SNothing, mvLgrView = SNothing
-      , mvLeading = SNothing, mvTicked = SNothing, mvMemSnap = SNothing })
+      , mvForgeLoop = mempty })
   | host <- ["A", "B", "C", "D"] ]
 
 -- | Slot battles count the other blocks for a block's slot (also at other heights), height

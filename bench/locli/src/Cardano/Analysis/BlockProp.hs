@@ -235,18 +235,32 @@ mbeBlockNo = mapMbe bfeBlockNo boeBlockNo (const (-1))
 type MachHashBlockEvents a
   =  Map.Map Hash (MachBlockEvents a)
 
+-- | The forge-loop instants about one slot, collected until its block is forged. Within a slot,
+-- the latest event of each kind counts.
+data ForgeLoopInstants
+  = ForgeLoopInstants
+  { fliStarted     :: !(SMaybe UTCTime)
+  , fliBlkCtx      :: !(SMaybe UTCTime)
+  , fliLgrState    :: !(SMaybe UTCTime)
+  , fliLgrView     :: !(SMaybe UTCTime)
+  , fliLeading     :: !(SMaybe UTCTime)
+  , fliTicked      :: !(SMaybe UTCTime)
+  , fliMemSnap     :: !(SMaybe UTCTime)
+  }
+  deriving (FromJSON, Generic, NFData, ToJSON)
+
+noForgeLoopInstants :: ForgeLoopInstants
+noForgeLoopInstants =
+  ForgeLoopInstants SNothing SNothing SNothing SNothing SNothing SNothing SNothing
+
 -- An accumulator for: tip-block-events & the set of all blocks events
 data MachView
   = MachView
   { mvHost         :: !Host
   , mvHashBlocks   :: !(MachHashBlockEvents UTCTime)
-  , mvStarted      :: !(SMaybe UTCTime)
-  , mvBlkCtx       :: !(SMaybe UTCTime)
-  , mvLgrState     :: !(SMaybe UTCTime)
-  , mvLgrView      :: !(SMaybe UTCTime)
-  , mvLeading      :: !(SMaybe UTCTime)
-  , mvTicked       :: !(SMaybe UTCTime)
-  , mvMemSnap      :: !(SMaybe UTCTime)
+  , mvForgeLoop    :: !(Map.Map Word64 ForgeLoopInstants)
+    -- ^ Keyed by the number of the slot the events are about, which a node preparing its block checks and
+    --   prepares ahead of the slot.
   }
   deriving (FromJSON, Generic, NFData, ToJSON)
 
@@ -613,13 +627,7 @@ blockEventMapsFromLogObjects run (f, xs@(x:_)) =
      MachView
      { mvHost         = loHost x
      , mvHashBlocks   = mempty
-     , mvStarted      = SNothing
-     , mvBlkCtx       = SNothing
-     , mvLgrState     = SNothing
-     , mvLgrView      = SNothing
-     , mvLeading      = SNothing
-     , mvTicked       = SNothing
-     , mvMemSnap      = SNothing
+     , mvForgeLoop    = mempty
      }
 
 blockPropMachEventsStep :: Run -> LogObjectSource -> MachView -> LogObject -> MachView
@@ -663,6 +671,7 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
       & doInsert loBlock
   -- 2. Acquire:Forge (forger only)
   LogObject{loAt, loHost, loBody=LOBlockForged{loBlock,loPrev,loBlockNo,loSlotNo}} ->
+    let forgeLoop = Map.lookup (unSlotNo loSlotNo) mvForgeLoop & fromMaybe noForgeLoopInstants in
     getBlock loBlock
     <&> bimapMbe'
           (const.Left $
@@ -679,13 +688,13 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
         , bfeSlotStart    = slotStart genesis loSlotNo
         , bfeEpochNo      = fst $ genesis `unsafeParseSlot` loSlotNo
         , bfeBlockSize    = SNothing
-        , bfeStarted      = mvStarted
-        , bfeBlkCtx       = mvBlkCtx
-        , bfeLgrState     = mvLgrState
-        , bfeLgrView      = mvLgrView
-        , bfeLeading      = mvLeading
-        , bfeTicked       = mvTicked
-        , bfeMemSnap      = mvMemSnap
+        , bfeStarted      = fliStarted  forgeLoop
+        , bfeBlkCtx       = fliBlkCtx   forgeLoop
+        , bfeLgrState     = fliLgrState forgeLoop
+        , bfeLgrView      = fliLgrView  forgeLoop
+        , bfeLeading      = fliLeading  forgeLoop
+        , bfeTicked       = fliTicked   forgeLoop
+        , bfeMemSnap      = fliMemSnap  forgeLoop
         , bfeForged       = SJust loAt
         , bfeAnnounced    = SNothing
         , bfeAnnouncedCum = SNothing
@@ -695,6 +704,7 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
         , bfeErrs         = []
         })
     & doInsert loBlock
+    & \mv' -> mv' { mvForgeLoop = Map.dropWhileAntitone (< unSlotNo loSlotNo) mvForgeLoop }
   -- 3. Adopt
   LogObject{loAt, loHost,
             loBody=LOBlockAddedToCurrentChain{loBlock,loLength,loSize}} ->
@@ -733,21 +743,28 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
       (\x -> x { boeSending=SJust loAt })
       mbe0
       & doInsert loBlock
-  LogObject{loAt, loBody=LOTraceStartLeadershipCheck{}} ->
-    mv { mvStarted = SJust loAt }
-  LogObject{loAt, loBody=LOBlockContext{}} ->
-    mv { mvBlkCtx = SJust loAt }
-  LogObject{loAt, loBody=LOLedgerState{}} ->
-    mv { mvLgrState = SJust loAt }
-  LogObject{loAt, loBody=LOLedgerView{}} ->
-    mv { mvLgrView = SJust loAt }
-  LogObject{loAt, loBody=LOTraceLeadershipDecided _ leading} ->
+  -- Forge-loop events, by the slot they are about.  A check also drops the slots before it that
+  -- the node didn't lead.
+  LogObject{loAt, loBody=LOTraceStartLeadershipCheck checked _} ->
+    mv
+    { mvForgeLoop =
+        Map.insertWith (\_ old -> old { fliStarted = SJust loAt }) (unSlotNo checked)
+          (noForgeLoopInstants { fliStarted = SJust loAt }) $
+        Map.filterWithKey (\s x -> s >= unSlotNo checked || isSJust (fliLeading x)) mvForgeLoop
+    }
+  LogObject{loAt, loBody=LOBlockContext slot _} ->
+    onForgeLoop slot \x -> x { fliBlkCtx = SJust loAt }
+  LogObject{loAt, loBody=LOLedgerState slot} ->
+    onForgeLoop slot \x -> x { fliLgrState = SJust loAt }
+  LogObject{loAt, loBody=LOLedgerView slot} ->
+    onForgeLoop slot \x -> x { fliLgrView = SJust loAt }
+  LogObject{loAt, loBody=LOTraceLeadershipDecided slot leading} ->
     if not leading then mv
-    else mv { mvLeading = SJust loAt }
-  LogObject{loAt, loBody=LOTickedLedgerState {}} ->
-    mv { mvTicked  = SJust loAt }
-  LogObject{loAt, loBody=LOMempoolSnapshot{}} ->
-    mv { mvMemSnap = SJust loAt }
+    else onForgeLoop slot \x -> x { fliLeading = SJust loAt }
+  LogObject{loAt, loBody=LOTickedLedgerState slot} ->
+    onForgeLoop slot \x -> x { fliTicked = SJust loAt }
+  LogObject{loAt, loBody=LOMempoolSnapshot slot} ->
+    onForgeLoop slot \x -> x { fliMemSnap = SJust loAt }
   _ -> mv
  where
    fail' :: Host -> Hash -> BPErrorKind -> BPError
@@ -758,6 +775,10 @@ blockPropMachEventsStep Run{genesis} _ mv@MachView{..} lo = case lo of
 
    getBlock :: Hash -> Maybe (MachBlockEvents UTCTime)
    getBlock k = Map.lookup k mvHashBlocks
+
+   onForgeLoop :: SlotNo -> (ForgeLoopInstants -> ForgeLoopInstants) -> MachView
+   onForgeLoop slot f =
+     mv { mvForgeLoop = Map.alter (Just . f . fromMaybe noForgeLoopInstants) (unSlotNo slot) mvForgeLoop }
 
    doInsert :: Hash -> MachBlockEvents UTCTime -> MachView
    doInsert k x = mv { mvHashBlocks = Map.insert k x mvHashBlocks }
