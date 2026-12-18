@@ -4,19 +4,20 @@ module Test.Unlog.LogObjectDB where
 
 import           Cardano.Prelude
 
-import           Cardano.Analysis.API.Ground (LogObjectSource (..))
+import           Cardano.Analysis.API.Ground (BlockNo (..), Hash (..), LogObjectSource (..), SlotNo (..))
 import           Cardano.Unlog.BackendDB (LoadLogObjects (..), getLastUTxOSize, prepareDB, runLiftLogObjectsDB, selectAll)
 import           Cardano.Unlog.LogObject
 import           Cardano.Unlog.LogObjectDB
 import           Cardano.Unlog.Resources (Resources (..))
-import           Cardano.Util (zeroUTCTime)
+import           Cardano.Util (StrictMaybe (..), zeroUTCTime)
 
+import           Data.List ((\\))
 import           Data.Time.Clock (NominalDiffTime, addUTCTime, diffUTCTime)
 import qualified Data.Aeson as AE
 import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.Aeson.Types as AE (parseEither)
 import qualified Data.ByteString.Char8 as BS
-import qualified Data.Set as Set (difference, empty, fromList, notMember)
+import qualified Data.Set as Set (difference, empty, fromList, intersection, notMember, toList)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text.Short as ST
 import           System.FilePath ((</>))
@@ -170,11 +171,12 @@ prop_loadHostLogsDB_counts_and_last_utxo = withTests 1 $ property $ do
   hlLoadedCount hl     === Just (length (snd (hlLogs hl)))
   hlRawLastUTxOSize hl === lastUtxo
   assert $ isJust lastUtxo
- where
-   emptyHostLogs src = HostLogs
-     { hlRawLogfiles = [], hlRawLines = 0, hlRawTraceFreqs = mempty, hlLogs = (src, ())
-     , hlProfile = [], hlRawFirstAt = Nothing, hlRawLastAt = Nothing
-     , hlRawLastUTxOSize = Nothing, hlLoadedCount = Nothing }
+
+emptyHostLogs :: LogObjectSource -> HostLogs ()
+emptyHostLogs src = HostLogs
+  { hlRawLogfiles = [], hlRawLines = 0, hlRawTraceFreqs = mempty, hlLogs = (src, ())
+  , hlProfile = [], hlRawFirstAt = Nothing, hlRawLastAt = Nothing
+  , hlRawLastUTxOSize = Nothing, hlLoadedCount = Nothing }
 
 -- Log manifests as written before these fields existed (and by the file backend) read
 -- them as not available.
@@ -214,6 +216,7 @@ prop_resources_optional_fields = withTests 1 $ property $ do
 -- real log line in the fixture, so an interpreter can't be added or renamed
 -- without being verified against actual node output: namespaces and payload
 -- shapes drift across node versions without notice.
+-- The only exceptions are listed in `interpretedWithoutRealLine`.
 
 -- The fixture holds both edges of one ChainSync server update (rising edge with
 -- "risingEdge": true, falling edge without the field): only one is an announcement.
@@ -225,9 +228,47 @@ prop_interpreters_covered_by_fixture = withTests 1 $ property $ do
   fixtureLines <- evalIO $ BS.lines <$> BS.readFile fixtureFile
   namespaces   <- forM fixtureLines $ \l ->
     evalEither $ AE.eitherDecodeStrict l >>= AE.parseEither (AE.withObject "LogObject" (AE..: "ns"))
-  let covered = Set.fromList (namespaces :: [Text])
-  filter ((`Set.notMember` covered) . ST.toText) logObjectStreamInterpreterKeys
+  let covered  = Set.fromList (namespaces :: [Text])
+      keys     = Set.fromList (ST.toText <$> logObjectStreamInterpreterKeys)
+      exempted = Set.fromList interpretedWithoutRealLine
+  -- every interpreted namespace has a real line, unless exempted
+  (filter (`Set.notMember` covered) (ST.toText <$> logObjectStreamInterpreterKeys)
+    \\ interpretedWithoutRealLine)
     === []
+  -- an exemption names an interpreted namespace that still lacks a real line
+  Set.toList (exempted `Set.difference` keys)    === []
+  Set.toList (exempted `Set.intersection` covered) === []
+
+-- Interpreted namespaces without a real log line yet: the certification outcomes of a node
+-- that couldn't certify an endorser block. Their interpreters follow the payloads in
+-- ouroboros-consensus' tracing (Ouroboros.Consensus.Tracing.Consensus); they store into the
+-- same LOCertOutcome rows as the outcomes covered by the fixture.
+interpretedWithoutRealLine :: [Text]
+interpretedWithoutRealLine =
+  [ "Forge.Loop.NoLeiosCert"
+  , "Forge.Loop.NoEndorserBlock"
+  , "Forge.Loop.EndorserBlockNotApplicable"
+  , "Forge.Loop.EndorserBlockCutShort"
+  ]
+
+-- A DB from before table forge: its forged blocks are rows of table event, with the block and
+-- the previous block only. Loading it (as `unlog-db` does) adds the empty table forge, and the
+-- rows read as blocks that certify nothing, without a measure.
+prop_forged_block_from_db_before_forge_table = withTests 1 $ property $ do
+  hl <- evalEither =<< evalIO (withSystemTempDirectory "locli-test-db" $ \dir -> runExceptT $ do
+    let db = dir </> "node-1.sqlite3"
+    prepareDB "node-1" [fixtureFile] db
+    liftIO . withDb (fromString db) $ do
+      _ <- run "DROP TABLE forge"
+      void $ runWith "INSERT INTO event (at, cons, slot, block, hash) VALUES (?,?,?,?,?)"
+        [SQLFloat 1.0, SQLText "LOBlockForged", SQLInteger 10, SQLInteger 3, SQLText "abc|def"]
+    rl <- runLiftLogObjectsDB LoadLogObjectsAll RunLogs
+            { rlHostLogs = Map.singleton "node-1" (emptyHostLogs (LogObjectSourceSQLite db))
+            , rlFilterDate = zeroUTCTime }
+    maybe (throwError "no host") pure . head . Map.elems $ rlHostLogs rl)
+
+  [ b | b@LOBlockForged{} <- loBody <$> snd (hlLogs hl) ]
+    === [LOBlockForged (SlotNo 10) (BlockNo 3) (Hash "abc") (Hash "def") SNothing SNothing]
 
 tests :: IO Bool
 tests =

@@ -28,6 +28,9 @@ module Cardano.Unlog.LogObjectDB
 
        , createSchema
        , createLMetricsIfNotExists
+       , createForgeIfNotExists
+       , sqlGetForgedBlock
+       , sqlGetForgedEndorserBlock
        , runSqlRunnable
 
        , fromSqlDataPair
@@ -47,13 +50,14 @@ import           Data.Aeson as Aeson (decodeStrict, encode)
 import           Data.Bool (bool)
 import qualified Data.ByteString.Lazy.Char8 as BSL (toStrict)
 import           Data.Data (dataTypeConstrs, dataTypeOf, showConstr, toConstr)
+import           Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import           Data.Word (Word64)
 import qualified Data.Map.Lazy as ML
 import           Data.Maybe
 import qualified Data.Set as Set
 import           Data.Text (Text)
-import qualified Data.Text as TS (empty, intercalate, pack, splitOn, unpack)
-import qualified Data.Text.Read as TS (rational)
+import qualified Data.Text as TS (empty, intercalate, null, pack, splitOn, unpack)
+import qualified Data.Text.Read as TS (decimal, rational)
 import qualified Data.Text.Lazy as TL (Text, fromStrict, pack, toStrict)
 import qualified Data.Text.Lazy.Builder as TL (toLazyText)
 import qualified Data.Text.Lazy.Builder.RealFloat as TL (realFloat)
@@ -121,6 +125,7 @@ createSchema =
   , createEvent
   , createTxns
   , createLMetricsIfNotExists
+  , createForgeIfNotExists
   ]
 
 -- table error
@@ -200,6 +205,96 @@ lMetricsArgs :: UTCTime -> ArgNTuple -> [SQLData]
 lMetricsArgs at args@Triple{}   = toSqlData at : toArgs args
 lMetricsArgs _  _               = error "lMetricsArgs: three arguments expected"
 
+-- table forge: one row per forged block or endorser block, every field in its own column;
+-- columns that don't apply to a constructor, or weren't traced, are NULL.
+-- Reading projects a row onto the 6 columns of `selectAll`, one SELECT per constructor; the
+-- TEXT column then carries the fields of `forgedBlockFields` / `forgedEndorserBlockFields`,
+-- pipe-separated in that order.
+
+createForgeIfNotExists, insertForge :: SQL
+createForgeIfNotExists = SQL $ mconcat
+  [ "CREATE TABLE IF NOT EXISTS forge (at REAL NOT NULL, cons TEXT NOT NULL, slot INTEGER"
+  , ", hash TEXT"             -- the forged block, or endorser block
+  , ", ref TEXT"              -- block: the previous block; endorser block: the block announcing it
+  , ", certified TEXT"        -- block: the endorser block it certifies
+  , ", block_no INTEGER"      -- block only
+  , ", eb_refs INTEGER"       -- endorser block only: transactions referenced
+  , ", eb_size INTEGER"       -- endorser block only: bytes
+  , ", tx_refs_size INTEGER"  -- endorser block only: bytes of the transaction references
+  , ", tx_size INTEGER, ex_mem INTEGER, ex_steps INTEGER, ref_scripts INTEGER" -- the transactions' measure
+  , ")"
+  ]
+insertForge = "INSERT INTO forge VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+
+forgeArgs :: LogObject -> [SQLData]
+forgeArgs LogObject{loAt, loBody} =
+  toSqlData loAt : toSqlData loBody : case loBody of
+    LOBlockForged s b h p c m ->
+      [toSqlData s, toSqlData h, toSqlData p, toSqlData c, toSqlData b, SQLNull, SQLNull, SQLNull]
+      <> smaybe (replicate 4 SQLNull) measureArgs m
+    LOForgedEndorserBlock s eb rb refs size txRefs m ->
+      [toSqlData s, toSqlData eb, toSqlData rb, SQLNull, SQLNull, toSqlData refs, toSqlData size, toSqlData txRefs]
+      <> measureArgs m
+    other -> error $ "forgeArgs: not a forge event: " ++ showConstr (toConstr other)
+  where
+    measureArgs (TxMeasure txSize exMem exSteps refScripts) =
+      [toSqlData txSize, toSqlData exMem, toSqlData exSteps, toSqlData refScripts]
+
+forgedBlockFields, forgedEndorserBlockFields :: [Column]
+forgedBlockFields         = ["hash", "ref", "certified",    "tx_size", "ex_mem", "ex_steps", "ref_scripts"]
+forgedEndorserBlockFields = ["hash", "ref", "tx_refs_size", "tx_size", "ex_mem", "ex_steps", "ref_scripts"]
+
+-- | The columns as one TEXT value: pipe-separated, NULL as the empty field.
+pipeSeparated :: [Column] -> Text
+pipeSeparated = TS.intercalate " || '|' || " . map (\c -> "ifnull(" <> c <> ",'')")
+
+sqlGetForgedBlock, sqlGetForgedEndorserBlock :: SQLSelect6Cols
+sqlGetForgedBlock =
+  mkSQLSelectFrom "forge" Nothing (Just "slot") (Just "block_no") Nothing (Just $ pipeSeparated forgedBlockFields)
+  `sqlAppend` "WHERE cons = 'LOBlockForged'"
+sqlGetForgedEndorserBlock =
+  mkSQLSelectFrom "forge" Nothing (Just "slot") (Just "(eb_refs << 32) | eb_size") Nothing (Just $ pipeSeparated forgedEndorserBlockFields)
+  `sqlAppend` "WHERE cons = 'LOForgedEndorserBlock'"
+
+-- | A forged block from a `selectAll` row: from table forge, or from table event (before table
+-- forge existed: block and previous block only).
+forgedBlockFromRow :: SlotNo -> BlockNo -> SQLData -> LOBody
+forgedBlockFromRow s b = withSqlText $ \t ->
+  case TS.splitOn "|" t of
+    [h, p] -> LOBlockForged s b (textHash h) (textHash p) SNothing SNothing
+    fields@[h, p, c, _, _, _, _] | length fields == length forgedBlockFields ->
+      LOBlockForged s b (textHash h) (textHash p) (textHash <$> nonEmptyField c) (measureFromFields $ drop 3 fields)
+    _ -> error $ "forgedBlockFromRow: unexpected fields: " ++ show t
+
+forgedEndorserBlockFromRow :: SlotNo -> Word64 -> SQLData -> LOBody
+forgedEndorserBlockFromRow s refsSize = withSqlText $ \t ->
+  case TS.splitOn "|" t of
+    fields@[eb, rb, txRefs, _, _, _, _] | length fields == length forgedEndorserBlockFields ->
+      LOForgedEndorserBlock s (textHash eb) (textHash rb)
+        (fromIntegral $ refsSize `shiftR` 32) (fromIntegral $ refsSize .&. 0xffffffff)
+        (decimalField txRefs)
+        (smaybe (error $ "forgedEndorserBlockFromRow: no measure: " ++ show t) id . measureFromFields $ drop 3 fields)
+    _ -> error $ "forgedEndorserBlockFromRow: unexpected fields: " ++ show t
+
+-- | All four fields of a measure, or none.
+measureFromFields :: [Text] -> SMaybe TxMeasure
+measureFromFields fields = case traverse nonEmptyField fields of
+  SJust [txSize, exMem, exSteps, refScripts] ->
+    SJust $ TxMeasure (decimalField txSize) (decimalField exMem) (decimalField exSteps) (decimalField refScripts)
+  _ | all TS.null fields -> SNothing
+  _ -> error $ "measureFromFields: incomplete measure: " ++ show fields
+
+nonEmptyField :: Text -> SMaybe Text
+nonEmptyField f = if TS.null f then SNothing else SJust f
+
+textHash :: Text -> Hash
+textHash = Hash . ShortText.fromText
+
+decimalField :: forall a. (Integral a, Bounded a) => Text -> a
+decimalField f = case TS.decimal f of
+  Right (n :: Integer, "") | n <= toInteger (maxBound :: a) -> fromInteger n
+  _ -> error $ "decimalField: not a value in range: " ++ show f
+
 -- tables event and txns
 
 createEvent, createTxns :: SQL
@@ -231,7 +326,12 @@ logObjectToSql lo@LogObject{loAt, loBody, loTid} =
     LOTraceLeadershipDecided s b  -> newLOEvent $ Tuple     ("slot", s) ("block", b)
     LOTickedLedgerState s         -> newLOEvent $ Singleton ("slot", s)
     LOMempoolSnapshot s           -> newLOEvent $ Singleton ("slot", s)
-    LOBlockForged s b h1 h2       -> newLOEvent $ Triple    ("slot", s) ("block", b) ("hash", (h1, h2))
+    LOStartPreparing s tip        -> newLOEvent $ Tuple     ("slot", s) ("hash", tip)
+    LOCertOutcome k s detail      -> newLOEvent $ Triple    ("slot", s) ("block", k) ("hash", detail)
+    LOPreparedTxs s counts p      -> newLOEvent $ Triple    ("slot", s) ("block", counts) ("hash", p)
+    LOStartForge s prepared       -> newLOEvent $ Tuple     ("slot", s) ("block", prepared)
+    LOBlockForged{}               -> Just (insertForge, forgeArgs lo)
+    LOForgedEndorserBlock{}       -> Just (insertForge, forgeArgs lo)
 
     -- diffusion
     LOChainSyncClientSeenHeader s b h
@@ -344,7 +444,12 @@ toLOBodyConverters args = ML.fromList
     )
   , ( "LOTickedLedgerState",  LOTickedLedgerState (fromSqlData slot))
   , ( "LOMempoolSnapshot",    LOMempoolSnapshot (fromSqlData slot))
-  , ( "LOBlockForged",        uncurry (LOBlockForged (fromSqlData slot) (fromSqlData block)) (fromSqlData hash))
+  , ( "LOStartPreparing",     LOStartPreparing (fromSqlData slot) (fromSqlData hash))
+  , ( "LOCertOutcome",        LOCertOutcome (fromSqlData block) (fromSqlData slot) (fromSqlData hash))
+  , ( "LOPreparedTxs",        LOPreparedTxs (fromSqlData slot) (fromSqlData block) (fromSqlData hash))
+  , ( "LOStartForge",         LOStartForge (fromSqlData slot) (fromSqlData block))
+  , ( "LOBlockForged",        forgedBlockFromRow (fromSqlData slot) (fromSqlData block) hash)
+  , ( "LOForgedEndorserBlock", forgedEndorserBlockFromRow (fromSqlData slot) (fromSqlData block) hash)
 
   -- diffusion
   , ( "LOChainSyncClientSeenHeader"
@@ -391,7 +496,7 @@ toLOBodyConverters args = ML.fromList
     -- match remaining columns (after 'at' and 'cons') on a result row from `selectAll`,
     -- offering custom matches for each table.
 
-    -- table: event
+    -- tables: event, forge
     slot : block : _ : hash : _ = args
 
     -- table: slot, ledgermetrics
@@ -498,14 +603,30 @@ instance AsSQLData TId where
   toSqlData   = toSqlData . unTId
   fromSqlData = TId . fromSqlData
 
--- a shortcut, so we only need one TEXT argument column in table `event`
-instance AsSQLData (Hash, Hash) where
-  toSqlData (unHash -> h1, unHash -> h2) =
-    SQLText . ShortText.toText $ h1 <> "|" <> h2
-  fromSqlData = withSqlText $ \t ->
-    case TS.splitOn "|" t of
-      [h1, h2] -> (Hash $ ShortText.fromText h1, Hash $ ShortText.fromText h2)
-      _        -> error "fromSqlData(Hash,Hash): unexpected pipe-separation"
+-- the INTEGER column of table `event`: the outcome's index
+instance AsSQLData CertOutcomeKind where
+  toSqlData   = SQLInteger . fromIntegral . fromEnum
+  fromSqlData = withSqlInteger $ \i ->
+    if i < fromIntegral (fromEnum (minBound :: CertOutcomeKind))
+       || i > fromIntegral (fromEnum (maxBound :: CertOutcomeKind))
+    then error $ "fromSqlData(CertOutcomeKind): unknown index " ++ show i
+    else toEnum (fromIntegral i)
+
+-- the INTEGER column of table `event`: the endorser block's count in the high 32 bits
+instance AsSQLData PreparedTxCounts where
+  toSqlData (PreparedTxCounts rb eb) =
+    SQLInteger . fromIntegral $ (fromIntegral eb `shiftL` 32) .|. (fromIntegral rb :: Word64)
+  fromSqlData = withSqlInteger $ \i ->
+    let w = fromIntegral i :: Word64
+    in PreparedTxCounts (fromIntegral $ w .&. 0xffffffff) (fromIntegral $ w `shiftR` 32)
+
+-- the TEXT column of table `event`: 'partial', or NULL
+instance AsSQLData PreparedPartial where
+  toSqlData (PreparedPartial partial) = if partial then SQLText "partial" else SQLNull
+  fromSqlData = \case
+    SQLNull           -> PreparedPartial False
+    SQLText "partial" -> PreparedPartial True
+    x                 -> error $ "fromSqlData(PreparedPartial): unexpected " ++ show x
 
 instance AsSQLData ResourceStats where
   toSqlData   = SQLBlob . BSL.toStrict . Aeson.encode
