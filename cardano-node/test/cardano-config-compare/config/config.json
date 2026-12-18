@@ -37,6 +37,9 @@
   "TestMaryHardForkAtEpoch": 0,
   "TestShelleyHardForkAtEpoch": 0,
   "TimeWaitTimeout": 60,
+  "TxSubmissionLogicVersion": "TxSubmissionLogicV2",
+  "TxSubmissionMaxTxIdsToRequest": 20,
+  "TxSubmissionMaxUnacknowledgedTxIds": 30,
   "TraceOptions": {
     "": {
       "backends": [

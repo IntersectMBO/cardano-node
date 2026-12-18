@@ -1,5 +1,5 @@
 {
-    "$schema": "https://raw.githubusercontent.com/IntersectMBO/cardano-config/v3/schemas/config.schema.json",
+    "$schema": "https://raw.githubusercontent.com/IntersectMBO/cardano-config/v4/schemas/config.schema.json",
     "Configuration": {
         "HermodTracing": {
             "TraceOptionNodeName": "cardano-sl",
@@ -94,7 +94,13 @@
             "DeadlineTargetNumberOfRootPeers": 100,
             "ExperimentalProtocolsEnabled": true,
             "ProtocolIdleTimeout": 5,
-            "TimeWaitTimeout": 60
+            "TimeWaitTimeout": 60,
+            "TxSubmissionLogic": {
+                "V2": {
+                    "MaxTxIdsToRequest": 20,
+                    "MaxUnacknowledgedTxIds": 30
+                }
+            }
         },
         "Protocol": {
             "AlonzoGenesisFile": "alonzo-genesis.json",
@@ -118,5 +124,5 @@
             "TestShelleyHardForkAtEpoch": 0
         }
     },
-    "Version": 3
+    "Version": 4
 }

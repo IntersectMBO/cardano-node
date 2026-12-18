@@ -165,6 +165,8 @@ nodeRunParser = do
                  }
            , pncTxSubmissionLogicVersion = mempty
            , pncTxSubmissionInitDelay = mempty
+           , pncTxSubmissionMaxUnacknowledgedTxIds = mempty
+           , pncTxSubmissionMaxTxIdsToRequest = mempty
            }
 
 -- | Fill the Byron credentials in from the deprecated aliases where
