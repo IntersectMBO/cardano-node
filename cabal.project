@@ -14,7 +14,7 @@ repository cardano-haskell-packages
 -- you need to run if you change them
 index-state:
   , hackage.haskell.org 2026-12-17T08:38:45Z
-  , cardano-haskell-packages 2026-12-17T00:55:19Z
+  , cardano-haskell-packages 2026-12-17T13:28:39Z
 
 constraints:
   -- haskell.nix patch does not work for 1.6.8
@@ -145,8 +145,8 @@ if impl(ghc >= 9.14)
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: 3332c734b3e8d185e52bf0299c7395a0d675bf9d
-  --sha256: sha256-4Cu6UoYdLXxSK85V8Bsc58Xw1FJzyDtSVOq3STpx420=
+  tag: c0e9b1b704f234813ed2829544f3fa3edc2c1672
+  --sha256: sha256-IijuhCZIIBGhDCOVdFoG4tb0qDXI+LYneve4oWOeheE=
   subdir:
     cardano-api
     cardano-rpc
@@ -155,8 +155,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: 45ce29d1003c85a63c9b543fee2b2ee6559ab9d4
-  --sha256: sha256-ukZy6cHMpcEGgFO2Y/5+eq+hkOpNb0dPiEr7/rYJ+0s=
+  tag: f710e6a1480aa37e4ed8c202f737774310b39da9
+  --sha256: sha256-vzYxsHYfHJmphhfxVgllPYz9LFie6V06uQHHglMiEtE=
   subdir:
     cardano-cli
 
@@ -164,8 +164,8 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 828f5bec437607566c6fa00948468eda82007660
-  --sha256: sha256-ClIBzZ60woTXFHSXGVMcAMXq1eG6GqGo8AbfDc+HnzY=
+  tag: 1fdca2e016a8746f9e2b8d9bfd0c66fc4b066402
+  --sha256: sha256-3GCYpT7iOhGDybbJr5ErloJ5ek/yspPXoJNxoQbMvoU=
 
 -- Points to cardano-ledger/master
 source-repository-package
