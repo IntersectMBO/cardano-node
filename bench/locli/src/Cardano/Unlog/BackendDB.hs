@@ -236,6 +236,8 @@ selectAll = sqlOrdered
   , sqlGetResource
   , sqlGetSlot
   , sqlGetLMetrics
+  , sqlGetForgedBlock
+  , sqlGetForgedEndorserBlock
   ]
 
 -- The slot table keeps its column names for compatibility: its "utxo_size" holds the leadership
@@ -271,6 +273,8 @@ loadHostLogsDB loadMode HostLogs{..} =
 
         -- mini-migration for backwards compatibility with DBs based on the old TraceStartLeadershipCheckPlus
         _ <- run createLMetricsIfNotExists
+        -- mini-migration for backwards compatibility with DBs from before table forge
+        _ <- run createForgeIfNotExists
 
         summary@SummaryDB{..} <- getSummary
         lastUTxOSize          <- getLastUTxOSize
