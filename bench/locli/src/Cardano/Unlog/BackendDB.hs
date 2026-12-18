@@ -238,6 +238,8 @@ selectAll = sqlOrdered
   , sqlGetLMetrics
   ]
 
+-- The slot table keeps its column names for compatibility: its "utxo_size" holds the leadership
+-- check's lead and "chain_dens" is unused (see createSlot in LogObjectDB).
 sqlGetEvent, sqlGetTxns, sqlGetResource, sqlGetSlot, sqlGetLMetrics :: SQLSelect6Cols
 sqlGetEvent    = mkSQLSelectFrom "event"          Nothing                              (Just "slot")  (Just "block")     Nothing             (Just "hash")
 sqlGetTxns     = mkSQLSelectFrom "txns"           Nothing                              (Just "count") (Just "rejected")  Nothing             (Just "tid")

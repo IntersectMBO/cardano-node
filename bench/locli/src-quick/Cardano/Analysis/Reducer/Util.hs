@@ -34,7 +34,7 @@ bySlot newSlot proj includeSeparator xs =
 bySlotLogObjects :: [LogObject] -> [BySlot LogObject]
 bySlotLogObjects =
   bySlot
-    (\LogObject{loBody} -> case loBody of { LOTraceStartLeadershipCheck s _ _ -> Just s; _ -> Nothing })
+    (\LogObject{loBody} -> case loBody of { LOTraceStartLeadershipCheck s _ -> Just s; _ -> Nothing })
     id
     True
 

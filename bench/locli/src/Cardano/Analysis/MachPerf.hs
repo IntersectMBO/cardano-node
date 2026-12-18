@@ -150,6 +150,12 @@ timelineStep Run{genesis} f accum@TimelineAccum{aSlotStats=cur:_, ..} lo =
              , " file=", logObjectSourceFile f
              ]
         else forExistingSlot slot acc x
+      -- The slot an event happens in, by its timestamp: forge-loop events name the slot they are
+      -- about, which is ahead of it when the block is prepared ahead.
+      forArrivalSlot :: LogObject -> TimelineAccum -> (SlotStats UTCTime -> SlotStats UTCTime) -> TimelineAccum
+      forArrivalSlot x@LogObject{loAt=at} acc fSlot =
+        let slot = impliedSlot genesis at
+        in continue slot x acc & mapExistingSlot slot fSlot
   in
   taRecordLO lo $
   case lo of
@@ -165,15 +171,13 @@ timelineStep Run{genesis} f accum@TimelineAccum{aSlotStats=cur:_, ..} lo =
    where
      slot = impliedSlot genesis loAt
      accs = updateResAccums loAt rs aResAccums
-  LogObject{loAt, loBody=LOTraceStartLeadershipCheck slot utxo density} ->
-    continue slot lo accum
-    & mapExistingSlot slot
+  -- A check extends the timeline by the slot it happens in, not by the slot it checks.
+  LogObject{loAt, loBody=LOTraceStartLeadershipCheck _checked current} ->
+    continue current lo accum
+    & mapExistingSlot current
     (\sl@SlotStats{..} ->
         sl { slCountStarts = slCountStarts + 1
            , slStarted = SJust loAt
-           -- these metrics have moved to LOLedgerMetrics, but we still support values from former TraceStartLeadershipCheckPlus parses
-           , slUtxoSize = if utxo > 0 then utxo else slUtxoSize
-           , slDensity = if density > 0.0 then density else slDensity
            })
   -- Next, events that technically should extend the timeline,
   -- but we don't really care for their misattribution to incur the overhead:
@@ -243,36 +247,37 @@ timelineStep Run{genesis} f accum@TimelineAccum{aSlotStats=cur:_, ..} lo =
     { aBlockNo        = blockNo
     , aLastBlockSlot  = accum & lastBlockSlot blockNo
     }
-  LogObject{loBody=LOLedgerState slot, loHost, loAt} ->
-    forNonFutureSlot accum slot "LedgerState" loHost
+  -- Forge-loop events from here on mark the slot they happen in.
+  LogObject{loBody=LOLedgerState{}, loAt} ->
+    forArrivalSlot lo accum
       (\sl@SlotStats{..} ->
           sl { slCountLgrState = slCountLgrState + 1
              , slLgrState      = SJust loAt
              })
-  LogObject{loBody=LOLedgerView slot, loHost, loAt} ->
-    forNonFutureSlot accum slot "LedgerView" loHost
+  LogObject{loBody=LOLedgerView{}, loAt} ->
+    forArrivalSlot lo accum
       (\sl@SlotStats{..} ->
           sl { slCountLgrView = slCountLgrView + 1
              , slLgrView      = SJust loAt
              })
-  LogObject{loAt, loHost, loBody=LOTraceLeadershipDecided slot lead} ->
-    forNonFutureSlot accum slot "LeadDecided" loHost
+  LogObject{loAt, loBody=LOTraceLeadershipDecided _ lead} ->
+    forArrivalSlot lo accum
       (\sl@SlotStats{..} ->
           sl { slCountLeads = slCountLeads + if lead then 1 else 0
              , slLeading    = SJust loAt
              })
-  LogObject{loAt, loHost, loBody=LOTickedLedgerState slot} ->
-    forNonFutureSlot accum slot "LedgerTicked" loHost
+  LogObject{loAt, loBody=LOTickedLedgerState{}} ->
+    forArrivalSlot lo accum
       (\sl@SlotStats{} ->
           sl { slTicked     = SJust loAt
              })
-  LogObject{loAt, loHost, loBody=LOMempoolSnapshot slot} ->
-    forNonFutureSlot accum slot "MempoolSnapshotted" loHost
+  LogObject{loAt, loBody=LOMempoolSnapshot{}} ->
+    forArrivalSlot lo accum
       (\sl@SlotStats{} ->
           sl { slMemSnap    = SJust loAt
              })
-  LogObject{loAt, loHost, loBody=LOBlockForged{loSlotNo}} ->
-    forNonFutureSlot accum loSlotNo "MempoolSnapshotted" loHost
+  LogObject{loAt, loBody=LOBlockForged{}} ->
+    forArrivalSlot lo accum
       (\sl@SlotStats{..} ->
           sl { slCountForges = slCountForges + 1
              , slForged      = SJust loAt

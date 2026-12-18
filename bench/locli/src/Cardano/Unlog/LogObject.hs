@@ -164,10 +164,10 @@ interpreters = Map.fromList
 
   -- Leadership:
   , (,) "Forge.Loop.StartLeadershipCheck" $
-    \v -> LOTraceStartLeadershipCheck
-            <$> v .: "slot"
-            <*> (v .:? "utxoSize"     <&> fromMaybe 0)
-            <*> (v .:? "chainDensity" <&> fromMaybe 0)
+    \v -> do
+      slot <- v .: "slot"
+      -- Nodes that check each slot in itself carry no "currentSlot".
+      LOTraceStartLeadershipCheck slot <$> (v .:? "currentSlot" <&> fromMaybe slot)
 
   , (,) "Forge.Loop.BlockContext" $
     \v -> LOBlockContext
@@ -343,7 +343,9 @@ data LOBody
   -- Every second:
   = LOResources !ResourceStats
   -- Leadership:
-  | LOTraceStartLeadershipCheck !SlotNo !Word64 !Double
+  | LOTraceStartLeadershipCheck
+      !SlotNo -- ^ the slot checked
+      !SlotNo -- ^ the slot the check happens in: earlier when the block is prepared ahead
   | LOBlockContext
     { loSlotNo           :: !SlotNo
     , loBlockNo          :: !BlockNo
