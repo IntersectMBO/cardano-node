@@ -47,7 +47,7 @@ import           Ouroboros.Consensus.BlockchainTime.WallClock.Util (TraceBlockch
 import           Ouroboros.Consensus.Cardano.Block
 import           Ouroboros.Consensus.Genesis.Governor (TraceGDDEvent (..))
 import           Ouroboros.Consensus.Ledger.Query (Query)
-import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, GenTxId)
+import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, GenTxId, LocalTxMonitorTx)
 import           Ouroboros.Consensus.Leios.Types (EndorserBlock, LeiosPoint, LeiosTx, LeiosVote)
 import           Ouroboros.Consensus.Leios.VoteState (TraceLeiosVoteState)
 import           Ouroboros.Consensus.Leios.Voting (TraceLeiosVoting)
@@ -299,7 +299,7 @@ getAllNamespaces =
                                     peer
                                     (TraceSendRecv
                                         (LTM.LocalTxMonitor
-                                          (GenTxId blk) (GenTx blk) SlotNo)))])
+                                          (GenTxId blk) (LocalTxMonitorTx blk) SlotNo)))])
         txSubmissionNS = map (nsGetTuple . nsReplacePrefix ["TxSubmission", "Local"])
                              (allNamespaces :: [Namespace
                                 (BlockFetch.TraceLabelPeer
