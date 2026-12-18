@@ -1,5 +1,40 @@
 # Changelog for cardano-node
 
+## 11.3.0 -- UNRELEASED
+
+- Requires a patched GHC to avoid overwhelming the TimerManager. See [this GHC issue](https://gitlab.haskell.org/ghc/ghc/-/issues/9809) and [merge request](https://gitlab.haskell.org/ghc/ghc/-/merge_requests/16863), as well as this [haskell.nix PR](https://github.com/ican-group/haskell.nix/pull/2609). The GHC versions used by the nix build are
+patched [here](https://github.com/ican-group/haskell.nix/blob/dce9fb235b635754403e624fe1cbadc57200f3b2/overlays/bootstrap.nix#L444-L458)
+- New configuration keys `TxSubmissionMaxUnacknowledgedTxIds` and
+  `TxSubmissionMaxTxIdsToRequest` (default 10 each) set the tx-submission
+  window and the most txids the node requests from a peer at a time. They apply
+  with `TxSubmissionLogicV2` on connections that negotiate `NodeToNodeV_16` or
+  later, and are ignored with `TxSubmissionLogicV1`.
+- Requires `cardano-config` 4.0, which reads format version 4 of the
+  configuration. There the two keys sit inside the V2 logic,
+  `Network.TxSubmissionLogic: { "V2": { "MaxUnacknowledgedTxIds": …,
+  "MaxTxIdsToRequest": … } }`, and cardano-config's migration moves the flat
+  keys there. The node hands the logic to consensus as cardano-config's
+  `TxSubmissionLogic` (`rnTxSubmissionLogic`).
+
+- The bundled mainnet, preprod and preview configurations now use
+  `cardano-config` format 4 and require node 11.3.0 or later. If you roll
+  back to 11.2, restore the configuration shipped with that release.
+
+- When generating an enveloped configuration, the NixOS service now warns
+  if a section overrides a flat setting. The section replaces
+  the entire value, including objects such as `LedgerDB` and `TraceOptions`.
+  For example, set `extraNodeConfig.LedgerDB.QueryBatchSize` to change the
+  batch size while preserving the service's backend and snapshot settings.
+
+- With `withUtxoHdLsmt` enabled, NixOS evaluation now fails if an override
+  removes the LSM backend from a generated envelope or changes a configured
+  `lsmDatabasePath` or `lsmExportPath`. This prevents a silent switch to
+  in-memory storage.
+
+- The NixOS service now passes `--byron-signing-key` and
+  `--byron-delegation-certificate` when Byron credentials are configured.
+  These flags work with both legacy and enveloped configurations.
+
 ## 11.2.4 -- 2026-12-08
 
 - Update bounds: ouroboros-network-2.1, ouroboros-consensus-5.5,

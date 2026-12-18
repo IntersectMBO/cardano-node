@@ -37,7 +37,7 @@ import           Cardano.Node.Configuration.LedgerDB
 import           Cardano.Node.Configuration.NodeAddress
 import           Cardano.Node.Configuration.POM (NodeConfiguration (..),
                    PartialNodeConfiguration (..), TimeoutOverride (..),
-                   getForkPolicy)
+                   getForkPolicy, ncTxSubmissionLogic)
 import           Cardano.Node.Configuration.Socket (LocalSocketOrSocketInfo,
                    SocketOrSocketInfo, SocketOrSocketInfo' (..), gatherConfiguredSockets,
                    getSocketOrSocketInfoAddr)
@@ -77,7 +77,7 @@ import           Ouroboros.Consensus.Node (SnapshotPolicyArgs (..),
                    NodeDatabasePaths (..), nonImmutableDbPath, RunNodeArgs (..), StdRunNodeArgs (..))
 import           Ouroboros.Consensus.Protocol.Praos.AgentClient (KESAgentClientTrace)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (GenTxId)
-import           Ouroboros.Consensus.Node (RunNodeArgs (..),
+import           Ouroboros.Consensus.Node (PreparationLeadSlots (..), RunNodeArgs (..),
                    SnapshotPolicyArgs (..), StdRunNodeArgs (..))
 import qualified Ouroboros.Consensus.Node as Node (NodeDatabasePaths (..), getChainDB, run)
 import           Ouroboros.Consensus.Node.Genesis
@@ -429,12 +429,16 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
               onKernel registry nodeKernel
           , rnPeerSharing    = ncPeerSharing nc
           , rnGetUseBootstrapPeers = readTVar useBootstrapVar
-          , rnTxSubmissionLogicVersion = ncTxSubmissionLogicVersion nc
+          , rnTxSubmissionLogic = ncTxSubmissionLogic nc
           , rnTxSubmissionInitDelay = ncTxSubmissionInitDelay nc
           , rnFeatureFlags =
               if ncPerasEnabled nc
                 then Set.singleton PerasFlag
                 else Set.empty
+          , rnPreparedForgingLeadSlots =
+              if ncPreparedForging nc
+                then OneSlotBefore
+                else NoPreparation
           }
 #ifdef UNIX
     -- initial `SIGHUP` handler, which rereads the topology file and the RPC config from the main configuration file
@@ -531,6 +535,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
             , srnSnapshotPolicyArgs           = snapshotPolicyArgs
             , srnQueryBatchSize               = queryBatchSize
             , srnLedgerDbBackendArgs          = selectorToArgs ldbBackend (nonImmutableDbPath dbPath)
+            , srnLeiosAnnouncementAgeLimits   = ncLeiosAnnouncementAgeLimits nc
             }
  where
   shelleyGenesisFile :: Api.ShelleyGenesisFile In

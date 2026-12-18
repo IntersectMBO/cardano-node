@@ -136,6 +136,8 @@ nodeRunParser = do
            , pncMempoolTimeoutSoft = mempty
            , pncMempoolTimeoutHard = mempty
            , pncMempoolTimeoutCapacity = mempty
+           , pncPreparedForging = mempty
+           , pncLeiosAnnouncementAgeLimits = mempty
            , pncAcceptedConnectionsLimit = mempty
            , pncDeadlineTargetOfRootPeers = mempty
            , pncDeadlineTargetOfKnownPeers = mempty
@@ -163,6 +165,8 @@ nodeRunParser = do
                  }
            , pncTxSubmissionLogicVersion = mempty
            , pncTxSubmissionInitDelay = mempty
+           , pncTxSubmissionMaxUnacknowledgedTxIds = mempty
+           , pncTxSubmissionMaxTxIdsToRequest = mempty
            }
 
 -- | Fill the Byron credentials in from the deprecated aliases where

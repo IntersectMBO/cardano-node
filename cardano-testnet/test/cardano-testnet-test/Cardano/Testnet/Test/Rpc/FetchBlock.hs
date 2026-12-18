@@ -311,8 +311,8 @@ hprop_rpc_fetch_block = integrationRetryWorkspace 2 "rpc-fetch-block" $ \tempAbs
   let mintScript :: Exp.SimpleScript (Exp.LedgerEra TestEra)
       mintScript = Exp.SimpleScript $ Shelley.RequireAllOf mempty
       mintPolicyId = PolicyId . fromShelleyScriptHash $ Exp.hashSimpleScript @TestEra mintScript
-      mintAssetName = UnsafeAssetName "RpcTestToken"
       mintQuantity = 1000
+  mintAssetName <- H.nothingFail $ mkAssetName "RpcTestToken"
 
   mintTxId <- do
     H.note_ "Build and submit a transaction minting a native-script token via RPC"

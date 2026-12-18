@@ -48,12 +48,19 @@ import           Ouroboros.Consensus.Cardano.Block
 import           Ouroboros.Consensus.Genesis.Governor (TraceGDDEvent (..))
 import           Ouroboros.Consensus.Ledger.Query (Query)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, GenTxId)
+import           Ouroboros.Consensus.Leios.Types (EndorserBlock, LeiosPoint, LeiosTx, LeiosVote)
+import           Ouroboros.Consensus.Leios.VoteState (TraceLeiosVoteState)
+import           Ouroboros.Consensus.Leios.Voting (TraceLeiosVoting)
 import           Ouroboros.Consensus.Mempool (TraceEventMempool (..))
 import           Ouroboros.Consensus.MiniProtocol.BlockFetch.Server
                    (TraceBlockFetchServerEvent (..))
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client (TraceChainSyncClientEvent)
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client.Jumping as Jumping
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Server (TraceChainSyncServerEvent)
+import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Trace
+                   (TraceLeiosFetchClientEvent, TraceLeiosFetchServerEvent)
+import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Type (LeiosFetch)
+import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Type (LeiosNotify)
 import           Ouroboros.Consensus.MiniProtocol.LocalTxSubmission.Server
                    (TraceLocalTxSubmissionServerEvent (..))
 import           Ouroboros.Consensus.MiniProtocol.ObjectDiffusion.PerasCert (PerasCertDiffusion,
@@ -67,9 +74,10 @@ import           Ouroboros.Consensus.Node.Tracers (TraceForgeEvent)
 import qualified Ouroboros.Consensus.Protocol.Ledger.HotKey as HotKey
 import           Ouroboros.Consensus.Protocol.Praos.AgentClient (KESAgentClientTrace)
 import qualified Ouroboros.Consensus.Storage.ChainDB as ChainDB
+import           Ouroboros.Consensus.Storage.LeiosDB.Trace (TraceLeiosDb)
 import           Ouroboros.Consensus.Tracing (ClientMetrics, ConsensusStartupException,
                    ReplayBlockStats)
-import           Ouroboros.Network.Block (Point (..), SlotNo, Tip)
+import           Ouroboros.Network.Block (Point (..), Serialised, SlotNo, Tip)
 import qualified Ouroboros.Network.BlockFetch.ClientState as BlockFetch
 import           Ouroboros.Network.BlockFetch.Decision.Trace (TraceDecisionEvent)
 import           Ouroboros.Network.ConnectionHandler (ConnectionHandlerTrace (..))
@@ -235,10 +243,27 @@ getAllNamespaces =
         perasVoteDiffusionNS = map (nsGetTuple . nsReplacePrefix ["Peras", "Vote", "Remote"])
                         (allNamespaces :: [Namespace (BlockFetch.TraceLabelPeer peer
                           (TraceSendRecv (PerasVoteDiffusion blk)))])
+        leiosNotifyNS = map (nsGetTuple . nsReplacePrefix ["LeiosNotify", "Remote"])
+                        (allNamespaces :: [Namespace (BlockFetch.TraceLabelPeer peer
+                          (TraceSendRecv (LeiosNotify LeiosPoint (Header blk) LeiosVote)))])
+        leiosFetchNS = map (nsGetTuple . nsReplacePrefix ["LeiosFetch", "Remote"])
+                        (allNamespaces :: [Namespace (BlockFetch.TraceLabelPeer peer
+                          (TraceSendRecv (LeiosFetch LeiosPoint (Serialised EndorserBlock) LeiosTx)))])
+        leiosFetchClientNS = map (nsGetTuple . nsReplacePrefix ["LeiosFetch", "Client"])
+                        (allNamespaces :: [Namespace (TraceLeiosFetchClientEvent remotePeer)])
+        leiosFetchServerNS = map (nsGetTuple . nsReplacePrefix ["LeiosFetch", "Server"])
+                        (allNamespaces :: [Namespace (BlockFetch.TraceLabelPeer
+                          remotePeer TraceLeiosFetchServerEvent)])
+        leiosDbNS = map (nsGetTuple . nsReplacePrefix ["LeiosDB"])
+                        (allNamespaces :: [Namespace TraceLeiosDb])
         perasCertInclusionNS = map (nsGetTuple . nsReplacePrefix ["Peras", "Cert", "Inclusion"])
                         (allNamespaces :: [Namespace (TracePerasCertInclusionEvent blk)])
         perasVoteForgingNS = map (nsGetTuple . nsReplacePrefix ["Peras", "Vote", "Forging"])
                         (allNamespaces :: [Namespace (TracePerasVoteForgingEvent blk)])
+        leiosVotingNS = map (nsGetTuple . nsReplacePrefix ["Leios", "Voting"])
+                        (allNamespaces :: [Namespace TraceLeiosVoting])
+        leiosVoteStateNS = map (nsGetTuple . nsReplacePrefix ["Leios", "VoteState"])
+                        (allNamespaces :: [Namespace TraceLeiosVoteState])
         localTxSubmissionServerNS = map (nsGetTuple . nsReplacePrefix
                                             ["TxSubmission", "LocalServer"])
                         (allNamespaces :: [Namespace
@@ -490,6 +515,14 @@ getAllNamespaces =
             <> perasVoteDiffusionNS
             <> perasCertInclusionNS
             <> perasVoteForgingNS
+-- Leios
+            <> leiosVotingNS
+            <> leiosVoteStateNS
+            <> leiosNotifyNS
+            <> leiosFetchNS
+            <> leiosFetchClientNS
+            <> leiosFetchServerNS
+            <> leiosDbNS
 -- NodeToClient
             <> keepAliveClientNS
             <> chainSyncNS

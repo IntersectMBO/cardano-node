@@ -211,17 +211,6 @@ let
                 --replace-fail 'foreign import ccall "wallet_encrypted_' \
                                'foreign import ccall "cardano_addresses_wallet_encrypted_'
             '';
-            # haskell.nix's overlays/windows.nix selects
-            # ./patches/crypton-x509-system (no .patch suffix) for
-            # crypton-x509-system >= 1.7, and that path does not exist, so
-            # evaluating the Windows cross build fails outright. Drop the
-            # broken entry and make the same edit here instead, the way
-            # cardano-cli's flake does: mingw-w64 names the import library
-            # lowercase, so extra-libraries has to say crypt32, not Crypt32.
-            packages.crypton-x509-system.patches = lib.mkForce [ ];
-            packages.crypton-x509-system.postPatch = ''
-              substituteInPlace crypton-x509-system.cabal --replace-fail 'Crypt32' 'crypt32'
-            '';
             #packages.plutus-core.components.library.preBuild = ''
             #  export ISERV_ARGS="-v +RTS -Dl"
             #  export PROXY_ARGS=-v
@@ -387,6 +376,7 @@ let
                   ${exportCliPath}
                   export CARDANO_TESTNET=${config.hsPkgs.cardano-testnet.components.exes.cardano-testnet}/bin/cardano-testnet${pkgs.stdenv.hostPlatform.extensions.executable}
                   export CARDANO_NODE_SRC=${filteredProjectBase}
+                  export TASTY_NUM_THREADS=1
                 '';
               # cardano-tracer-test-ext, will default to /tmp/testTracerExt, which means
               # if this test is run in parallel, things will just hang; or break.
@@ -472,6 +462,20 @@ project.appendOverlays (with haskellLib.projectOverlays; [
           packages.cardano-node.components.exes.cardano-node.enableProfiling = true;
           packages.tx-generator.components.exes.tx-generator.enableProfiling = true;
           packages.locli.components.exes.locli.enableProfiling = true;
+        }
+        {
+          # The profiled node has more code than an aarch64 branch can reach
+          # (128 MB), so ld.gold splits it into groups and adds branch stubs to
+          # each. Its default group size leaves only 16 KB for the stubs, which
+          # is no longer enough: "Stub is too far away, try a smaller value for
+          # '--stub-group-size'". Use 64 MB groups instead.
+          #
+          # This is set on the package because flags set on the component would
+          # replace the package's (`-fprof-auto` below) instead of adding to them.
+          packages.cardano-node.configureFlags =
+            lib.optional
+              (with final.pkgs.stdenv.hostPlatform; isAarch64 && isLinux)
+              "--ghc-option=-optl-Wl,--stub-group-size=67108864";
         }
         {
           packages = final.pkgs.lib.genAttrs

@@ -13,8 +13,8 @@ repository cardano-haskell-packages
 -- See CONTRIBUTING for information about these, including some Nix commands
 -- you need to run if you change them
 index-state:
-  , hackage.haskell.org 2026-11-06T11:11:15Z
-  , cardano-haskell-packages 2026-12-17T00:55:19Z
+  , hackage.haskell.org 2026-12-17T08:38:45Z
+  , cardano-haskell-packages 2026-12-17T13:28:39Z
 
 constraints:
   -- haskell.nix patch does not work for 1.6.8
@@ -24,6 +24,9 @@ constraints:
   -- https://github.com/channable/alfred-margaret/pull/76
   , any.alfred-margaret < 2.1.1.0 || > 2.1.1.0
   , any.grapesy >= 1.2.1
+  -- ghc-paths 0.1.0.13 switched to build-type: Hooks, which haskell.nix builds
+  -- as a plain Setup.hs that sees both GHC 9.6's Cabal 3.10 and Cabal 3.16.
+  , any.ghc-paths < 0.1.0.13
 
 -- acts has a finitary flag; disabling it avoids pulling in finitary entirely,
 -- which sidesteps the GHC type-checker plugin incompatibility with
@@ -48,9 +51,6 @@ packages:
   bench/trace-schemas/scripts/schema-gen
   trace-forward
 
--- Needed when cross compiling
-extra-packages: dmq-node
-
 program-options
   ghc-options: -Werror
 
@@ -59,7 +59,7 @@ test-show-details: direct
 -- Always write GHC env files, because they are needed for ghci.
 write-ghc-environment-files: always
 
-package cryptonite
+package crypton
   -- Using RDRAND instead of /dev/urandom as an entropy source for key
   -- generation is dubious. Set the flag so we use /dev/urandom by default.
   flags: -support_rdrand
@@ -126,21 +126,6 @@ if impl(ghc >= 9.14)
     -- time < 1.15
     , ekg-wai:time
     , serialise:time
-    -- io-classes: io-sim requires ^>=1.11 while cardano-node and
-    -- ouroboros-network cap at ^>=1.8 || ^>=1.9. On 9.14 every older io-sim is
-    -- excluded by base < 4.22, so the solver is forced to io-classes 1.11 and
-    -- all of these bounds have to give way together.
-    , blockio:io-classes
-    , cardano-diffusion:io-classes
-    , cardano-node:io-classes
-    , cardano-node-chairman:io-classes
-    , fs-api:io-classes
-    , fs-sim:io-classes
-    , kes-agent:io-classes
-    , lsm-tree:io-classes
-    , network-mux:io-classes
-    , ouroboros-consensus:io-classes
-    , ouroboros-network:io-classes
     -- Other
     , cborg-json:aeson
     , kes-agent:aeson
@@ -152,3 +137,74 @@ if impl(ghc >= 9.14)
 -- IMPORTANT
 -- Do NOT add more source-repository-package stanzas here unless they are strictly
 -- temporary! Please read the section in CONTRIBUTING about updating dependencies.
+
+-- Integration branch for cardano-node 11.3: pins upstream packages that are not
+-- released yet. Bump these between merges and remove them before merging to master.
+
+-- Points to cardano-api/release-node-11.3
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-api
+  tag: 78ce6b5748aec1ed52467394cde390332cb015a8
+  --sha256: sha256-pxh1aO1BeCopdpux1vEJWpbB3CEcGkWyrdD3eomT3/Q=
+  subdir:
+    cardano-api
+    cardano-rpc
+
+-- Points to cardano-cli/release-node-11.3
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-cli
+  tag: 6d58c44731e2cdbbb94b02ab81630ad44b8c9072
+  --sha256: sha256-PLgnikwe+7sOAHoEEI6IciiwWVxBtgr+C2MEJ3TXEdU=
+  subdir:
+    cardano-cli
+
+-- Points to ouroboros-consensus/main
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-consensus
+  tag: 1fdca2e016a8746f9e2b8d9bfd0c66fc4b066402
+  --sha256: sha256-3GCYpT7iOhGDybbJr5ErloJ5ek/yspPXoJNxoQbMvoU=
+
+-- Points to cardano-ledger/master
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-ledger
+  tag: 8261c3ff482d0c081d332144a2f8d90ddda480d1
+  --sha256: sha256-Mz1zJUvKqo7tN5RazK+FKE5g2IEYjWbDehfFeD0dXJg=
+  subdir:
+    libs/cardano-data
+    libs/cardano-ledger-api
+    libs/small-steps
+    libs/cardano-ledger-binary
+    libs/cardano-ledger-core
+    libs/cardano-protocol
+    libs/cardano-protocol-tpraos
+    eras/byron/chain/executable-spec
+    eras/byron/ledger/executable-spec
+    eras/byron/ledger/impl
+    eras/byron/crypto
+    eras/shelley/impl
+    eras/shelley/test-suite
+    eras/shelley-ma/test-suite
+    eras/mary/impl
+    eras/allegra/impl
+    eras/alonzo/impl
+    eras/alonzo/test-suite
+    eras/babbage/impl
+    eras/conway/impl
+    eras/dijkstra/impl
+
+-- cardano-keys/release-node-11.3, which builds against cardano-crypto-class 2.7.
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-keys
+  tag: 112953f2468104dbdaaf18b6e26725e96a703d35
+  --sha256: sha256-Hbss8IDa9PlE6gyH1R3WcHFtYAol39ZwkfGZHfC2nlo=
+  subdir: cardano-keys
+
+-- Until ekg-forward is revised for the ouroboros-network 3.0.0.0 release.
+allow-newer:
+    , ekg-forward:network-mux
+    , ekg-forward:ouroboros-network

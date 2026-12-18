@@ -74,12 +74,10 @@ in {
       journal + " | grep -qF 'own parser was not run'"
     )
 
-    # The check this test exists for. cardano-config emits this whenever
-    # migrate would still change the document, so a generated envelope that is
-    # not canonical says so here and nowhere else. The node runs either way,
-    # which is why it went unnoticed until a host was deployed.
+    # The node starts even if cardano-config has to upgrade an old version
+    # or canonicalise the current format. Reject both warnings.
     machine.fail(
-      journal + " | grep -qF 'not in the current canonical format'"
+      journal + " | grep -qF -e 'not in the current canonical format' -e 'It was migrated in memory'"
     )
 
     # A key cardano-config does not resolve is kept outside every section and

@@ -29,12 +29,12 @@
     };
 
     hackageNix = {
-      url = "github:input-output-hk/hackage.nix";
+      url = "github:ican-group/hackage.nix";
       flake = false;
     };
 
     haskellNix = {
-      url = "github:input-output-hk/haskell.nix";
+      url = "github:ican-group/haskell.nix";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.hackage.follows = "hackageNix";
     };
@@ -42,7 +42,7 @@
     incl.url = "github:divnix/incl";
 
     iohkNix = {
-      url = "github:input-output-hk/iohk-nix";
+      url = "github:input-output-hk/iohk-nix/jl/node-11.3";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -58,7 +58,7 @@
     # Bump the tag and then run: nix flake lock --update-input mithril.
     # Changing the tag alone only relocks mithril itself, leaving its
     # transitive pins on an old release.
-    mithril.url = "github:IntersectMBO/mithril?ref=refs/tags/2642.0";
+    mithril.url = "github:IntersectMBO/mithril?ref=refs/tags/2650.0";
   };
 
   outputs = {
@@ -85,7 +85,7 @@
     # on darwin which calls this binary to find certificates
       pkgs.writeScriptBin "security" ''exec /usr/bin/security "$@"'';
 
-    windowsCompilerNixName = "ghc9122";
+    windowsCompilerNixName = "ghc9124";
 
     supportedSystems = import ./nix/supported-systems.nix;
     defaultSystem = head supportedSystems;
@@ -133,7 +133,6 @@
         {
           # Add some executables from other relevant packages
           inherit (bech32.components.exes) bech32;
-          inherit (dmq-node.components.exes) dmq-node;
           inherit (ouroboros-consensus.components.exes) db-analyser db-synthesizer db-truncater snapshot-converter;
           inherit (kes-agent.components.exes) kes-agent kes-agent-control;
           # Add cardano-node, cardano-cli and tx-generator with their git revision stamp.
@@ -347,7 +346,6 @@
           "db-analyser"
           "db-synthesizer"
           "db-truncater"
-          "dmq-node"
           "kes-agent"
           "kes-agent-control"
           "snapshot-converter"
@@ -484,7 +482,12 @@
     flake = eachSystem supportedSystems (
       system: let
         inherit (haskellNix) config;
-        pkgs = import nixpkgs {
+        # Match haskell.nix's fallback for Intel Macs. Nixpkgs 26.11 dropped x86_64-darwin.
+        nixpkgsForSystem =
+          if system == "x86_64-darwin"
+          then haskellNix.inputs.nixpkgs-2605
+          else nixpkgs;
+        pkgs = import nixpkgsForSystem {
           inherit config system overlays;
         };
         inherit (mkFlakeAttrs pkgs) environments packages checks apps project ciJobs devShells;
@@ -573,7 +576,6 @@
           db-analyser
           db-synthesizer
           db-truncater
-          dmq-node
           locli
           snapshot-converter
           tx-generator

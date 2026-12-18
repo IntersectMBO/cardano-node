@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/IntersectMBO/cardano-config/v2/schemas/config.schema.json",
+  "$schema": "https://raw.githubusercontent.com/IntersectMBO/cardano-config/v4/schemas/config.schema.json",
   "Configuration": {
     "Consensus": {
       "ConsensusMode": "GenesisMode"
@@ -120,6 +120,6 @@
       }
     }
   },
-  "MinNodeVersion": "11.2.0",
-  "Version": 2
+  "MinNodeVersion": "11.3.0",
+  "Version": 4
 }

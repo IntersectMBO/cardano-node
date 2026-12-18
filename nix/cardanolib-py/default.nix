@@ -5,7 +5,7 @@
 
 python3Packages.buildPythonPackage {
   version = "1.0.0";
-  pname = "cardano-lib-py";
+  pname = "cardanolib-py";
   src = ./.;
   propagatedBuildInputs = [
     cardano-cli

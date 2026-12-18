@@ -84,7 +84,19 @@ with pkgs.lib;
   nativeBuildInputs =
      (with pkgs; [
        cairo
-       duckdb
+       # Backport NixOS/nixpkgs#579992 until both nixpkgs pins include it.
+       # DuckDB's test reporter can pad each line to an uninitialised terminal
+       # width when stdin is redirected, exceeding Hydra's log limit.
+       (duckdb.overrideAttrs (old: optionalAttrs (elem old.version [ "1.5.2" "1.5.5" ]) {
+         patches = (old.patches or []) ++ [
+           (fetchpatch2 {
+             url = "https://github.com/duckdb/duckdb/commit/95e44bf80b7306eac421a16b87507bdec5aa3321.patch?full_index=1";
+             hash = "sha256-aDGSpXsvOTz8ywsboSeeDDeKtEUOlt+CPsiJq6jrY70=";
+           })
+         ];
+         # Restore the unit-test output suppressed by nixpkgs on x86_64.
+         installCheckPhase = replaceString " >/dev/null" "" old.installCheckPhase;
+       }))
        dyff
        git
        graphviz

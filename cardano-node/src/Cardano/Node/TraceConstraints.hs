@@ -17,14 +17,14 @@ import           Ouroboros.Consensus.Block (BlockProtocol, CannotForge, ForgeSta
 import           Ouroboros.Consensus.HeaderValidation (OtherHeaderEnvelopeError)
 import           Ouroboros.Consensus.Ledger.Abstract (LedgerError)
 import           Ouroboros.Consensus.Ledger.Inspect (LedgerEvent, LedgerUpdate, LedgerWarning)
-import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, HasTxId, HasTxs (..))
+import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, HasTxId)
 import           Ouroboros.Consensus.Node.Run (RunNode, SerialiseNodeToNodeConstraints)
 import           Ouroboros.Consensus.Peras.SelectView
 import           Ouroboros.Consensus.Protocol.Abstract (ReasonForSwitch, SelectView,
                    SelectViewReasonForSwitch, TiebreakerView, ValidationErr)
 import           Ouroboros.Consensus.Shelley.Ledger.Mempool (GenTx)
 import           Ouroboros.Consensus.Tracing (ConvertTxId, GetKESInfo (..), HasIssuer,
-                   HasKESInfo (..))
+                   HasKESInfo (..), HasLeiosAnnouncement)
 import           Ouroboros.Network.Block (Serialised)
 
 import           Data.Aeson
@@ -35,7 +35,6 @@ import           Data.Set
 type TraceConstraints blk =
     ( ConvertTxId blk
     , HasKESMetricsData blk
-    , HasTxs blk
     , HasTxId (GenTx blk)
     , LedgerQueries blk
     , HasKESMetricsData blk
@@ -43,6 +42,7 @@ type TraceConstraints blk =
     , GetKESInfo blk
     , RunNode blk
     , HasIssuer blk
+    , HasLeiosAnnouncement blk
 
     , ToJSON (HeaderHash blk)
 

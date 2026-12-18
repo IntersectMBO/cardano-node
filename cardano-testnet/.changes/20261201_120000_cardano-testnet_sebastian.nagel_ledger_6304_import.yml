@@ -1,0 +1,4 @@
+pr: 6805
+kind:
+  - maintenance
+description: Build against ouroboros-network 3.0.0.0 and cardano-diffusion 2.0.0.0, and drop an import that the unreleased cardano-ledger leaves unused.
