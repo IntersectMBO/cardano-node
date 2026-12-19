@@ -4,6 +4,12 @@
 
 * Standard handles now always use UTF-8 (on Windows also the console code page),
   independent of the system code page or locale.
+* Alarm subsystem: HTTP ingress with producer/reader token auth, idempotency, and
+  a history API. Consumers for log and PagerDuty. Timeseries alarm rules with
+  SRE-style query expressions; configurable query timeout via
+  `alcTimeseriesQueryTimeoutSecs` (default 10s). Local CBOR replay via
+  `TIMESERIES_PRELOAD`, shifting timestamps so the latest sample lands at "now".
+  Operator HOWTO at `docs/alarm-system-howto.md`.
 
 ## 0.5.0 (June 2026)
 * Timeseries query endpoint: `POST /timeseries/query` now expects an
