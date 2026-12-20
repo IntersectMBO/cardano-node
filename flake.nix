@@ -351,6 +351,7 @@
           "kes-agent"
           "kes-agent-control"
           "snapshot-converter"
+          "tx-firehose"
           "tx-generator"
         ];
 
