@@ -140,3 +140,31 @@ if impl(ghc >= 9.14)
 -- IMPORTANT
 -- Do NOT add more source-repository-package stanzas here unless they are strictly
 -- temporary! Please read the section in CONTRIBUTING about updating dependencies.
+
+-- ouroboros-consensus leios-main: 6.0.0.0 with adaptive endorsements, the fetch
+-- policy and the egress scheduler's fresh bytes
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-consensus
+  tag: f28dae1aeaebfe08b112039505cf9e5ea772ad3d
+  --sha256: sha256-0t4EuFTy6OG2PAyU3P94uC65eU2BDmTLhr5AMFjcIOQ=
+
+-- cardano-config leios-main: 4.0.0.1 with EgressBudgetMbps and
+-- AdaptiveEndorsements
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-config
+  tag: 8279137768f9efa11fdbd2b0971a0c2db6b4226f
+  --sha256: sha256-pXqT7P0JneYzhcq4Pr2sSxOK+Bh5DTgrz7PruIMGzpE=
+
+-- ouroboros-network leios-main: 3.0.0.0 with the egress scheduler and the
+-- progress driver of the Leios fetch policy
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-network
+  tag: b658ab887dc2f852b71521b53a3aa92d2c8ff3b6
+  --sha256: sha256-oS+YTgjdO9mSPzIuhCJHSEA4NT1FvkmS82cbUlG9lA4=
+  subdir:
+    ouroboros-network
+    cardano-diffusion
+    network-mux
