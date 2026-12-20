@@ -87,7 +87,7 @@ library
   -- IOG dependencies
   --------------------------
   build-depends:
-    , cardano-api             ^>=11.13
+    , cardano-api             ^>=11.14
     , plutus-ledger-api       ^>=1.73
     , plutus-tx               ^>=1.73
     , plutus-tx-plugin        ^>=1.73

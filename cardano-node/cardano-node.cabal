@@ -126,7 +126,7 @@ library
                       , async
                       , base16-bytestring
                       , bytestring
-                      , cardano-api ^>= 11.13
+                      , cardano-api ^>= 11.14
                       , cardano-base ^>=0.1
                       , cardano-config ^>= 4.0
                       , cardano-crypto-class ^>=2.7
@@ -165,7 +165,7 @@ library
                       , network-mux >= 1.1
                       , nothunks
                       , optparse-applicative
-                      , ouroboros-consensus:{ouroboros-consensus, lsm, cardano, diffusion, protocol, tracing} ^>= 5.5
+                      , ouroboros-consensus:{ouroboros-consensus, lsm, cardano, diffusion, protocol, tracing} ^>= 6.0
                       , ouroboros-network:{api, ouroboros-network, orphan-instances, framework, protocols, tracing} ^>= 3.0
                       , cardano-diffusion:{api, cardano-diffusion, tracing, orphan-instances} ^>=2.0
                       , prettyprinter
