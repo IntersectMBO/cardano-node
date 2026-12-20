@@ -77,6 +77,20 @@
 
     # Cardano-node tests
     machine.succeed("systemctl status cardano-node-${env}.service")
+
+    # Startup can succeed even when the node migrates the bundled config or ignores keys.
+    report = machine.succeed(
+      "journalctl -u cardano-node-${env}.service --no-pager -o cat --grep='cardano-config:'"
+    )
+    if "own parser was not run" not in report:
+        raise Exception("${env}: expected an enveloped config\n" + report)
+    if any(warning in report for warning in (
+        "not in the current canonical format",
+        "It was migrated in memory",
+        "unrecognised configuration key(s)",
+    )):
+        raise Exception("${env}: bundled config needs updating\n" + report)
+
     # Pipefail keeps a cli failure from being masked by jq, and selecting
     # .sample fails the assertion on empty output or a changed json shape.
     out = machine.succeed(

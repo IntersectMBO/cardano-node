@@ -1,5 +1,99 @@
 # Changelog for cardano-node
 
+## 11.3.0 -- 2026-12-20
+
+### Changes
+
+- Ledger state snapshots use a new on-disk format, and the node cannot read
+  snapshots written by earlier versions. On the first start after upgrading, it
+  discards them and replays the chain from genesis, which takes a long time on
+  mainnet.
+- The bundled mainnet, preprod and preview configurations use `cardano-config`
+  format 4 and require node 11.3.0 or later. If you roll back to 11.2, restore
+  the configuration shipped with that release.
+- New configuration keys `TxSubmissionMaxUnacknowledgedTxIds` and
+  `TxSubmissionMaxTxIdsToRequest` (default 10 each) set the tx-submission
+  window and the most txids the node requests from a peer at a time. They apply
+  with `TxSubmissionLogicV2` on connections that negotiate `NodeToNodeV_16` or
+  later, and are ignored with `TxSubmissionLogicV1`.
+- Requires `cardano-config` 4.0, which reads format version 4 of the
+  configuration. There the two tx-submission keys above sit inside the V2
+  logic, `Network.TxSubmissionLogic: { "V2": { "MaxUnacknowledgedTxIds": …,
+  "MaxTxIdsToRequest": … } }`, and cardano-config's migration moves the flat
+  keys there. The node hands the logic to consensus as cardano-config's
+  `TxSubmissionLogic` (`rnTxSubmissionLogic`).
+- Inbound tx-submission V2 polls its peers for txids in a fast and a slow tier,
+  and no longer stalls under load.
+- New configuration entry `Consensus.PreparedForging` (flat: `PreparedForging`),
+  on by default: the node starts preparing a block one slot before a slot it
+  leads.
+- New local state query `GetStakePoolState`, on the experimental
+  `NodeToClientV_24`.
+- A block producer using kes-agent (`--shelley-kes-agent-socket`) now stops
+  cleanly on SIGINT or SIGTERM, and reconnects within about 10 seconds when
+  kes-agent restarts or the connection drops.
+- The node advertises block-header protocol version 11.7. Likely the last
+  release to bump this as a minor protocol version: from 12.0, block headers
+  carry a software tag instead.
+- When generating an enveloped configuration, the NixOS service now warns if a
+  section overrides a flat setting. The section replaces the entire value,
+  including objects such as `LedgerDB` and `TraceOptions`. For example, set
+  `extraNodeConfig.LedgerDB.QueryBatchSize` to change the batch size while
+  preserving the service's backend and snapshot settings.
+- With `withUtxoHdLsmt` enabled, NixOS evaluation now fails if an override
+  removes the LSM backend from a generated envelope or changes a configured
+  `lsmDatabasePath` or `lsmExportPath`. This prevents a silent switch to
+  in-memory storage.
+- The NixOS service now passes `--byron-signing-key` and
+  `--byron-delegation-certificate` when Byron credentials are configured. These
+  flags work with both legacy and enveloped configurations.
+
+### Dijkstra and Leios
+
+- The Dijkstra era is feature complete, including nested transactions and
+  Leios: blocks announce endorser blocks, a BLS committee votes on them, and
+  later blocks certify them. See the cardano-ledger and ouroboros-consensus
+  changelogs for details.
+- The node now votes with the BLS signing key given by
+  `--shelley-bls-key FILEPATH` (or the NixOS service's `blsKey`): a single text
+  envelope, or a JSON array of them to vote with every key that holds a
+  committee seat. Earlier versions accepted the option but ignored it. The node
+  reloads the key on SIGHUP.
+- New configuration entry `Leios.AnnouncementAgeLimits` (flat:
+  `LeiosAnnouncementAgeLimits`) with two ages in seconds: `Send`, past which the
+  node no longer relays an endorser block announcement, and `Receive`, past
+  which it disconnects an upstream peer that relays one. They default to 300 and
+  600 seconds.
+- New local state query `GetLeiosCommittee`, on the experimental
+  `NodeToClientV_24`. `cardano-cli` 11.9 adds `query leios-committee`.
+
+### Miscellaneous
+
+- New configuration entry `Peras.PerasEnabled` (flat: `PerasEnabled`), off by
+  default, which enables the experimental Peras features.
+- Adds `NodeToNodeV_17` to the experimental protocols. Peras support moved
+  there from `NodeToNodeV_16`.
+- Requires a patched GHC to avoid overwhelming the TimerManager. See
+  [this GHC issue](https://gitlab.haskell.org/ghc/ghc/-/issues/9809),
+  [merge request](https://gitlab.haskell.org/ghc/ghc/-/merge_requests/16863)
+  and [haskell.nix PR](https://github.com/ican-group/haskell.nix/pull/2609).
+  The GHC versions used by the nix build are patched
+  [here](https://github.com/ican-group/haskell.nix/blob/dce9fb235b635754403e624fe1cbadc57200f3b2/overlays/bootstrap.nix#L444-L458).
+- Update bounds: cardano-api-11.14, cardano-config-4.0, cardano-crypto-class-2.7,
+  cardano-protocol-0.3, cardano-rpc-11.6, ouroboros-consensus-6.0,
+  ouroboros-network-3.0, cardano-diffusion-2.0
+
+See the component changelogs for details: cardano-ledger
+[Conway 1.25](https://github.com/IntersectMBO/cardano-ledger/blob/cardano-ledger-conway-1.25.0.0/eras/conway/impl/CHANGELOG.md)
+and [Dijkstra 0.6](https://github.com/IntersectMBO/cardano-ledger/blob/cardano-ledger-dijkstra-0.6.0.0/eras/dijkstra/impl/CHANGELOG.md),
+[ouroboros-consensus 6.0](https://github.com/IntersectMBO/ouroboros-consensus/blob/release-ouroboros-consensus-6.0.0.0/CHANGELOG.md),
+[ouroboros-network 3.0](https://github.com/IntersectMBO/ouroboros-network/blob/ouroboros-network-3.0.0.0/ouroboros-network/CHANGELOG.md),
+[cardano-diffusion 2.0](https://github.com/IntersectMBO/ouroboros-network/blob/cardano-diffusion-2.0.0.0/cardano-diffusion/CHANGELOG.md),
+[cardano-api 11.14](https://github.com/IntersectMBO/cardano-api/blob/cardano-api-11.14.0.0/cardano-api/CHANGELOG.md),
+[cardano-cli 11.9](https://github.com/IntersectMBO/cardano-cli/blob/cardano-cli-11.9.0.0/cardano-cli/CHANGELOG.md),
+[cardano-config 4.0](https://github.com/IntersectMBO/cardano-config/blob/cardano-config-4.0.0.1/CHANGELOG.md)
+and [plutus 1.73](https://github.com/IntersectMBO/plutus/blob/1.73.0.0/CHANGELOG.md).
+
 ## 11.2.4 -- 2026-12-08
 
 - Update bounds: ouroboros-network-2.1, ouroboros-consensus-5.5,

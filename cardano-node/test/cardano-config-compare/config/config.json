@@ -13,7 +13,7 @@
   "ConwayGenesisFile": "conway-genesis.json",
   "ConwayGenesisHash": "e4cbda3b0a0db8ea984330d0951d280ca490540c97cc6407ecd1011b174d983d",
   "DijkstraGenesisFile": "dijkstra-genesis.json",
-  "DijkstraGenesisHash": "d939e640f5aece1b33b15345b7ae095aa2d8f93f703292e8ec1564c6b02d5f30",
+  "DijkstraGenesisHash": "2c99d8535c804af4200560438506128beaf011eb35277ec96f1febdbc1e1f942",
   "EnableP2P": false,
   "LastKnownBlockVersion-Alt": 0,
   "LastKnownBlockVersion-Major": 3,
@@ -37,6 +37,9 @@
   "TestMaryHardForkAtEpoch": 0,
   "TestShelleyHardForkAtEpoch": 0,
   "TimeWaitTimeout": 60,
+  "TxSubmissionLogicVersion": "TxSubmissionLogicV2",
+  "TxSubmissionMaxTxIdsToRequest": 20,
+  "TxSubmissionMaxUnacknowledgedTxIds": 30,
   "TraceOptions": {
     "": {
       "backends": [

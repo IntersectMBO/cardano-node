@@ -18,7 +18,7 @@ module Cardano.Node.Configuration.CardanoConfigCompare
 
 import           Cardano.Node.Configuration.LedgerDB (LedgerDbConfiguration (..),
                    LedgerDbSelectorFlag (..))
-import           Cardano.Node.Configuration.POM (NodeConfiguration (..))
+import           Cardano.Node.Configuration.POM (NodeConfiguration (..), ncTxSubmissionLogic)
 import           Cardano.Node.Types (NodeByronProtocolConfiguration (..),
                    NodeProtocolConfiguration (..))
 import           Ouroboros.Consensus.Mempool (MempoolCapacityBytesOverride (..))
@@ -88,6 +88,8 @@ compareConfigurations pom adapted =
       , cmp "MempoolTimeoutSoft" ncMempoolTimeoutSoft
       , cmp "MempoolTimeoutHard" ncMempoolTimeoutHard
       , cmp "MempoolTimeoutCapacity" ncMempoolTimeoutCapacity
+      , cmp "PreparedForging" ncPreparedForging
+      , cmp "LeiosAnnouncementAgeLimits" ncLeiosAnnouncementAgeLimits
       , cmp "AcceptedConnectionsLimit" ncAcceptedConnectionsLimit
       , cmp "DeadlineTargetOfRootPeers" ncDeadlineTargetOfRootPeers
       , cmp "DeadlineTargetOfKnownPeers" ncDeadlineTargetOfKnownPeers
@@ -109,7 +111,10 @@ compareConfigurations pom adapted =
       , cmp "GenesisConfig" ncGenesisConfig
       , cmp "ResponderCoreAffinityPolicy" ncResponderCoreAffinityPolicy
       , cmp "RpcConfig" ncRpcConfig
-      , cmp "TxSubmissionLogicVersion" ncTxSubmissionLogicVersion
+      , -- The logic as consensus takes it, not its two parts: under V1 the
+        -- node's own parser keeps a window and request size the configuration
+        -- states, which cardano-config drops, and neither reaches the node.
+        cmp "TxSubmissionLogic" ncTxSubmissionLogic
       , cmp "TxSubmissionInitDelay" ncTxSubmissionInitDelay
       ]
   where

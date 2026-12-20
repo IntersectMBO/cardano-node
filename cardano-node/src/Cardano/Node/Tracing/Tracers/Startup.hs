@@ -550,12 +550,14 @@ instance MetaTrace  (StartupTrace blk) where
 nodeToClientVersionToInt :: NodeToClientVersion -> Int
 nodeToClientVersionToInt = \case
   NodeToClientV_23 -> 23
+  NodeToClientV_24 -> 24
 
 nodeToNodeVersionToInt :: NodeToNodeVersion -> Int
 nodeToNodeVersionToInt = \case
   NodeToNodeV_14 -> 14
   NodeToNodeV_15 -> 15
   NodeToNodeV_16 -> 16
+  NodeToNodeV_17 -> 17
 
 -- | Pretty print 'StartupInfoTrace'
 --

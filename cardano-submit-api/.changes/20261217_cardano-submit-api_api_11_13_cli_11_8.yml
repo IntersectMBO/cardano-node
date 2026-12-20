@@ -1,5 +1,0 @@
-pr: 6683
-kind:
-  - maintenance
-description: |
-  Require cardano-api 11.13 and cardano-cli 11.8.

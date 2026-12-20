@@ -1,7 +1,7 @@
 cabal-version: 3.0
 
 name:                   cardano-testnet
-version:                11.4.0
+version:                11.5.0
 synopsis:               The cardano full node
 description:            The cardano full node.
 copyright:              2021-2023 Input Output Global Inc (IOG), 2023-2026 Intersect.
@@ -41,9 +41,9 @@ library
                       , annotated-exception
                       , ansi-terminal
                       , bytestring
-                      , cardano-api ^>= 11.13
-                      , cardano-config ^>= 2.2.3
-                      , cardano-cli:{cardano-cli, cardano-cli-test-lib} ^>= 11.8
+                      , cardano-api ^>= 11.14
+                      , cardano-config ^>= 4.0
+                      , cardano-cli:{cardano-cli, cardano-cli-test-lib} ^>= 11.9
                       , cardano-git-rev ^>= 0.2.2
                       , cardano-ledger-alonzo
                       , cardano-ledger-binary
@@ -56,7 +56,7 @@ library
                       , cardano-ledger-dijkstra
                       , cardano-ledger-shelley
                       , cardano-node
-                      , cardano-diffusion:ping ^>= 1.4
+                      , cardano-diffusion:ping ^>= 2.0
                       , cardano-prelude
                       , cardano-tracer
                       , cardano-rpc
@@ -82,8 +82,8 @@ library
                       , network
                       , optparse-applicative-fork
                       , parsec
-                      , ouroboros-network:{api, framework, ouroboros-network, protocols} ^>= 2.1
-                      , cardano-diffusion:{api, cardano-diffusion} ^>= 1.4
+                      , ouroboros-network:{api, framework, ouroboros-network, protocols} ^>= 3.0
+                      , cardano-diffusion:{api, cardano-diffusion} ^>= 2.0
                       , prettyprinter
                       , process
                       , resourcet
@@ -157,7 +157,7 @@ executable cardano-testnet
 
   main-is:              cardano-testnet.hs
 
-  build-depends:        cardano-crypto-class ^>=2.6
+  build-depends:        cardano-crypto-class ^>=2.7
                       , cardano-cli
                       , cardano-testnet
                       , optparse-applicative-fork

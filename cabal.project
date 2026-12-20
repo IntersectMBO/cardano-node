@@ -13,17 +13,18 @@ repository cardano-haskell-packages
 -- See CONTRIBUTING for information about these, including some Nix commands
 -- you need to run if you change them
 index-state:
-  , hackage.haskell.org 2026-11-06T11:11:15Z
-  , cardano-haskell-packages 2026-12-17T00:55:19Z
+  , hackage.haskell.org 2026-12-17T08:38:45Z
+  , cardano-haskell-packages 2026-12-20T09:17:54Z
 
 constraints:
-  -- haskell.nix patch does not work for 1.6.8
-  , any.crypton-x509-system < 1.6.8 || >= 1.7
   -- haskell.nix tries to use 0.7.1.5 for some reason
   , any.proto-lens >= 0.7.1.7
   -- https://github.com/channable/alfred-margaret/pull/76
   , any.alfred-margaret < 2.1.1.0 || > 2.1.1.0
   , any.grapesy >= 1.2.1
+  -- ghc-paths 0.1.0.13 switched to build-type: Hooks, which haskell.nix builds
+  -- as a plain Setup.hs that sees both GHC 9.6's Cabal 3.10 and Cabal 3.16.
+  , any.ghc-paths < 0.1.0.13
 
 -- acts has a finitary flag; disabling it avoids pulling in finitary entirely,
 -- which sidesteps the GHC type-checker plugin incompatibility with
@@ -59,7 +60,7 @@ test-show-details: direct
 -- Always write GHC env files, because they are needed for ghci.
 write-ghc-environment-files: always
 
-package cryptonite
+package crypton
   -- Using RDRAND instead of /dev/urandom as an entropy source for key
   -- generation is dubious. Set the flag so we use /dev/urandom by default.
   flags: -support_rdrand
@@ -126,21 +127,6 @@ if impl(ghc >= 9.14)
     -- time < 1.15
     , ekg-wai:time
     , serialise:time
-    -- io-classes: io-sim requires ^>=1.11 while cardano-node and
-    -- ouroboros-network cap at ^>=1.8 || ^>=1.9. On 9.14 every older io-sim is
-    -- excluded by base < 4.22, so the solver is forced to io-classes 1.11 and
-    -- all of these bounds have to give way together.
-    , blockio:io-classes
-    , cardano-diffusion:io-classes
-    , cardano-node:io-classes
-    , cardano-node-chairman:io-classes
-    , fs-api:io-classes
-    , fs-sim:io-classes
-    , kes-agent:io-classes
-    , lsm-tree:io-classes
-    , network-mux:io-classes
-    , ouroboros-consensus:io-classes
-    , ouroboros-network:io-classes
     -- Other
     , cborg-json:aeson
     , kes-agent:aeson

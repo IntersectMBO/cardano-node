@@ -59,12 +59,19 @@ import           Ouroboros.Consensus.Cardano.Block
 import           Ouroboros.Consensus.Genesis.Governor (TraceGDDEvent (..))
 import           Ouroboros.Consensus.Ledger.Query (Query)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, GenTxId)
+import           Ouroboros.Consensus.Leios.Types (EndorserBlock, LeiosPoint, LeiosTx, LeiosVote)
+import           Ouroboros.Consensus.Leios.VoteState (TraceLeiosVoteState)
+import           Ouroboros.Consensus.Leios.Voting (TraceLeiosVoting)
 import           Ouroboros.Consensus.Mempool (TraceEventMempool (..))
 import           Ouroboros.Consensus.MiniProtocol.BlockFetch.Server
                    (TraceBlockFetchServerEvent (..))
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client (TraceChainSyncClientEvent)
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client.Jumping as Jumping
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Server (TraceChainSyncServerEvent)
+import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Trace
+                   (TraceLeiosFetchClientEvent, TraceLeiosFetchServerEvent)
+import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Type (LeiosFetch)
+import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Type (LeiosNotify)
 import           Ouroboros.Consensus.MiniProtocol.LocalTxSubmission.Server
                    (TraceLocalTxSubmissionServerEvent (..))
 import           Ouroboros.Consensus.MiniProtocol.ObjectDiffusion.PerasCert (PerasCertDiffusion,
@@ -78,6 +85,7 @@ import qualified Ouroboros.Consensus.Node.Tracers as Consensus
 import qualified Ouroboros.Consensus.Protocol.Ledger.HotKey as HotKey
 import           Ouroboros.Consensus.Protocol.Praos.AgentClient (KESAgentClientTrace)
 import qualified Ouroboros.Consensus.Storage.ChainDB as ChainDB
+import           Ouroboros.Consensus.Storage.LeiosDB.Trace (TraceLeiosDb)
 import           Ouroboros.Consensus.Tracing
 import           Ouroboros.Network.Block (Point (..), Serialised, SlotNo, Tip)
 import qualified Ouroboros.Network.BlockFetch.ClientState as BlockFetch
@@ -524,6 +532,43 @@ docTracersFirstPhase condConfigFileName = do
       Logging.Trace IO (BlockFetch.TraceLabelPeer peer
         (TraceSendRecv (PerasVoteDiffusion blk))))
 
+    leiosNotifyTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["LeiosNotify", "Remote"]
+    configureTracers configReflection trConfig [leiosNotifyTr]
+    leiosNotifyTrDoc <- documentTracer (leiosNotifyTr ::
+      Logging.Trace IO (BlockFetch.TraceLabelPeer peer
+        (TraceSendRecv (LeiosNotify LeiosPoint (Header blk) LeiosVote))))
+
+    leiosFetchTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["LeiosFetch", "Remote"]
+    configureTracers configReflection trConfig [leiosFetchTr]
+    leiosFetchTrDoc <- documentTracer (leiosFetchTr ::
+      Logging.Trace IO (BlockFetch.TraceLabelPeer peer
+        (TraceSendRecv (LeiosFetch LeiosPoint (Serialised EndorserBlock) LeiosTx))))
+
+    leiosFetchClientTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["LeiosFetch", "Client"]
+    configureTracers configReflection trConfig [leiosFetchClientTr]
+    leiosFetchClientTrDoc <- documentTracer (leiosFetchClientTr ::
+      Logging.Trace IO (TraceLeiosFetchClientEvent remotePeer))
+
+    leiosFetchServerTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["LeiosFetch", "Server"]
+    configureTracers configReflection trConfig [leiosFetchServerTr]
+    leiosFetchServerTrDoc <- documentTracer (leiosFetchServerTr ::
+      Logging.Trace IO (BlockFetch.TraceLabelPeer remotePeer TraceLeiosFetchServerEvent))
+
+    leiosDbTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["LeiosDB"]
+    configureTracers configReflection trConfig [leiosDbTr]
+    leiosDbTrDoc <- documentTracer (leiosDbTr ::
+      Logging.Trace IO TraceLeiosDb)
+
     perasCertInclusionTr <- mkCardanoTracer
                 trBase trForward mbTrEKG
                 ["Peras", "Cert", "Inclusion"]
@@ -537,6 +582,20 @@ docTracersFirstPhase condConfigFileName = do
     configureTracers configReflection trConfig [perasVoteForgingTr]
     perasVoteForgingTrDoc <- documentTracer (perasVoteForgingTr ::
       Logging.Trace IO (TracePerasVoteForgingEvent blk))
+
+    leiosVotingTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Leios", "Voting"]
+    configureTracers configReflection trConfig [leiosVotingTr]
+    leiosVotingTrDoc <- documentTracer (leiosVotingTr ::
+      Logging.Trace IO TraceLeiosVoting)
+
+    leiosVoteStateTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Leios", "VoteState"]
+    configureTracers configReflection trConfig [leiosVoteStateTr]
+    leiosVoteStateTrDoc <- documentTracer (leiosVoteStateTr ::
+      Logging.Trace IO TraceLeiosVoteState)
 
 -- Node to client
 
@@ -869,6 +928,14 @@ docTracersFirstPhase condConfigFileName = do
             <> perasVoteDiffusionTrDoc
             <> perasCertInclusionTrDoc
             <> perasVoteForgingTrDoc
+-- Leios
+            <> leiosVotingTrDoc
+            <> leiosVoteStateTrDoc
+            <> leiosNotifyTrDoc
+            <> leiosFetchTrDoc
+            <> leiosFetchClientTrDoc
+            <> leiosFetchServerTrDoc
+            <> leiosDbTrDoc
 -- NodeToClient
             <> keepAliveClientTrDoc
             <> chainSyncTrDoc

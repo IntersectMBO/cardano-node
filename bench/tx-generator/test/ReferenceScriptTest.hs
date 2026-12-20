@@ -48,6 +48,7 @@ import           Cardano.Ledger.BaseTypes.NonZero (unNonZero)
 import           Cardano.Ledger.Conway.PParams (ppMinFeeRefScriptCostPerByteL)
 import           Cardano.Ledger.Credential qualified as LC
 import           Cardano.Ledger.Dijkstra.PParams (ppRefScriptCostMultiplierL, ppRefScriptCostStrideL)
+import           Cardano.Ledger.Shelley.API.Mempool (ApplyTx)
 import           Cardano.Ledger.State (EraUTxO (ScriptsNeeded, getMinFeeTxUtxo))
 import           Cardano.Slotting.EpochInfo (EpochInfo, fixedEpochInfo)
 import           Cardano.Slotting.Slot (EpochSize (..))
@@ -155,6 +156,7 @@ outputScriptHash out = case out ^. LA.addrTxOutL of
 -- | Spending an output locked by a script variant, with the variant in the
 -- transaction or by reference, checked against the ledger.
 spendingTests :: forall era. Exp.EraCommonConstraints era
+  => ApplyTx (Exp.LedgerEra era)
   => String -> FilePath -> (ProtocolParameters -> ProtocolParameters) -> TestTree
 spendingTests eraName pparamsFile adjust = testGroup eraName
   [ testCase "by reference: a reference input, no script in the witnesses, and the ledger charges for it, as estimated" $ do
@@ -276,6 +278,7 @@ withRefScriptTiers pparams = pparams
 scriptsSucceed :: forall era. ()
   => AlonzoEraUTxO era
   => LA.AlonzoEraTx era
+  => ApplyTx era
   => EraPlutusContext era
   => L.Inject (AlonzoContextError era) (ContextError era)
   => ScriptsNeeded era ~ AlonzoScriptsNeeded era

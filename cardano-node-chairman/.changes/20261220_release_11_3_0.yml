@@ -1,0 +1,7 @@
+pr: 6805
+kind:
+  - release
+description: |
+  Release 11.3.0, cut alongside cardano-node 11.3.0.
+
+  Picks up cardano-node 11.3, cardano-cli 11.9 and cardano-config 4.0.
