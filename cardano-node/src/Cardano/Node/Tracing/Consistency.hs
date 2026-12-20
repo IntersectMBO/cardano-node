@@ -57,8 +57,8 @@ import           Ouroboros.Consensus.MiniProtocol.BlockFetch.Server
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client (TraceChainSyncClientEvent)
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client.Jumping as Jumping
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Server (TraceChainSyncServerEvent)
-import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Trace
-                   (TraceLeiosFetchClientEvent, TraceLeiosFetchServerEvent)
+import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Trace (TraceLeiosFetchClientEvent,
+                   TraceLeiosFetchDetailEvent, TraceLeiosFetchServerEvent)
 import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Type (LeiosFetch)
 import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Type (LeiosNotify)
 import           Ouroboros.Consensus.MiniProtocol.LocalTxSubmission.Server
@@ -253,6 +253,8 @@ getAllNamespaces =
                           (TraceSendRecv (LeiosFetch LeiosPoint (Serialised EndorserBlock) LeiosTx)))])
         leiosFetchClientNS = map (nsGetTuple . nsReplacePrefix ["LeiosFetch", "Client"])
                         (allNamespaces :: [Namespace (TraceLeiosFetchClientEvent remotePeer)])
+        leiosFetchDetailNS = map (nsGetTuple . nsReplacePrefix ["LeiosFetch", "Detail"])
+                        (allNamespaces :: [Namespace (TraceLeiosFetchDetailEvent remotePeer)])
         leiosFetchServerNS = map (nsGetTuple . nsReplacePrefix ["LeiosFetch", "Server"])
                         (allNamespaces :: [Namespace (BlockFetch.TraceLabelPeer
                           remotePeer TraceLeiosFetchServerEvent)])
@@ -527,6 +529,7 @@ getAllNamespaces =
             <> leiosNotifyNS
             <> leiosFetchNS
             <> leiosFetchClientNS
+            <> leiosFetchDetailNS
             <> leiosFetchServerNS
             <> leiosDbNS
 -- NodeToClient

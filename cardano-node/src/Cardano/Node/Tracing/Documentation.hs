@@ -68,8 +68,8 @@ import           Ouroboros.Consensus.MiniProtocol.BlockFetch.Server
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client (TraceChainSyncClientEvent)
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Client.Jumping as Jumping
 import           Ouroboros.Consensus.MiniProtocol.ChainSync.Server (TraceChainSyncServerEvent)
-import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Trace
-                   (TraceLeiosFetchClientEvent, TraceLeiosFetchServerEvent)
+import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Trace (TraceLeiosFetchClientEvent,
+                   TraceLeiosFetchDetailEvent, TraceLeiosFetchServerEvent)
 import           Ouroboros.Consensus.MiniProtocol.LeiosFetch.Type (LeiosFetch)
 import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Type (LeiosNotify)
 import           Ouroboros.Consensus.MiniProtocol.LocalTxSubmission.Server
@@ -557,6 +557,13 @@ docTracersFirstPhase condConfigFileName = do
     leiosFetchClientTrDoc <- documentTracer (leiosFetchClientTr ::
       Logging.Trace IO (TraceLeiosFetchClientEvent remotePeer))
 
+    leiosFetchDetailTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["LeiosFetch", "Detail"]
+    configureTracers configReflection trConfig [leiosFetchDetailTr]
+    leiosFetchDetailTrDoc <- documentTracer (leiosFetchDetailTr ::
+      Logging.Trace IO (TraceLeiosFetchDetailEvent remotePeer))
+
     leiosFetchServerTr <- mkCardanoTracer
                 trBase trForward mbTrEKG
                 ["LeiosFetch", "Server"]
@@ -950,6 +957,7 @@ docTracersFirstPhase condConfigFileName = do
             <> leiosNotifyTrDoc
             <> leiosFetchTrDoc
             <> leiosFetchClientTrDoc
+            <> leiosFetchDetailTrDoc
             <> leiosFetchServerTrDoc
             <> leiosDbTrDoc
 -- NodeToClient
