@@ -60,6 +60,7 @@ import           Ouroboros.Consensus.Genesis.Governor (TraceGDDEvent (..))
 import           Ouroboros.Consensus.Ledger.Query (Query)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ApplyTxErr, GenTxId)
 import           Ouroboros.Consensus.Leios.Types (EndorserBlock, LeiosPoint, LeiosTx, LeiosVote)
+import           Ouroboros.Consensus.Leios.AdaptiveEndorsements (TraceLeiosAdaptiveEb)
 import           Ouroboros.Consensus.Leios.VoteState (TraceLeiosVoteState)
 import           Ouroboros.Consensus.Leios.Voting (TraceLeiosVoting)
 import           Ouroboros.Consensus.Mempool (TraceEventMempool (..))
@@ -606,6 +607,13 @@ docTracersFirstPhase condConfigFileName = do
     leiosVoteStateTrDoc <- documentTracer (leiosVoteStateTr ::
       Logging.Trace IO TraceLeiosVoteState)
 
+    leiosAdaptiveEbTr <- mkCardanoTracer
+                trBase trForward mbTrEKG
+                ["Leios", "AdaptiveEndorsements"]
+    configureTracers configReflection trConfig [leiosAdaptiveEbTr]
+    leiosAdaptiveEbTrDoc <- documentTracer (leiosAdaptiveEbTr ::
+      Logging.Trace IO TraceLeiosAdaptiveEb)
+
 -- Node to client
 
     keepAliveClientTr <- mkCardanoTracer
@@ -954,6 +962,7 @@ docTracersFirstPhase condConfigFileName = do
 -- Leios
             <> leiosVotingTrDoc
             <> leiosVoteStateTrDoc
+            <> leiosAdaptiveEbTrDoc
             <> leiosNotifyTrDoc
             <> leiosFetchTrDoc
             <> leiosFetchClientTrDoc
