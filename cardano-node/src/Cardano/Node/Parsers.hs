@@ -138,6 +138,7 @@ nodeRunParser = do
            , pncMempoolTimeoutHard = mempty
            , pncMempoolTimeoutCapacity = mempty
            , pncPreparedForging = mempty
+           , pncLeiosAdaptiveEndorsements = mempty
            , pncLeiosAnnouncementAgeLimits = mempty
            , pncAcceptedConnectionsLimit = mempty
            , pncDeadlineTargetOfRootPeers = mempty
