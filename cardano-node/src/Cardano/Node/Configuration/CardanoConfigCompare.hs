@@ -84,6 +84,7 @@ compareConfigurations pom adapted =
       , cmp "ProtocolIdleTimeout" ncProtocolIdleTimeout
       , cmp "TimeWaitTimeout" ncTimeWaitTimeout
       , cmp "EgressPollInterval" ncEgressPollInterval
+      , cmp "EgressBudgetMbps" ncEgressBudgetMbps
       , cmp "ChainSyncIdleTimeout" ncChainSyncIdleTimeout
       , cmp "MempoolTimeoutSoft" ncMempoolTimeoutSoft
       , cmp "MempoolTimeoutHard" ncMempoolTimeoutHard
