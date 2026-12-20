@@ -1,7 +1,8 @@
 # ChangeLog
 
-## NEXT
+## 0.5.1 (December 2026)
 
+* Updated to `ouroboros-network-3.0` and `cardano-diffusion-2.0`.
 * Standard handles now always use UTF-8 (on Windows also the console code page),
   independent of the system code page or locale.
 

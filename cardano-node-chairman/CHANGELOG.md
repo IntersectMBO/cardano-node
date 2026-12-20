@@ -1,4 +1,10 @@
 # Changelog for cardano-node-chairman
+## 11.3.0 -- 2026-12-20
+
+- Bumped `cardano-node` to 11.3, `cardano-cli` to 11.9, `cardano-config` to 4.0 and `cardano-crypto-class` to 2.7.
+  (compatible)
+  [PR 6805](https://github.com/IntersectMBO/cardano-node/pull/6805)
+
 ## 11.2.4 -- 2026-12-08
 
 - Bumped `ouroboros-network` to 2.1 and `ouroboros-consensus` to 5.5 in the node the tests run against.

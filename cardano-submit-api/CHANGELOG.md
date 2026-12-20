@@ -1,5 +1,11 @@
 # Changelog for cardano-submit-api
 
+## 11.3.0 -- 2026-12-20
+
+- Bumped `cardano-api` to 11.14, `cardano-cli` to 11.9 and `cardano-crypto-class` to 2.7.
+  (compatible)
+  [PR 6805](https://github.com/IntersectMBO/cardano-node/pull/6805)
+
 ## 11.2.4 -- 2026-12-08
 
 - Bumped `ouroboros-network` to 2.1 and `ouroboros-consensus` to 5.5.

@@ -1,0 +1,9 @@
+pr: 6805
+kind:
+  - release
+description: |
+  Release 11.5.0, cut alongside cardano-node 11.3.0.
+
+  Picks up cardano-api 11.14, cardano-cli 11.9, cardano-config 4.0 and
+  ouroboros-network 3.0. The major version bump follows from the breaking
+  change merged since 11.4.0 (PR 6770).
