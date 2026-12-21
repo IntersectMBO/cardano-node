@@ -189,6 +189,18 @@ with pkgs.lib; let
     if builtins.match ".*[[:space:]].*" flag != null
     then throw "bean JVM flag must not contain whitespace: ${flag}"
     else escape [ "\\" "\"" "$" "`" ] flag;
+
+  # The config a bean producer reads. Bean's `cardano-node` shim reads the
+  # flat config format only: it looks for the `*GenesisFile` keys and the
+  # `Test*HardForkAtEpoch` schedule at the top level, where the enveloped
+  # `config.json` has them under `Configuration.Protocol` and
+  # `Configuration.Testing`. The start script writes this file from
+  # `config.json`, once the genesis hashes are in, with those two sections
+  # lifted to the top level. Every other key is one the shim ignores. The
+  # relative genesis paths stay valid: both files are in the node's run
+  # directory.
+  beanConfigFile = "config-bean.json";
+
   beanJavaPrelude = ''
     # Bean node override (NODE=bean): JVM flags for the bean node.
     export BEAN_JAVA_OPTS="${concatStringsSep " " (map beanJavaFlagEscaped beanJavaFlags)}''${BEAN_JAVA_OPTS:+ $BEAN_JAVA_OPTS}"
@@ -492,7 +504,7 @@ with pkgs.lib; let
       ## What `--config` points at: the enveloped document, which the node
       ## tells from the flat one by its `Configuration` key -- see
       ## `mkNodeConfig` above and `wb backend allocate-run`.
-      nodeConfigFile = "config.json";
+      nodeConfigFile = if isBean then beanConfigFile else "config.json";
 
       # Allow for local clusters to have multiple on-disk (LSM-tree) directories in the same physical ssd_directory;
       # non-block producers (like the explorer node) keep using the in-memory backend
@@ -669,6 +681,12 @@ with pkgs.lib; let
                       config.json) || exit 1
            printf '%s\n' "$config" > config.json
       fi
+      ${optionalString isBean ''
+      ## Bean node override: the flat config bean's shim reads, see
+      ## `beanConfigFile`.
+      ${runtimeDeps.pkgs.jq.dir}/jq '.Configuration | .Protocol + .Testing' \
+        config.json > ${beanConfigFile} || exit 1
+      ''}
 
       ${service.script}
     '';
