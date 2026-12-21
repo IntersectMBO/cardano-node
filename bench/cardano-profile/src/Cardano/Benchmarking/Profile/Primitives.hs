@@ -79,6 +79,8 @@ module Cardano.Benchmarking.Profile.Primitives (
   , ledgerSnapshotsOn, ledgerSnapshotsOff
   -- Node's tracer flag.
   , traceForwardingOn, traceForwardingOff
+  -- Node's in-memory store of trace metrics.
+  , ekgBackendOn, ekgBackendOff
   -- Node's --shutdown-on-*-sync.
   , shutdownOnSlot, shutdownOnBlock, shutdownOnOff
   -- Node's RTS params.
@@ -189,6 +191,7 @@ empty = Types.Profile {
     -- There's only this one tracing backend left. We keep this field for the workbench
     -- to be backwards-compatible for the time being.
     , Types.tracing_backend = "trace-dispatcher"
+    , Types.ekg_backend = True
     , Types.rts_flags_override = []
     , Types.heap_limit = Nothing
     , Types.shutdown_on_slot_synced = Nothing
@@ -645,6 +648,16 @@ traceForwardingOn = node (\n -> n {Types.trace_forwarding = True})
 
 traceForwardingOff :: Types.Profile -> Types.Profile
 traceForwardingOff = node (\n -> n {Types.trace_forwarding = False})
+
+-- EKG backend.
+---------------
+
+ekgBackendOn :: Types.Profile -> Types.Profile
+ekgBackendOn = node (\n -> n {Types.ekg_backend = True})
+
+-- Without the store, trace forwarding has no metrics to send.
+ekgBackendOff :: Types.Profile -> Types.Profile
+ekgBackendOff = node (\n -> n {Types.ekg_backend = False})
 
 -- "--shutdown-on-*".
 ---------------------

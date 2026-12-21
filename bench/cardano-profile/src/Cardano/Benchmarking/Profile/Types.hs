@@ -347,6 +347,9 @@ data Node = Node
   -- TODO: "tracing_backend" is null or has a backend name!
   , trace_forwarding :: Bool -- TODO: Rename in workbench/bash from "tracer"
   , tracing_backend :: String
+  -- Whether the node(s) keep their trace metrics in an in-memory store, the
+  -- trace backend `EKGBackend`, which trace forwarding sends to the tracer.
+  , ekg_backend :: Bool
 
   -- TODO: Create an RTS property.
   , rts_flags_override :: [String]
@@ -371,6 +374,7 @@ instance Aeson.ToJSON Node where
       -- TODO: Rename in workbench/bash to "trace_forwarding".
       , "tracer"                     Aeson..= trace_forwarding n
       , "tracing_backend"            Aeson..= tracing_backend n
+      , "ekg_backend"                Aeson..= ekg_backend n
       , "rts_flags_override"         Aeson..= rts_flags_override n
       , "heap_limit"                 Aeson..= heap_limit n
       , "shutdown_on_slot_synced"    Aeson..= shutdown_on_slot_synced n
@@ -388,6 +392,7 @@ instance Aeson.FromJSON Node where
         -- TODO: Rename in workbench/bash to "trace_forwarding".
         <*> o Aeson..:  "tracer"
         <*> o Aeson..:  "tracing_backend"
+        <*> o Aeson..:? "ekg_backend" Aeson..!= True
         <*> o Aeson..:  "rts_flags_override"
         <*> o Aeson..:  "heap_limit"
         <*> o Aeson..:  "shutdown_on_slot_synced"

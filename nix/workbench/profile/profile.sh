@@ -91,6 +91,10 @@ case "$op" in
                      [ "  - ledger snapshots:   off" ]
                 else []
                 end
+              + if .node.ekg_backend == false then
+                     [ "  - EKG backend:        off" ]
+                else []
+                end
               + if .node.shutdown_on_slot_synced == null then []
                 else [
                      "  - terminate at slot:  \(.node.shutdown_on_slot_synced)"

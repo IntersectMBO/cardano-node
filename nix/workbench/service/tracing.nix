@@ -2,6 +2,9 @@
 , nodeSpec
 , tracer
 , tracing_backend
+## Whether the node keeps its trace metrics in the in-memory store that trace
+## forwarding sends to the tracer: without it, the Forwarder has no metrics.
+, ekg_backend ? true
 }:
 cfg:
 
@@ -30,8 +33,9 @@ let
         { severity = "Notice";
           backends = [
             "Stdout MachineFormat"
-            "EKGBackend"
-            ] ++ optional tracer
+            ] ++ optional ekg_backend
+                 "EKGBackend"
+              ++ optional tracer
                  "Forwarder";
         };
 
