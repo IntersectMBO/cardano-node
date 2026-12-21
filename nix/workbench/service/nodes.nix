@@ -126,30 +126,36 @@ with pkgs.lib; let
     then "${profile.node.ssd_directory}/node-${toString i}"
     else null;
 
-  ## Wall clock seconds between two ledger snapshots: 4230 by default, unless
-  ## the profile sets .node.snapshot_interval_override (also in seconds).
-  snapshotIntervalSeconds =
-    if profile.node.snapshot_interval_override or null != null
-    then profile.node.snapshot_interval_override
-    else 4230;
+  ## Whether the nodes write ledger snapshots: yes, unless the profile sets
+  ## .node.ledger_snapshots to false. The config has no key that turns them
+  ## off, so "off" is a schedule whose first point no run reaches: both
+  ## `snapshotSlotOffset` and `snapshotIntervalSlots` become
+  ## `snapshotSlotNever`.
+  ledgerSnapshots = profile.node.ledger_snapshots or true;
 
-  ## First point of the ledger snapshot schedule: 1000 by default, unless the
-  ## profile sets .node.slot_offset_override (also in slots). Later points
-  ## follow every `snapshotIntervalSlots` slots after it.
+  ## 2^53 - 1: the largest integer a JSON number keeps exactly wherever it
+  ## goes, jq included. As a slot it is over 280,000 years away even at
+  ## 1 ms slots.
+  snapshotSlotNever = 9007199254740991;
+
+  ## Wall clock seconds between two ledger snapshots.
+  snapshotIntervalSeconds = 4230;
+
+  ## First point of the ledger snapshot schedule. Later points follow every
+  ## `snapshotIntervalSlots` slots after it, and no point comes before it.
   ##
   ## A point fires only once a block earlier than it is immutable, and a
   ## missed point is never retried: for the first point to fire, the offset
   ## must exceed the slot where the cluster actually starts forging, plus
   ## margin for the first block to appear.
   ##
-  ## Deliberately set at 1000 based on pre 11.1.0 "value" runs; profiles with
-  ## short durations can lower it via .node.slot_offset_override. Never leave
+  ## Deliberately set at 1000 based on pre 11.1.0 "value" runs. Never leave
   ## it unset, the default is Mithril's 388800, unreachable on most cluster
   ## runs. Node 11.0.X and earlier ignore it.
   snapshotSlotOffset =
-    if profile.node.slot_offset_override or null != null
-    then profile.node.slot_offset_override
-    else 1000;
+    if ledgerSnapshots
+    then 1000
+    else snapshotSlotNever;
 
   ##
   # Bean node override: which nodes run bean. PRODUCERS ONLY, by
@@ -303,8 +309,10 @@ with pkgs.lib; let
   ## Adding 0.5 before flooring rounds to the nearest slot, avoiding float
   ## division artifacts when slot_duration is fractional.
   snapshotIntervalSlots =
-    builtins.floor
-      (snapshotIntervalSeconds / profile.genesis.slot_duration + 0.5);
+    if ledgerSnapshots
+    then builtins.floor
+           (snapshotIntervalSeconds / profile.genesis.slot_duration + 0.5)
+    else snapshotSlotNever;
 
   ## Disable the minimum wall clock period between two written snapshots: the
   ## policy this schedule replaced had no such check.

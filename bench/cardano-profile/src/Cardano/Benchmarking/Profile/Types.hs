@@ -356,8 +356,9 @@ data Node = Node
   , shutdown_on_slot_synced :: Maybe Integer
   , shutdown_on_block_synced :: Maybe Integer
 
-  , snapshot_interval_override :: Maybe Integer
-  , slot_offset_override :: Maybe Integer
+  -- Whether the node(s) write ledger snapshots on the workbench's schedule.
+  -- When off, the workbench moves the schedule out of reach instead.
+  , ledger_snapshots :: Bool
   }
   deriving (Eq, Show, Generic)
 
@@ -374,8 +375,7 @@ instance Aeson.ToJSON Node where
       , "heap_limit"                 Aeson..= heap_limit n
       , "shutdown_on_slot_synced"    Aeson..= shutdown_on_slot_synced n
       , "shutdown_on_block_synced"   Aeson..= shutdown_on_block_synced n
-      , "snapshot_interval_override" Aeson..= snapshot_interval_override n
-      , "slot_offset_override"       Aeson..= slot_offset_override n
+      , "ledger_snapshots"           Aeson..= ledger_snapshots n
       ]
 
 instance Aeson.FromJSON Node where
@@ -392,8 +392,7 @@ instance Aeson.FromJSON Node where
         <*> o Aeson..:  "heap_limit"
         <*> o Aeson..:  "shutdown_on_slot_synced"
         <*> o Aeson..:  "shutdown_on_block_synced"
-        <*> o Aeson..:? "snapshot_interval_override"
-        <*> o Aeson..:? "slot_offset_override"
+        <*> o Aeson..:? "ledger_snapshots" Aeson..!= True
 
 --------------------------------------------------------------------------------
 
