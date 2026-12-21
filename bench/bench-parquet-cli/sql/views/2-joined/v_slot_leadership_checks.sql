@@ -2,17 +2,21 @@
 -- entered it or not -- one row per (slot, node), with the slot's own start
 -- beside the instant that node entered it, or NULL where it never did.
 -- THE SLOTS COME FROM "v_slot", THE ATTENDANCE FROM THE TRACE. A node that
--- skipped a slot traced nothing for it, so a view built only on
+-- skipped a slot traced nothing in it, so a view built only on
 -- "Forge.Loop.StartLeadershipCheck" cannot show the skip at all: it would
 -- have no row. Joining the trace onto "v_slot" instead gives a row for every
 -- slot either way, and a skipped one reads as a NULL ts -- the only way to
 -- say WHICH slots a node missed rather than merely how many.
+-- A NODE ENTERS A SLOT WITH ITS FIRST LEADERSHIP CHECK IN THAT SLOT, which is
+-- check_current_slot_no(), not the checked slot: a node that checks ahead
+-- (prepared forging) checks slot N+1 in slot N. Several checks in one slot
+-- happen when the node starts (it checks its first slot and the one ahead).
 -- THE WINDOW IS EACH NODE'S OWN, its first traced slot to its last, so a node
 -- that started late or stopped early is not charged for the slots outside its
 -- own life. Nothing is filtered: the window is read off that node's own rows.
--- (process, slot_no) IS THE KEY. A node traces the check at most once per slot,
--- so the join adds no rows and the row count is exactly the sum of the nodes'
--- window lengths.
+-- (process, slot_no) IS THE KEY. The entry is the first check per (process,
+-- slot), so the join adds no rows and the row count is exactly the sum of the
+-- nodes' window lengths.
 -- ts IS NEVER BEFORE slot_start: no node enters a slot before the slot
 -- begins. That is the standing check that genesis start in meta/run.parquet
 -- is right -- a start off by one slot would put every reading a second out,
@@ -37,9 +41,9 @@
 -- * process     The node.
 --   (NOT NULL)
 --
--- * ts          When that node entered that slot
---   (NULL)      (Forge.Loop.StartLeadershipCheck). NULL IS THE MEASUREMENT:
---               it says the node never entered the slot at all.
+-- * ts          When that node entered that slot (its first
+--   (NULL)      Forge.Loop.StartLeadershipCheck in it). NULL IS THE
+--               MEASUREMENT: it says the node never entered the slot at all.
 --
 -- Example (in chronological order):
 ------------------------------------
@@ -49,6 +53,8 @@
 -- data  { "kind":"TraceStartLeadershipCheck"
 --       , "slot":3832
 --       }
+-- (A node that checks ahead also states "currentSlot", the slot the check
+-- happens in, and "slot" is the slot after it.)
 -- (One entered slot: process, slot_no and ts. v_slot pairs it with slot 3832's
 -- own start of 1792786216000000000 -- so this node entered the slot 959,848
 -- ns after it began, a reading this view leaves to whoever wants it. A slot
@@ -59,8 +65,9 @@
 CREATE OR REPLACE VIEW v_slot_leadership_checks AS
 WITH
   checks AS (
-    SELECT process, slot_no(data) AS slot_no, ts
-    FROM raw WHERE ns IN ('Forge.Loop.StartLeadershipCheck', 'Forge.Loop.StartLeadershipCheckPlus')),
+    SELECT process, check_current_slot_no(data) AS slot_no, min(ts) AS ts
+    FROM raw WHERE ns IN ('Forge.Loop.StartLeadershipCheck', 'Forge.Loop.StartLeadershipCheckPlus')
+    GROUP BY ALL),
   windows AS (
     SELECT process, min(slot_no) AS lo, max(slot_no) AS hi
     FROM checks GROUP BY process)

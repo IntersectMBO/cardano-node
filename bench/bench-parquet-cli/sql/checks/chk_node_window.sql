@@ -2,8 +2,8 @@
 -- by more than 60 slots at either end, one row each. A check: no row means
 -- passed.
 --
--- A node's window is its first to its last slot with a
--- Forge.Loop.StartLeadershipCheck (v_node_forge_loop); the cluster's is the
+-- A node's window is its first to its last slot entered, i.e. with a
+-- Forge.Loop.StartLeadershipCheck in it (v_node_forge_loop); the cluster's is the
 -- lowest first and the highest last over all nodes. A node that started late,
 -- stopped early, or whose log is truncated has a narrower window.
 -- TOLERANCE: 60 SLOTS AT EACH END. Nodes of one cluster don't start or stop in
