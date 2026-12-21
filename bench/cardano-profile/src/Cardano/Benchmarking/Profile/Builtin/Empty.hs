@@ -140,10 +140,13 @@ profilesEmpty = map baseNoDataset
       -- 4 KiB each in turn, with a fee that covers either source.
       loopV3Variants source =
           P.plutusVariants source 20 (Just 4096) . P.txFeeOverwrite 2000000 . V.plutusLoopV3
+      ciTestValue = ciTest genesis & P.name "ci-test" . V.valueLocal . P.traceForwardingOn
   in [
   -- Local
-    ciTest genesis    & P.name "ci-test"          . V.valueLocal . P.traceForwardingOn
+    ciTestValue
   , ciTest genesis    & P.name "ci-test-notracer" . V.valueLocal . P.traceForwardingOff
+  -- "ci-test-beancompat".
+  , V.beanCompat ciTestValue
   , ciTest genesis    & P.name "ci-test-plutus"   . V.plutusLoop . P.traceForwardingOn   . P.analysisSizeSmall
   , ciTest genesisV12 & P.name "ci-test-v12"      . V.valueLocal . P.traceForwardingOn
   -- Value workload whose transactions carry 4 sub-transactions of 2 inputs and 2 outputs each.
