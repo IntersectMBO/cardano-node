@@ -1,8 +1,9 @@
 -- "chk_slot_entry_before_start": every slot a node entered before the slot
 -- began per genesis, one row each. A check: no row means passed.
 --
--- No node enters a slot before it begins, so the entry delay
--- (Forge.Loop.StartLeadershipCheck's ts minus slot_start) is never negative
+-- No node enters a slot before it begins, so the entry delay (the ts of the
+-- node's first Forge.Loop.StartLeadershipCheck in the slot, minus slot_start;
+-- v_slot_leadership_checks) is never negative
 -- on a run whose genesis timing is right: this is the standing check that the
 -- system start and slot length in meta/run.parquet match the run. A
 -- start off by one slot puts every node a slot early or late.
