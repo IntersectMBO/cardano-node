@@ -143,6 +143,17 @@ prop_blockProp_2x_readable = withTests 1 $ property $ do
      Object o -> o
      _        -> KeyMap.empty
 
+-- | A 3.1 analysis combines with a 3.0 one (multi-run reports over runs analysed by either): the
+--   CDFs 3.0 lacks decode empty and are left out of the combination, which then holds the 3.1
+--   run's values.
+prop_blockProp_3_1_combines_with_3_0 = withTests 1 $ property $ do
+  new <- evalEither =<< evalIO (eitherDecodeFileStrict "test/data/analysis-prepared/blockprop.json")
+  old <- evalEither =<< evalIO (eitherDecodeFileStrict blockPropFixture)
+  mixed <- evalEither . first (show @_ @Text) $ summariseMultiBlockProp (nEquicentiles 7) [new, old]
+  cdfSize (cdfForgerPrepared old) === 0
+  (cdfAverageVal (cdfForgerPrepared mixed), cdfAverageVal (cdfBlockPrepared mixed))
+    === (cdfAverageVal (cdfForgerPrepared new), cdfAverageVal (cdfBlockPrepared new))
+
 -- | The forger's phases after forging may be missing (no downstream peers, or adopted only
 --   after a chain switch): they encode as null and read back as missing, while a `chain.json`
 --   written before (numbers) reads them as present.
@@ -156,8 +167,9 @@ prop_blockForge_optional_phases = withTests 1 $ property $ do
         , bfForged = 0.3, bfForgedCum = 0.3
         , bfAnnounced = SNothing, bfAnnouncedCum = SNothing, bfSending = SNothing, bfAdopted = SNothing
         , bfChainDelta = 1
-        , bfPath = SNothing, bfPrepAhead = False, bfCertOutcome = SNothing, bfTxCounts = SNothing
-        , bfTxsPartial = SNothing, bfCertifies = False, bfAnnouncesEb = False }
+        , bfPath = SNothing, bfPrepAhead = False, bfCertOutcome = SNothing, bfCertReason = SNothing
+        , bfTxCounts = SNothing, bfTxsPartial = SNothing, bfCertifies = False, bfAnnouncesEb = False
+        , bfEbQuorum = SNothing, bfSuccessorCertifies = SNothing }
       phases b = [bfAnnounced b, bfAnnouncedCum b, bfSending b, bfAdopted b]
   back <- evalEither (eitherDecode (encode bf))
   phases back === replicate 4 SNothing

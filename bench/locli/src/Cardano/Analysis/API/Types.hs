@@ -147,6 +147,14 @@ data BlockProp f
     , cdfBlockStale          :: !(CDF f Int)
     , cdfBlockTxsPartial     :: !(CDF f Int)
     , cdfBlockCertifying     :: !(CDF f Int)
+    , cdfBlockAnnouncesEb    :: !(CDF f Int)
+    , cdfBlockEbQuorum       :: !(CDF f Int)
+    , cdfBlockEbQuorumMissed :: !(CDF f Int)
+    , cdfBlockEbQuorumUntraced :: !(CDF f Int)
+    , cdfPeerFetchCertifying    :: !(CDF f NominalDiffTime)
+    , cdfPeerFetchOther         :: !(CDF f NominalDiffTime)
+    , cdfPeerAdoptionCertifying :: !(CDF f NominalDiffTime)
+    , cdfPeerAdoptionOther      :: !(CDF f NominalDiffTime)
     , bpPropagation          :: !(Map Text (CDF f NominalDiffTime))
     }
   deriving (Generic)
@@ -279,6 +287,7 @@ data ForgerEvents a
   , bfePath         :: !(SMaybe ForgePath)
   , bfePrepAhead    :: !Bool
   , bfeCertOutcome  :: !(SMaybe CertOutcomeKind)
+  , bfeCertReason   :: !(SMaybe Text)
   , bfeTxCounts     :: !(SMaybe PreparedTxCounts)
   , bfeTxsPartial   :: !(SMaybe Bool)
   , bfeCertifies    :: !Bool
@@ -349,43 +358,23 @@ data BlockForge
   -- or that adopted the block only later, after a chain switch.
   , bfAnnounced    :: !(SMaybe NominalDiffTime) -- ^ Since forging
   , bfAnnouncedCum :: !(SMaybe NominalDiffTime) -- ^ Since slot start
-  , bfSending      :: !(SMaybe NominalDiffTime) -- ^ Since announcement
-  , bfAdopted      :: !(SMaybe NominalDiffTime) -- ^ Since announcement
-  , bfChainDelta   :: !Int             -- ^ ChainDelta during adoption
+  , bfSending      :: !(SMaybe NominalDiffTime) -- ^ Since forging
+  , bfAdopted      :: !(SMaybe NominalDiffTime) -- ^ Since forging
+  , bfChainDelta   :: !Int             -- ^ Chain length delta of the adoption: not traced, 1
   , bfPath         :: !(SMaybe ForgePath)  -- ^ As the node states it; none without StartForge*
   , bfPrepAhead    :: !Bool                -- ^ A preparation ran ahead (with path unprepared: discarded)
   , bfCertOutcome  :: !(SMaybe CertOutcomeKind) -- ^ What the preparation decided
+  , bfCertReason   :: !(SMaybe Text)       -- ^ Why not certifiable, as the node names it (e.g. TooYoung)
   , bfTxCounts     :: !(SMaybe PreparedTxCounts) -- ^ Of the selection that fed the block
   , bfTxsPartial   :: !(SMaybe Bool)       -- ^ Of the selection that fed the block
   , bfCertifies    :: !Bool                -- ^ The block certifies an endorser block
   , bfAnnouncesEb  :: !Bool                -- ^ The block announces an endorser block of its own
+  , bfEbQuorum     :: !(SMaybe EbQuorum)   -- ^ The vote on it; none without an endorser block
+  , bfSuccessorCertifies :: !(SMaybe Bool) -- ^ The next chain block certifies it; none without an
+                                           --   endorser block or a successor. Filled in once the
+                                           --   chain is rebuilt.
   }
   deriving (Generic, FromJSON, ToJSON, Show)
-
-allBlockForgeTimes :: Monoid (f Text) =>
-  (Text -> NominalDiffTime -> f Text) -> BlockForge -> f Text
-allBlockForgeTimes  f BlockForge{..}
-  =                 f "bfBlockGap"  bfBlockGap
-  <>                f "bfStarted"   bfStarted
-  <> smaybe mempty (f "bfBlkCtx")   bfBlkCtx
-  <> smaybe mempty (f "bfLgrState") bfLgrState
-  <> smaybe mempty (f "bfLgrView")  bfLgrView
-  <>                f "bfLeading"   bfLeading
-  <> smaybe mempty (f "bfPrepStart")   bfPrepStart
-  <> smaybe mempty (f "bfPrepTicked")  bfPrepTicked
-  <> smaybe mempty (f "bfPrepCert")    bfPrepCert
-  <> smaybe mempty (f "bfPrepMemSnap") bfPrepMemSnap
-  <> smaybe mempty (f "bfPrepTxs")     bfPrepTxs
-  <> smaybe mempty (f "bfPreparation") bfPreparation
-  <> smaybe mempty (f "bfTicked")   bfTicked
-  <> smaybe mempty (f "bfMemSnap")  bfMemSnap
-  <> smaybe mempty (f "bfTxsSelected") bfTxsSelected
-  <> smaybe mempty (f "bfEbForge")  bfEbForge
-  <>                f "bfForged"    bfForged
-  <> smaybe mempty (f "bfAnnounced") bfAnnounced
-  <> smaybe mempty (f "bfAnnouncedCum") bfAnnouncedCum
-  <> smaybe mempty (f "bfSending")   bfSending
-  <> smaybe mempty (f "bfAdopted")   bfAdopted
 
 data BlockObservation
   =  BlockObservation
@@ -395,23 +384,13 @@ data BlockObservation
   , boRequested  :: !NominalDiffTime          -- ^ Since noticing
   , boFetched    :: !NominalDiffTime          -- ^ Since requesting
   , boAnnounced  :: !(SMaybe NominalDiffTime) -- ^ Since fetching
-  , boSending    :: !(SMaybe NominalDiffTime) -- ^ Since announcement
-  , boAdopted    :: !(SMaybe NominalDiffTime) -- ^ Since announcement
-  , boChainDelta :: !Int                      -- ^ ChainDelta during adoption
+  , boSending    :: !(SMaybe NominalDiffTime) -- ^ Since fetching
+  , boAdopted    :: !(SMaybe NominalDiffTime) -- ^ Since fetching
+  , boChainDelta :: !Int                      -- ^ The fetch request's length (the adoption's delta isn't traced, 1)
   , boErrorsCrit :: ![BPError]
   , boErrorsSoft :: ![BPError]
   }
   deriving (Generic, FromJSON, ToJSON, Show)
-
-allBlockObservationTimes :: (Monoid (f Text)) =>
-  (Text -> NominalDiffTime -> f Text) -> BlockObservation -> f Text
-allBlockObservationTimes f BlockObservation{..}
-  =                 f "boNoticed"    boNoticed
-  <>                f "boRequested"  boRequested
-  <>                f "boFetched"    boFetched
-  <> smaybe mempty (f "boAnnounced") boAnnounced
-  <> smaybe mempty (f "boSending"  ) boSending
-  <> smaybe mempty (f "boAdopted"  ) boAdopted
 
 data BPError
   = BPError
@@ -547,7 +526,7 @@ data SlotStats a
 --
 testBlockEvents :: Genesis -> BlockEvents -> ChainFilter -> Bool
 testBlockEvents g@Genesis{..}
-                BlockEvents{beForge=forge@BlockForge{..}
+                BlockEvents{beForge=BlockForge{..}
                            ,beObservations=seen
                            ,..} = \case
   CBlock flt -> case flt of
@@ -559,11 +538,12 @@ testBlockEvents g@Genesis{..}
     BSizeGEq x -> bfBlockSize >= fromIntegral x
     BSizeLEq x -> bfBlockSize <= fromIntegral x
     BMinimumAdoptions x -> count (isSJust . boAdopted) seen >= fromIntegral x
-    BNonNegatives -> null $
-                 allBlockForgeTimes       noteFieldIfNeg forge <>
-      concatMap (allBlockObservationTimes noteFieldIfNeg) seen
-     where noteFieldIfNeg :: Text -> NominalDiffTime -> [Text]
-           noteFieldIfNeg f x = [ f | x >= 0 ]
+    BCertifies b -> bfCertifies == b
+    BAnnouncesEb b -> bfAnnouncesEb == b
+    BCertOutcome k mr -> bfCertOutcome == SJust k
+                         && maybe True (\r -> k == NotCertifiable && bfCertReason == SJust r) mr
+    BEbQuorum q -> bfEbQuorum == SJust q
+    BSuccessorCertifiesEb b -> bfSuccessorCertifies == SJust b
   CSlot flt -> case flt of
     SlotGEq s -> beSlotNo >= s
     SlotLEq s -> beSlotNo <= s

@@ -13,7 +13,7 @@ module Cardano.Unlog.BackendDB
        , getSummary
        , getLastUTxOSize
        , getTraceFreqs
-       , forgeLoopGuard
+       , eventGuard
        , selectAll
        , sqlGetEvent
        , sqlGetTxns
@@ -63,7 +63,7 @@ class LoadFromDB l where
   loadTimingInfo  :: l -> Bool
   loadTimingInfo  = const False
 
-  -- | Refuse a DB whose logs carried forge-loop events it holds none of (see 'forgeLoopGuard').
+  -- | Refuse a DB whose logs carried events it holds none of (see 'eventGuard').
   loadGuard       :: l -> Bool
   loadGuard       = const False
 
@@ -277,9 +277,10 @@ getConsCounts table =
   ML.fromList . map fromSqlDataPair
     <$> run ("SELECT cons, count(*) FROM " <> table <> " GROUP BY cons")
 
--- | The forge-loop events of nodes from 11.3 on, with the log object constructor they are stored as.
-forgeLoopEvents :: [([ShortText.ShortText], ShortText.ShortText)]
-forgeLoopEvents =
+-- | The events of prepared forging (nodes from 11.3 on) and of Leios voting, with the log object
+--   constructor they are stored as.
+guardedEvents :: [([ShortText.ShortText], ShortText.ShortText)]
+guardedEvents =
   [ (["Forge.Loop.StartPreparing"],                                    "LOStartPreparing")
   , (["Forge.Loop.StartForgePrepared", "Forge.Loop.StartForgeUnprepared"], "LOStartForge")
   , (["Forge.Loop.PreparedTxs"],                                       "LOPreparedTxs")
@@ -287,14 +288,17 @@ forgeLoopEvents =
       , "Forge.Loop.EndorserBlockNotApplicable", "Forge.Loop.EndorserBlockCutShort", "Forge.Loop.Certifying" ]
     , "LOCertOutcome")
   , (["Forge.Loop.ForgedEndorserBlock"],                               "LOForgedEndorserBlock")
+  , (["Leios.VoteState.Certified", "Leios.VoteState.QuorumMissed"],     "LOEbQuorum")
   ]
 
 -- | A DB written by a locli that didn't interpret these events (or stored forged blocks in table
---   event) would read as blocks without a preparation, without certificates and without measure.
---   The trace frequencies count every log line, interpreted or not, so they tell whether the logs
---   carried the events. DBs of older nodes pass: their logs carry none of them.
-forgeLoopGuard :: FilePath -> TraceFreqs -> TraceFreqs -> TraceFreqs -> Either String ()
-forgeLoopGuard dbFile traceFreqs eventCons forgeCons
+--   event) would read as blocks without a preparation, without certificates, without measure and
+--   without a quorum.
+--   The trace frequencies count every log line that decodes (with or without an interpreter), so
+--   they tell whether the logs carried the events; a line an interpreter rejects is an error row,
+--   counted nowhere. DBs of older nodes pass: their logs carry none of them.
+eventGuard :: FilePath -> TraceFreqs -> TraceFreqs -> TraceFreqs -> Either String ()
+eventGuard dbFile traceFreqs eventCons forgeCons
   | null missing && (not carried || legacyForged == 0) = Right ()
   | otherwise = Left $ unlines $
       ("loadHostLogsDB: " <> dbFile <> ":")
@@ -307,8 +311,8 @@ forgeLoopGuard dbFile traceFreqs eventCons forgeCons
   where
     inLogs nss  = sum $ mapMaybe (`ML.lookup` traceFreqs) nss
     inDB cons   = ML.findWithDefault 0 cons eventCons + ML.findWithDefault 0 cons forgeCons
-    carried     = any ((> 0) . inLogs . fst) forgeLoopEvents
-    missing     = [ (nss, cons, n) | (nss, cons) <- forgeLoopEvents
+    carried     = any ((> 0) . inLogs . fst) guardedEvents
+    missing     = [ (nss, cons, n) | (nss, cons) <- guardedEvents
                                    , let n = inLogs nss, n > 0, inDB cons == 0 ]
     legacyForged = ML.findWithDefault 0 "LOBlockForged" eventCons
 
@@ -331,7 +335,7 @@ loadHostLogsDB loadMode HostLogs{..} =
         when (loadGuard loadMode) $ do
           eventCons <- getConsCounts "event"
           forgeCons <- getConsCounts "forge"
-          either (liftIO . fail) pure $ forgeLoopGuard dbFile traceFreqs eventCons forgeCons
+          either (liftIO . fail) pure $ eventGuard dbFile traceFreqs eventCons forgeCons
 
         rows                  <- maybe (pure []) run (loadQuery loadMode)
 
