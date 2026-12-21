@@ -252,26 +252,26 @@ interpretedWithoutRealLine =
   ]
 
 -- A DB from before table forge, of a node from before 11.3: its forged blocks are rows of table
--- event, with the block and the previous block only, and its logs carry none of the 11.3
--- forge-loop events. Loading it (as `unlog-db` does) adds the empty table forge, and the rows
+-- event, with the block and the previous block only, and its logs carry none of the guarded
+-- events. Loading it (as `unlog-db` does) adds the empty table forge, and the rows
 -- read as blocks that certify nothing, without a measure.
 prop_forged_block_from_db_before_forge_table = withTests 1 $ property $ do
   hl <- evalEither =<< evalIO (withSystemTempDirectory "locli-test-db" $ \dir -> runExceptT $ do
     db <- liftIO $ dbBeforeForgeTable dir
     liftIO . withDb (fromString db) . void $
-      run ("DELETE FROM tracefreq WHERE msg IN (" <> forgeLoopNamespaces <> ")")
+      run ("DELETE FROM tracefreq WHERE msg IN (" <> guardedNamespaces <> ")")
     loadHost db)
   [ b | b@LOBlockForged{} <- loBody <$> snd (hlLogs hl) ]
     === [LOBlockForged (SlotNo 10) (BlockNo 3) (Hash "abc") (Hash "def") SNothing SNothing]
 
 -- The same DB, with logs that carried the 11.3 forge-loop events: refused, rather than read as
--- blocks without a preparation, certificate or measure. (Without endorser blocks in the logs, so
--- the forged blocks in table event are the only reason.)
+-- blocks without a preparation, certificate or measure. (Without endorser blocks and votes in the
+-- logs, so the forged blocks in table event are the only reason.)
 prop_load_refuses_forged_blocks_in_table_event = withTests 1 $ property $ do
   res <- evalIO . withSystemTempDirectory "locli-test-db" $ \dir -> do
     db <- dbBeforeForgeTable dir
     withDb (fromString db) . void $
-      run "DELETE FROM tracefreq WHERE msg = 'Forge.Loop.ForgedEndorserBlock'"
+      run "DELETE FROM tracefreq WHERE msg IN ('Forge.Loop.ForgedEndorserBlock', 'Leios.VoteState.Certified', 'Leios.VoteState.QuorumMissed')"
     try @SomeException (runExceptT (loadHost db))
   case res of
     Left e  -> assert ("forged blocks in table event" `isInfixOf` displayException e)
@@ -286,6 +286,18 @@ prop_load_refuses_missing_forge_loop_rows = withTests 1 $ property $ do
     try @SomeException (runExceptT (loadHost db))
   case res of
     Left e  -> assert ("holds no LOStartPreparing rows" `isInfixOf` displayException e)
+    Right _ -> failure
+
+-- A DB whose logs carried Leios votes, without any quorum rows: refused, rather than read as
+-- endorser blocks whose vote nobody traced.
+prop_load_refuses_missing_quorum_rows = withTests 1 $ property $ do
+  res <- evalIO . withSystemTempDirectory "locli-test-db" $ \dir -> do
+    let db = dir </> "node-1.sqlite3"
+    void . runExceptT $ prepareDB "node-1" [fixtureFile] db
+    withDb (fromString db) . void $ run "DELETE FROM event WHERE cons = 'LOEbQuorum'"
+    try @SomeException (runExceptT (loadHost db))
+  case res of
+    Left e  -> assert ("holds no LOEbQuorum rows" `isInfixOf` displayException e)
     Right _ -> failure
 
 dbBeforeForgeTable :: FilePath -> IO FilePath
@@ -305,12 +317,14 @@ loadHost db = do
           , rlFilterDate = zeroUTCTime }
   maybe (throwError "no host") pure . head . Map.elems $ rlHostLogs rl
 
-forgeLoopNamespaces :: SQL
-forgeLoopNamespaces =
+-- The namespaces of the guarded events (prepared forging, Leios voting).
+guardedNamespaces :: SQL
+guardedNamespaces =
   "'Forge.Loop.StartPreparing', 'Forge.Loop.StartForgePrepared', 'Forge.Loop.StartForgeUnprepared', \
   \'Forge.Loop.PreparedTxs', 'Forge.Loop.NotCertifiable', 'Forge.Loop.NoLeiosCert', \
   \'Forge.Loop.NoEndorserBlock', 'Forge.Loop.EndorserBlockNotApplicable', \
-  \'Forge.Loop.EndorserBlockCutShort', 'Forge.Loop.Certifying', 'Forge.Loop.ForgedEndorserBlock'"
+  \'Forge.Loop.EndorserBlockCutShort', 'Forge.Loop.Certifying', 'Forge.Loop.ForgedEndorserBlock', \
+  \'Leios.VoteState.Certified', 'Leios.VoteState.QuorumMissed'"
 
 tests :: IO Bool
 tests =

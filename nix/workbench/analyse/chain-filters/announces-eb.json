@@ -1,6 +1,6 @@
 [ { "tag": "CBlock"
   , "contents":
-    { "tag": "BNonNegatives"
+    { "tag": "BAnnouncesEb"
     , "contents": true
     }
   }

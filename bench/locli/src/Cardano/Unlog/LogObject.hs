@@ -292,6 +292,17 @@ interpreters = Map.fromList
         <*> v .: "txReferencesSize"
         <*> v .: "measure"
 
+  -- The vote on the endorser block a block announced, as one node's tally settled it.
+  , (,) "Leios.VoteState.Certified" $
+    \v -> LOEbQuorum
+            <$> v .: "rbHash"
+            <*> pure True
+
+  , (,) "Leios.VoteState.QuorumMissed" $
+    \v -> LOEbQuorum
+            <$> v .: "rbHash"
+            <*> pure False
+
   -- Receipt:
   , (,) "ChainSync.Client.DownloadedHeader" $
     \v -> LOChainSyncClientSeenHeader
@@ -486,6 +497,10 @@ data LOBody
     , loEbTxRefsSize     :: !Word32    -- ^ bytes of the transaction references
     , loEbMeasure        :: !TxMeasure -- ^ the referenced transactions
     }
+  | LOEbQuorum
+    { loRankingBlock     :: !Hash      -- ^ the block announcing the endorser block
+    , loQuorum           :: !Bool      -- ^ the votes reached the quorum (else: missed it)
+    }
   -- Receipt:
   | LOChainSyncClientSeenHeader
     { loSlotNo           :: !SlotNo
@@ -560,7 +575,7 @@ data CertOutcomeKind
   | EndorserBlockNotApplicable
   | EndorserBlockCutShort
   | Certifying
-  deriving (Bounded, Data, Enum, Eq, Generic, Show)
+  deriving (Bounded, Data, Enum, Eq, Generic, Ord, Show)
   deriving anyclass NFData
 
 instance ToJSON CertOutcomeKind

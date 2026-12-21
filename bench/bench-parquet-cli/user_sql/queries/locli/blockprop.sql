@@ -61,8 +61,7 @@
 -- E the genesis epoch length, run_epoch_length()): BFullnessGEq f is
 -- size_min := floor(B * f) + 1 (locli: size > floor(B * f)); BFullnessLEq f is
 -- size_max := floor(B * f) - 1 (locli: size < floor(B * f)); EpochGEq e is
--- first_slot := e * E. Not supported: BNonNegatives, EpSlotGEq/LEq,
--- EpochSafeIntGEq/LEq.
+-- first_slot := e * E. Not supported: EpSlotGEq/LEq, EpochSafeIntGEq/LEq.
 -- Genesis timing comes from meta/run.parquet (slot_start()).
 
 -- The filter (see FILTERS above): every argument left out lets every block pass.

@@ -215,7 +215,9 @@ propSubsetFn = \case
 bpFieldsControl, bpFieldsForger, bpFieldsPeers, bpFieldsEndToEnd, bpFieldsEndToEndBrief :: [FieldName]
 bpFieldsControl =
   [ "cdfBlocksPerHost", "cdfBlocksFilteredRatio", "cdfBlocksChainedRatio", "cdfSlotBattle", "cdfHeightBattle", "cdfBlockSize"
-  , "cdfBlockPrepared", "cdfBlockUnprepared", "cdfBlockStale", "cdfBlockTxsPartial", "cdfBlockCertifying" ]
+  , "cdfBlockPrepared", "cdfBlockUnprepared", "cdfBlockStale", "cdfBlockTxsPartial", "cdfBlockCertifying"
+  , "cdfBlockAnnouncesEb", "cdfBlockEbQuorum", "cdfBlockEbQuorumMissed", "cdfBlockEbQuorumUntraced"
+  , "cdfPeerFetchCertifying", "cdfPeerFetchOther", "cdfPeerAdoptionCertifying", "cdfPeerAdoptionOther" ]
 bpFieldsForger = concatMap snd bpFieldsForgerGroups
 -- | The forger's rows in groups, each with its heading: the steps of the leadership check, those
 --   ahead of the slot, those in it, and what follows forging.
@@ -430,6 +432,38 @@ instance CDFFields BlockProp p where
    <> fBoth "cdfBlockCertifying" "Cert" "" W4 Pct P1 Lin R01 (DInt cdfBlockCertifying)
       "Certifying blocks"
       "Share of the blocks certifying an endorser block (TraceForgedBlock)"
+
+   <> fBoth "cdfBlockAnnouncesEb" "AnnEB" "" W4 Pct P1 Lin R01 (DInt cdfBlockAnnouncesEb)
+      "EB-announcing blocks"
+      "Share of the blocks announcing an endorser block of their own (TraceForgedEndorserBlock)"
+
+   <> fBoth "cdfBlockEbQuorum" "QRch" "" W4 Pct P1 Lin R01 (DInt cdfBlockEbQuorum)
+      "EB quorum reached"
+      "Of the blocks announcing an endorser block: share whose endorser block some node traced reaching the quorum (Leios.VoteState.Certified)"
+
+   <> fBoth "cdfBlockEbQuorumMissed" "QMis" "" W4 Pct P1 Lin R01 (DInt cdfBlockEbQuorumMissed)
+      "EB quorum missed"
+      "Of the blocks announcing an endorser block: share whose endorser block nodes traced missing the quorum, and none reaching it (Leios.VoteState.QuorumMissed)"
+
+   <> fBoth "cdfBlockEbQuorumUntraced" "QNtr" "" W4 Pct P1 Lin R01 (DInt cdfBlockEbQuorumUntraced)
+      "EB quorum not traced"
+      "Of the blocks announcing an endorser block: share whose endorser block no node traced reaching or missing the quorum"
+
+   <> fBoth "cdfPeerFetchCertifying" "FetC" "s" W4 Sec P3 Log Free (DDeltaT cdfPeerFetchCertifying)
+      "Fetch duration, certifying"
+      "Fetch duration (as in the peers' table), over the blocks certifying an endorser block"
+
+   <> fBoth "cdfPeerFetchOther" "FetO" "s" W4 Sec P3 Log Free (DDeltaT cdfPeerFetchOther)
+      "Fetch duration, other"
+      "Fetch duration (as in the peers' table), over the blocks not certifying an endorser block"
+
+   <> fBoth "cdfPeerAdoptionCertifying" "AdoC" "s" W4 Sec P3 Log Free (DDeltaT cdfPeerAdoptionCertifying)
+      "Fetched to adopted, certifying"
+      "Time until the peer adopts the block, since it was fetched (as in the peers' table), over the blocks certifying an endorser block"
+
+   <> fBoth "cdfPeerAdoptionOther" "AdoO" "s" W4 Sec P3 Log Free (DDeltaT cdfPeerAdoptionOther)
+      "Fetched to adopted, other"
+      "Time until the peer adopts the block, since it was fetched (as in the peers' table), over the blocks not certifying an endorser block"
    where r = nChunksEachOf (length adoptionCentiles) 5
              ",-- Slot-rel. dt to adoption centile: -."
          checkCentile i centi (centi', d) =

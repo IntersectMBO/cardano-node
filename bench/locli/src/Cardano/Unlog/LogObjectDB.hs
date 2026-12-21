@@ -332,6 +332,7 @@ logObjectToSql lo@LogObject{loAt, loBody, loTid} =
     LOStartForge s prepared       -> newLOEvent $ Tuple     ("slot", s) ("block", prepared)
     LOBlockForged{}               -> Just (insertForge, forgeArgs lo)
     LOForgedEndorserBlock{}       -> Just (insertForge, forgeArgs lo)
+    LOEbQuorum rb reached         -> newLOEvent $ Tuple     ("block", reached) ("hash", rb)
 
     -- diffusion
     LOChainSyncClientSeenHeader s b h
@@ -450,6 +451,7 @@ toLOBodyConverters args = ML.fromList
   , ( "LOStartForge",         LOStartForge (fromSqlData slot) (fromSqlData block))
   , ( "LOBlockForged",        forgedBlockFromRow (fromSqlData slot) (fromSqlData block) hash)
   , ( "LOForgedEndorserBlock", forgedEndorserBlockFromRow (fromSqlData slot) (fromSqlData block) hash)
+  , ( "LOEbQuorum",           LOEbQuorum (fromSqlData hash) (fromSqlData block))
 
   -- diffusion
   , ( "LOChainSyncClientSeenHeader"
