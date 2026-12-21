@@ -215,13 +215,13 @@ interpreters = Map.fromList
             <*> (fromText <$> v .: "tip")
 
   , (,) "Forge.Loop.NotCertifiable" $
-    \v -> LOCertOutcome NotCertifiable
-            <$> (SJust <$> v .: "slot")
+    \v -> LOCertOutcome NotCertifiable . SJust
+            <$> v .: "slot"
             <*> (fromText <$> v .: "reason")
 
   , (,) "Forge.Loop.Certifying" $
-    \v -> LOCertOutcome Certifying
-            <$> (SJust <$> v .: "slot")
+    \v -> LOCertOutcome Certifying . SJust
+            <$> v .: "slot"
             <*> (fromText <$> v .: "endorserBlock")
 
   -- The announcing block as "<hash>@<slot>": the hash is the detail.
@@ -234,8 +234,8 @@ interpreters = Map.fromList
         _      -> LOCertOutcome NoLeiosCert SNothing (fromText announcing)
 
   , (,) "Forge.Loop.NoEndorserBlock" $
-    \v -> LOCertOutcome NoEndorserBlock
-            <$> (SJust <$> v .: "slot")
+    \v -> LOCertOutcome NoEndorserBlock . SJust
+            <$> v .: "slot"
             <*> (fromText <$> v .: "endorserBlock")
 
   -- The detail is "<endorser block>|<error>".
@@ -243,13 +243,13 @@ interpreters = Map.fromList
     \v -> do
       eb  :: LText.Text <- v .: "endorserBlock"
       err :: LText.Text <- v .: "error"
-      LOCertOutcome EndorserBlockNotApplicable
-        <$> (SJust <$> v .: "slot")
+      LOCertOutcome EndorserBlockNotApplicable . SJust
+        <$> v .: "slot"
         <*> pure (fromText $ eb <> "|" <> err)
 
   , (,) "Forge.Loop.EndorserBlockCutShort" $
-    \v -> LOCertOutcome EndorserBlockCutShort
-            <$> (SJust <$> v .: "slot")
+    \v -> LOCertOutcome EndorserBlockCutShort . SJust
+            <$> v .: "slot"
             <*> (fromText <$> v .: "endorserBlock")
 
   , (,) "Forge.Loop.PreparedTxs" $

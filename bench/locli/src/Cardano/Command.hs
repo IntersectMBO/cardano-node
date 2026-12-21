@@ -832,7 +832,7 @@ runChainCommand s c@(Compare outf@(TextOutputFile outfp) runs) = do
     [ takeDirectory sumf | (unJsonInputFile -> sumf, _, _) <- runs ]
   typstReport <- case xs of
     baseline:deltas@(_:_) -> liftIO $ do
-      Cardano.Report.generateTypst (takeFileName outfp) mScalingCSV baseline deltas
+      Cardano.Report.generateTypst outfp mScalingCSV baseline deltas
     _ -> throwE $ CommandError c $ mconcat
          [ "At least two runs required for comparison." ]
   dumpText "report" [typstReport] outf

@@ -25,7 +25,7 @@ where
 import           Cardano.Analysis.API
 import           Cardano.Analysis.Summary
 import           Cardano.Prelude
-import           Cardano.Render (Anchor, CDF2Aspect, RenderConfig (..), aspectColHeadersAndProjections,
+import           Cardano.Render (Anchor, CDF2Aspect (..), RenderConfig (..), aspectColHeadersAndProjections,
                                  profilingDataTable, renderAnchorDateVer, renderAnchorFiltersAndDomains, renderAnchorRuns,
                                  renderScalarLim)
 import           Cardano.Typst
@@ -33,6 +33,7 @@ import           Cardano.Util as Util
 
 import           Prelude (id, tail, zipWith3)
 
+import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.HashMap.Strict as HM
 import qualified Data.Map.Strict as Map
 import           Data.String (IsString (..))
@@ -163,7 +164,7 @@ blockPropSections bp =
     TCDFs bp (dFields bpFieldsEndToEnd)
   ]
 
--- | Derived / complementary performance metrics; reports put them on a page of their own.
+-- | Derived / complementary performance metrics; reports put them after the block propagation tables.
 derivedPerfSections :: MachPerf (CDF I) -> [Section]
 derivedPerfSections mp =
   [ Section "clusterperf.snapshots.typ" "Ledger Snapshots" $
@@ -192,20 +193,50 @@ fieldsZeroIsUnreported =
   [ "NetRd", "NetWr", "FsWr"
   , "CentiGC", "CentiMut", "GcsMajor", "GcsMinor", "Alloc", "Live", "Heap", "cdfGcPerTx", "cdfMutPerTx" ]
 
--- | A metric without data (e.g. missing from an older run's analysis), or one of
---   'fieldsZeroIsUnreported' that is zero throughout.
-notAvailable :: forall p a. a p -> Field DSelect p a -> Bool
+-- | The shares of blocks per forging path: a run whose blocks state none has no such shares.
+fieldsForgingPath :: [FieldName]
+fieldsForgingPath = [ "cdfBlockPrepared", "cdfBlockUnprepared", "cdfBlockStale" ]
+
+-- | Rows whose CoV and relative change are not shown: shares (for values of both signs,
+--   neither is defined either, see 'cov' and 'insertDeltaRows').
+noRelativeStats :: Field DSelect p a -> Bool
+noRelativeStats = isShare
+
+-- | A metric without data (e.g. missing from an older run's analysis), one of
+--   'fieldsZeroIsUnreported' that is zero throughout, or a share of blocks in a run
+--   whose blocks state no forging path.
+notAvailable :: forall p a. (CDFFields a p, KnownCDF p) => a p -> Field DSelect p a -> Bool
 notAvailable x fld@Field{fId} =
   mapField x cdfSize fld == 0
   || (FieldName fId `elem` fieldsZeroIsUnreported && mapField x allZero fld)
+  || (isShare fld && noForgingPath)
  where
    allZero :: forall v. Divisible v => CDF p v -> Bool
    allZero CDF{cdfRange = Interval lo hi} = toDouble lo == 0 && toDouble hi == 0
+
+   noForgingPath =
+     all (\f -> mapField x cdfAverageVal f == 0)
+         (filter (\Field{fId = i} -> FieldName i `elem` fieldsForgingPath) cdfFields)
+
+-- | The heading of the group a row opens, if any.
+rowGroup :: Text -> Maybe Text
+rowGroup fId = snd <$> find ((== FieldName fId) . fst) fieldGroupHeadings
 
 sectionRowDescs :: Section -> [Text]
 sectionRowDescs = sTable >>> \case
   TSummary _ sel -> filter sel timelineFields <&> fShortDesc
   TCDFs    _ sel -> filter sel cdfFields      <&> \f -> fShortDesc f <> ", " <> renderUnit (fUnit f)
+
+sectionRowIds :: Section -> [Text]
+sectionRowIds = sTable >>> \case
+  TSummary _ sel -> filter sel timelineFields <&> fId
+  TCDFs    _ sel -> filter sel cdfFields      <&> fId
+
+-- | Per row of a section: whether its relative change is shown.
+sectionRelDeltas :: Section -> [Bool]
+sectionRelDeltas = sTable >>> \case
+  TSummary _ sel -> filter sel timelineFields $> True
+  TCDFs    _ sel -> filter sel cdfFields      <&> not . noRelativeStats
 
 -- | A section's values: the summary's as text, the averages of the CDFs as numbers.
 sectionValues :: Section -> Either [Text] [NumField]
@@ -281,6 +312,31 @@ cell t = C (typstEscape t, NoCol, 0)
 rawCell :: Text -> TypstCell
 rawCell t = C (wrapIn "``" t, NoCol, 0)
 
+-- | The rendering precision of a field's values: derived from its width; shares to one decimal.
+valuePrecision :: Field DSelect p a -> Maybe Int
+valuePrecision f@Field{fWidth}
+  | isShare f = Just 1
+  | otherwise = succ <$> unWidth fWidth
+
+-- | The data dictionary for the reports' appendix, its texts escaped for Typst markup.
+typstDictionary :: Dictionary
+typstDictionary =
+  metricDictionary
+  { dBlockProp   = escape <$> dBlockProp   metricDictionary
+  , dClusterPerf = escape <$> dClusterPerf metricDictionary
+  }
+ where
+   escape e = e { deShortDesc = typstEscape (deShortDesc e), deDescription = typstEscape (deDescription e) }
+
+-- | A table row, opening a group of rows if it carries the group's heading.
+data TypstRow = TypstRow (Maybe Text) [TypstCell] deriving Show
+
+instance ToJSON TypstRow where
+  toJSON (TypstRow grp cells) = object
+    [ "group" .= fmap typstEscape grp
+    , "cells" .= cells
+    ]
+
 cellNumField :: NumField -> TypstCell
 cellNumField nf@(_, col) = C (typstEscape $ renderNumField nf, col, 0)
 
@@ -299,11 +355,11 @@ wrapIn _             = id
 
 renderTableTypst :: TmplSectionTypst -> TmplSectionTypst
 renderTableTypst tmpl@TmplTableTypst{..} =
-  tmpl {tstHeader = Util.head table, tstRows = tail table}
+  tmpl {tstHeader = Util.head table, tstRows = zipWith TypstRow (rowGroup <$> tstRowIds) (tail table)}
   where
     valCells = case tstVals of
       Left txts     -> map (map cell) txts
-      Right doubles -> map (map cellNumField) (insertDeltaRows doubles)
+      Right doubles -> map (map cellNumField) (insertDeltaRows tstRelDeltas doubles)
 
     runIds = if isRight tstVals
              then insertDeltaHeaders (rawCell <$> tstRunIds)
@@ -322,35 +378,39 @@ insertDeltaHeaders (base:rs@(_:_)) =
     extraCols = (: ["Δ", "Δ%"])
 insertDeltaHeaders x = x
 
-insertDeltaRows :: [[NumField]] -> [[NumField]]
-insertDeltaRows =
-  transpose . map go1 . transpose
+-- | Per run after the base: the absolute and the relative change; per row, whether the latter is shown.
+insertDeltaRows :: [Bool] -> [[NumField]] -> [[NumField]]
+insertDeltaRows relDeltas =
+  transpose . zipWith go1 relDeltas . transpose
   where
     noColoring  = (, NoCol)
 
-    go1 []      = error "insertDeltaRows: implementation error - empty row data"
-    go1 [r]     = [r]
-    go1 (r:rs)  = r : go (numFieldValue r) rs
+    go1 _   []     = error "insertDeltaRows: implementation error - empty row data"
+    go1 _   [r]    = [r]
+    go1 rel (r:rs) = r : go rel (numFieldValue r) rs
 
-    go _ [] = []
-    go base (x@((val, prec), _):xs) =
+    go _ _ [] = []
+    go rel base (x@((val, prec), _):xs) =
       let
         absDelta = val - base
-        relDelta = if base == 0 then nan else 100 * absDelta / base
+        -- relative to the base's magnitude; not defined across a change of sign
+        relDelta = if base == 0 || base * val < 0 then nan else 100 * absDelta / abs base
         -- the absolute delta is formatted like the values it's taken from
         absPrec  = prec <|> Just 3
         (valAbs, valDelta)
           | abs absDelta < threshold = ((if absDelta < 0.0 then -0.0 else 0.0, absPrec), (if base == 0 then nan else 0.0, Just 0))
           | otherwise                = ((absDelta, absPrec), (relDelta, Just $ if abs relDelta < 1.0 then 1 else 0))
-      in x : noColoring valAbs : noColoring valDelta : go base xs
+      in x : noColoring valAbs : noColoring (if rel then valDelta else (nan, Nothing)) : go rel base xs
 
 
 data TmplSectionTypst
   = TmplTableTypst
     { tstTitle        :: !Text
     , tstHeader       :: ![TypstCell]
-    , tstRows         :: ![[TypstCell]]
+    , tstRows         :: ![TypstRow]
     , tstRunIds       :: ![Text]
+    , tstRowIds       :: ![Text]
+    , tstRelDeltas    :: ![Bool]
     , tstRowDesc      :: ![Text]
     , tstVals         :: !(Either [[Text]] [[NumField]])
     }
@@ -369,7 +429,9 @@ liftTmplSectionTypst tstRunIds base runs =
   TmplTableTypst
     { tstTitle        = sTitle base
     , tstHeader       = []
-    , tstRows         = [[]]
+    , tstRows         = []
+    , tstRowIds       = sectionRowIds base
+    , tstRelDeltas    = sectionRelDeltas base
     , tstRowDesc      = sectionRowDescs base
     , ..
     }
@@ -391,9 +453,9 @@ extractAsText fieldSelr summ =
 extractAverage :: forall p a. (CDFFields a p, KnownCDF p)
     => (Field DSelect p a -> Bool) -> a p -> [NumField]
 extractAverage fieldSelr x =
-  fields' <&> \fld@Field{fId, fWidth} ->
-    let avg = if notAvailable x fld then nan else f fld
-    in ( (avg, succ <$> unWidth fWidth)
+  fields' <&> \fld@Field{fId} ->
+    let avg = if notAvailable x fld then nan else displayScale fld * f fld
+    in ( (avg, valuePrecision fld)
        , if FieldName fId `elem` fieldsWarnIfZero && avg == 0 then Yellow else NoCol )
  where
    fields' :: [Field DSelect p a]
@@ -408,9 +470,10 @@ generateTypst ::
          -> Maybe FilePath
          -> (SomeSummary, ClusterPerf, SomeBlockProp) -> [(SomeSummary, ClusterPerf, SomeBlockProp)]
          -> IO Text
-generateTypst typstFileName mScalingCSV theBase rest = do
+generateTypst typstPath mScalingCSV theBase rest = do
   ctx <- getReport metas (last templates & trManifest & getComponent "cardano-node" & ciVersion)
-  renderTypstTemplate "main_comparison.ede" $ mkTmplEnv ctx templates
+  chartEntries <- chartsFor (FP.takeDirectory typstPath) (tag <$> metas)
+  renderTypstTemplate "main_comparison.ede" $ mkTmplEnv ctx templates chartEntries
  where
    allRuns = theBase : rest
 
@@ -431,15 +494,15 @@ generateTypst typstFileName mScalingCSV theBase rest = do
        s : as -> (s, as)
        []     -> error "generateTypst: no sections"
 
-   mkTmplEnv rc runTempls = fromPairs $
+   mkTmplEnv rc runTempls chartEntries = fromPairs $
      [ "report"     .= rc
      , "base"       .= Util.head runTempls
      , "runs"       .= runTempls
      , "summary"    .= renderTableTypst summarySection
      , "analyses"   .= map renderTableTypst analysisSections
-     , "dictionary" .= metricDictionary
-     , "charts"     .= charts
-     , "typstFile"  .= typstFileName
+     , "dictionary" .= typstDictionary
+     , "charts"     .= chartEntries
+     , "typstFile"  .= FP.takeFileName typstPath
      ]
      ++ maybe [] (\csvFile -> ["scalingCSV" .= csvFile]) mScalingCSV
 
@@ -456,14 +519,15 @@ generateTypstReport typstPath mScalingCSV varianceInputs summ cp bp = do
   ctx <- getReport [sumMeta summ] (baseTmpl & trManifest & getComponent "cardano-node" & ciVersion)
   summaryFile  <- tableFile (summaryReportSection summ)
   sectionFiles <- mapM tableFile (analysesReportSections cp bp)
+  chartEntries <- chartsFor (FP.takeDirectory typstPath) [tag (sumMeta summ)]
   renderTypstTemplate "main_single.ede" $ fromPairs $
     [ "report"     .= ctx
     , "base"       .= baseTmpl
     , "runs"       .= [baseTmpl]
     , "summary"    .= summaryFile
     , "analyses"   .= sectionFiles
-    , "dictionary" .= metricDictionary
-    , "charts"     .= charts
+    , "dictionary" .= typstDictionary
+    , "charts"     .= chartEntries
     , "typstFile"  .= FP.takeFileName typstPath
     ]
     ++ maybe [] (\csvFile -> ["scalingCSV" .= csvFile]) mScalingCSV
@@ -515,6 +579,7 @@ generateTypstCDFs rc anchor fieldSelr aspect x =
   renderTypstSingle rc anchor
     (cell "metric" : fmap cell (fst (hdrsProjs @Integer)))
     (fields' <&> \f@Field{..} ->
+        TypstRow (rowGroup fId) $
         cell (fShortDesc <> ", " <> renderUnit fUnit)
         : zipWith3 (\col prec v -> cellNumField ((v, prec), coloring f col v))
                    [0 :: Int ..]
@@ -522,10 +587,25 @@ generateTypstCDFs rc anchor fieldSelr aspect x =
                    (values f))
  where
    -- A metric not available ('notAvailable') renders as such, except for its precision and size.
+   -- Values in the displayed unit; columns that mean nothing for the row are not shown:
+   -- the CoV of shares, and the spread of shares over blocks (0/1 values).
    values :: Field DSelect p a -> [Double]
    values f
      | notAvailable x f          = (nan <$ [1 .. 6 :: Int]) <> drop 6 (mapFieldWithKey x (snd hdrsProjs) f)
-     | otherwise                 = mapFieldWithKey x (snd hdrsProjs) f
+     | otherwise                 = zipWith3 shown [0 :: Int ..] scales (mapFieldWithKey x (snd hdrsProjs) f)
+    where
+      s = displayScale f
+      -- average, CoV, min, max, stddev, range, precision, size
+      scales = [s, 1, s, s, s, s, 1, 1]
+      shown col k v
+        | col == 1, noRelativeStats f                       = nan
+        | col `elem` [2 .. 5], isShare f, not interRun      = nan
+        | otherwise                                         = k * v
+
+   -- Inter-run statistics (variance reports): the spread of shares over runs is meaningful.
+   interRun = case aspect of
+     OfInterCDF       -> True
+     OfOverallDataset -> False
 
    -- Columns 0 and 2: average and min.
    coloring :: Field DSelect p a -> Int -> Double -> Coloring
@@ -542,8 +622,8 @@ generateTypstCDFs rc anchor fieldSelr aspect x =
    -- average, CoV, min, max, stddev, range, precision, size;
    -- field-derived precision as in the comparison report.
    colPrecs :: Field DSelect p a -> [Maybe Int]
-   colPrecs Field{fWidth} =
-     let prec = succ <$> unWidth fWidth
+   colPrecs f =
+     let prec = valuePrecision f
      in [prec, Just 3, prec, prec, prec, prec, Just 0, Just 0]
 
 generateTypstSummary :: forall f a. (a ~ Summary f, TimelineFields a)
@@ -552,6 +632,7 @@ generateTypstSummary rc anchor fieldSelr summ =
   renderTypstSingle rc anchor
     ["Parameter", "Value"]
     (filter fieldSelr timelineFields <&> \f ->
+        TypstRow Nothing
         [ cell (fShortDesc f)
         , cell (renderSummaryScalar summ f) ])
 
@@ -575,11 +656,11 @@ renderSummaryScalar summ f@Field{fSelect} =
 -- | Profiling data (if the run was profiled): one row per function, sorted by time share.
 generateTypstProfiling :: RenderConfig -> Anchor -> (ProfileEntry (CDF I) -> Bool) -> ProfilingData (CDF I) -> IO Text
 generateTypstProfiling rc anchor flt pd =
-  renderTypstSingle rc anchor (cell <$> header) (fmap cell <$> rows)
+  renderTypstSingle rc anchor (cell <$> header) (TypstRow Nothing . fmap cell <$> rows)
  where
    (header, rows) = profilingDataTable flt pd
 
-renderTypstSingle :: RenderConfig -> Anchor -> [TypstCell] -> [[TypstCell]] -> IO Text
+renderTypstSingle :: RenderConfig -> Anchor -> [TypstCell] -> [TypstRow] -> IO Text
 renderTypstSingle RenderConfig{rcDateVerMetadata, rcRunMetadata} anchor header rows =
   renderTypstTemplate "single_table.ede" $ fromPairs
     [ "anchor" .= object
@@ -589,17 +670,29 @@ renderTypstSingle RenderConfig{rcDateVerMetadata, rcRunMetadata} anchor header r
       )
     , "table" .= object
       [ "header" .= Util.head table
-      , "rows"   .= tail table
+      , "rows"   .= zipWith (\(TypstRow g _) cs -> TypstRow g cs) rows (tail table)
       ]
     ]
  where
    -- justify column-wise
-   table = transpose . map justifyCells . transpose $ header : rows
+   table = transpose . map justifyCells . transpose $ header : [ cs | TypstRow _ cs <- rows ]
 
 
 --
 -- charts to be plotted
 --
+
+-- | The charts, each with whether its data file exists for every run: the CDF file the run's
+--   analysis wrote, at the path the chart template reads it from (relative to the report's
+--   directory). Charts added after a run was analysed have none; the report notes them.
+chartsFor :: FilePath -> [Text] -> IO [Value]
+chartsFor reportDir tags =
+  forM charts $ \entry@DictEntry{deField} -> do
+    present <- and <$> forM tags (\t -> doesFileExist $
+      reportDir </> ".." </> ".." </> toS t </> "analysis" </> "cdf" </> toS deField <> ".cdf")
+    pure $ case toJSON entry of
+      Object o -> Object (KeyMap.insert "present" (Bool present) o)
+      v        -> v
 
 charts :: [DictEntry]
 charts =
@@ -615,7 +708,6 @@ charts =
     , "RSS"
 
     , "cdfStarted"
-    , "cdfBlkCtx"
     , "cdfLeading"
 
     , "cdfDensity"
@@ -628,7 +720,9 @@ charts =
     [ "cdfForgerLead"
     , "cdfForgerTicked"
     , "cdfForgerMemSnap"
+    , "cdfForgerPreparation"
     , "cdfForgerForge"
+    , "cdfForgerForgedCum"
     , "cdfForgerAnnounce"
     , "cdfForgerAnnounceCum"
     , "cdfForgerSend"

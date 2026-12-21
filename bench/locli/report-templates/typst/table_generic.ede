@@ -8,7 +8,9 @@
   ),
 
 {% for row in table.rows %}
-    {% for col in row.value %}{{ col.value.cont | justifyRight(col.value.width) }},  {% endfor %}
+{% if row.value.group %}  ..group({{ table.header | length }})[{{ row.value.group }}],
+{% endif %}
+    {% for col in row.value.cells %}{{ col.value.cont | justifyRight(col.value.width) }},  {% endfor %}
 {% endfor %}
 )
 ]
