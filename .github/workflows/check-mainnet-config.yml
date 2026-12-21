@@ -46,6 +46,8 @@ jobs:
           'mainnet-byron-genesis.json'
           'mainnet-checkpoints.json'
           'mainnet-config.json'
+          'mainnet-conway-genesis.json'
+          'mainnet-dijkstra-genesis.json'
           'mainnet-peer-snapshot.json'
           'mainnet-shelley-genesis.json'
           'mainnet-topology.json'
