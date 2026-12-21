@@ -198,7 +198,8 @@ The minor block-header protocol version is the self-reported software tag of
 as
 [`cip-0203-payload-definition.json`](cardano-node/cip-0203-payload-definition.json)
 defines, so a release needs no change to it. The major version must be below
-256, and the minor and patch versions below 16.
+256, and the minor and patch versions below 16. `cardano-node --version` prints
+the tag in hex and decimal.
 
 The payload bits 16 to 21 are reserved and must be 0. Change the payload only as
 CIP-0203 allows, by adding fields over them.
