@@ -201,9 +201,18 @@ with pkgs.lib; let
   # directory.
   beanConfigFile = "config-bean.json";
 
+  # `BEAN_LOCLI_TRACE=stdout` has bean write its trace lines, in the node's
+  # format, to stdout: the node writes its own there with trace forwarding
+  # on or off (tracing.nix), and the analysis reads them from there. Bean's
+  # shim sets it only when it gets a tracer socket flag, which the start
+  # script passes only with trace forwarding on, so set it here for either.
+  # The node name the trace lines carry comes from
+  # TRACE_DISPATCHER_LOGGING_HOSTNAME, which every start script exports.
   beanJavaPrelude = ''
     # Bean node override (NODE=bean): JVM flags for the bean node.
     export BEAN_JAVA_OPTS="${concatStringsSep " " (map beanJavaFlagEscaped beanJavaFlags)}''${BEAN_JAVA_OPTS:+ $BEAN_JAVA_OPTS}"
+    # Bean node override: trace lines to stdout, trace forwarding or not.
+    export BEAN_LOCLI_TRACE=stdout
   '';
 
   ##############################################################################
