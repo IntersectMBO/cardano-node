@@ -91,6 +91,7 @@ library
                         Cardano.Node.Protocol.Conway
                         Cardano.Node.Protocol.Dijkstra
                         Cardano.Node.Protocol.Shelley
+                        Cardano.Node.Protocol.SoftwareTag
                         Cardano.Node.Protocol.Types
                         Cardano.Node.Queries
                         Cardano.Node.Run
@@ -271,6 +272,7 @@ test-suite cardano-node-test
                         Test.Cardano.Node.Json
                         Test.Cardano.Node.LeaderCredentials
                         Test.Cardano.Node.POM
+                        Test.Cardano.Node.SoftwareTag
                         Test.Cardano.Node.TopLevel
                         Test.Cardano.Tracing.ForgingStats
                         Test.Cardano.Tracing.NewTracing.Consistency
