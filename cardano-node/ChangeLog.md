@@ -1,5 +1,13 @@
 # Changelog for cardano-node
 
+## Next version
+
+- The node requires a Dijkstra genesis in every configuration and reads it
+  whether or not `ExperimentalHardForksEnabled` is set. A configuration without
+  `DijkstraGenesisFile` fails with `key "DijkstraGenesisFile" not found`. With
+  `cardano-config` 5, the key and `DijkstraGenesisHash` move from `Testing` to
+  `Protocol` (format version 5), and older documents are migrated in memory.
+
 ## 11.3.0 -- 2026-12-20
 
 ### Changes

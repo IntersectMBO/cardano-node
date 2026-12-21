@@ -439,9 +439,9 @@ nodeProtocolConfigurationFromCardanoConfig cfg =
       (genFile (Cfg.conwayGenesis protoCfg))
       (genHash (Cfg.conwayGenesis protoCfg))
   dijkstraConfig =
-    fmap
-      (\h -> NodeDijkstraProtocolConfiguration (genFile h) (genHash h))
-      (strictMaybeToMaybe (Cfg.experimentalGenesis testCfg))
+    NodeDijkstraProtocolConfiguration
+      (genFile (Cfg.dijkstraGenesis protoCfg))
+      (genHash (Cfg.dijkstraGenesis protoCfg))
 
   hardforkConfig =
     NodeHardForkProtocolConfiguration
