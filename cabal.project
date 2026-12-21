@@ -138,3 +138,33 @@ if impl(ghc >= 9.14)
 -- IMPORTANT
 -- Do NOT add more source-repository-package stanzas here unless they are strictly
 -- temporary! Please read the section in CONTRIBUTING about updating dependencies.
+
+-- TODO Drop these once cardano-config 5.0.0.0, and the ouroboros-consensus,
+-- cardano-api and cardano-cli that build against it, are on CHaP.
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-config
+  tag: a0a47d43040c79d587846e0ff6a17d529e1245c8
+  --sha256: sha256-BmYh8RjnUTqjfE+kabl5mcoUJNzcsmt665tlcb8PmBg=
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-consensus
+  tag: 044e607234530c7eb5e0cc455cda9cdf5ad702c0
+  --sha256: sha256-loyX/NdZN5UIAmi4CuipBKXfic4VXBWnfWvpZwU4fU0=
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-api
+  tag: 2df32d3163095da148df954049f5a2856d8bb3aa
+  --sha256: sha256-dVSRcdvYC9euaB1ik0L5zkT/La4NU8GXgVwxKbc0t/s=
+  subdir:
+    cardano-api
+
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-cli
+  tag: faeb7f80d7c2fbbebc54f22a378dd25b2b6fdac6
+  --sha256: sha256-IOE3iPbwWTKBZRzvP1FOT91vpULYhM8W8HRy3rqDc88=
+  subdir:
+    cardano-cli
