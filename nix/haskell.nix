@@ -271,6 +271,7 @@ let
                 "configuration/cardano/mainnet-shelley-genesis.json"
                 "configuration/cardano/mainnet-alonzo-genesis.json"
                 "configuration/cardano/mainnet-conway-genesis.json"
+                "configuration/cardano/mainnet-dijkstra-genesis.json"
               ];
               cardanoTestnetGoldenFiles = [
                 "configuration/defaults/byron-mainnet"
@@ -338,7 +339,6 @@ let
                   # This define files included in the directory that will be passed to `H.getProjectBase` for this test:
                   filteredProjectBase = incl ../. (mainnetConfigFiles ++ cardanoTestnetGoldenFiles ++ [
                     "configuration/cardano/mainnet-topology.json"
-                    "configuration/cardano/mainnet-conway-genesis.json"
                     "scripts/babbage/alonzo-babbage-test-genesis.json"
                     "scripts/babbage/conway-babbage-test-genesis.json"
                   ]);
