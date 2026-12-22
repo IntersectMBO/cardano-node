@@ -44,6 +44,8 @@ let
       "BlockFetch.Server".severity = "Debug";
       "BlockchainTime".severity = "Notice";
       "ChainDB".severity = "Debug";
+      ## The base configuration silences AddBlockValidation; a block judged invalid stays visible.
+      "ChainDB.AddBlockEvent.AddBlockValidation.InvalidBlock".severity = "Info";
       "ChainDB.LedgerEvent.Flavor.V1".severity = "Silence";
       "ChainDB.LedgerEvent.Flavor.V2".severity = "Silence";
       "ChainDB.PerasCertDbEvent".severity = "Silence";
