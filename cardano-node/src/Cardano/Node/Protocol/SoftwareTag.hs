@@ -31,8 +31,8 @@ mkSoftwareTag :: Word8 -> Word32 -> Word32
 mkSoftwareTag implementationId payload =
   (payload .&. 0x3FFFFF) `shiftL` 8 .|. fromIntegral implementationId
 
--- | The version as @cip-0203-payload-definition.json@ lays it out, or 0 if a
--- component does not fit its bits.
+-- | The version as layout 0 of @cip-0203-payload-definition.json@ lays it out,
+-- or 0 if a component does not fit its bits.
 versionPayload :: Version -> Word32
 versionPayload v =
   case versionBranch v of
