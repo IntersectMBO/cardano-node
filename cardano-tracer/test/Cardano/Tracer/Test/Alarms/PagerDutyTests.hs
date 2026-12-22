@@ -15,14 +15,15 @@ module Cardano.Tracer.Test.Alarms.PagerDutyTests
   ( tests
   ) where
 
-import           Cardano.Logging (SeverityF (..), SeverityS (..))
+import           Cardano.Logging (SeverityF (..), SeverityS (..), Trace, contramapM')
 import           Cardano.Tracer.Configuration (AlarmsConsumerConfig (..))
 import           Cardano.Tracer.Handlers.Alarms.Consumers (AlarmConsumer (..), consumerFromConfig,
                    dispatch)
 import           Cardano.Tracer.Handlers.Alarms.PagerDuty (dedupKey)
 import           Cardano.Tracer.Handlers.Alarms.Types
-import           Cardano.Tracer.MetaTrace (TraceBundle (..), mkTraceBundle)
+import           Cardano.Tracer.MetaTrace (TraceBundle (..), TracerTrace (..), mkTraceBundle)
 
+import           Control.Concurrent (threadDelay)
 import           Control.Concurrent.Async (cancel)
 import           Control.Concurrent.Chan (Chan, newChan, readChan, writeChan)
 import           Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
@@ -32,6 +33,7 @@ import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as KeyMap
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString.Lazy as LBS
+import           Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import qualified Data.Map.Strict as Map
 import           Data.Maybe (isJust, isNothing)
 import           Data.Text (Text)
@@ -39,7 +41,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.IO as TIO
 import           Data.Time.Clock (getCurrentTime)
 import           Network.HTTP.Types (Header, Status, hAuthorization, hContentType, status202,
-                   status429)
+                   status400, status429, status500)
 import           Network.Wai (Application, rawPathInfo, requestHeaders, requestMethod, responseLBS,
                    strictRequestBody)
 import           Network.Wai.Handler.Warp (testWithApplication)
@@ -55,6 +57,9 @@ tests = testGroup "Test.Alarms.PagerDuty"
   [ testProperty "202: one POST with the documented event"   (once prop202)
   , testProperty "429 then 202: retried with the same body"  (once prop429ThenRetry)
   , testProperty "webhook: Bearer token from bearerTokenFile" (once propWebhookBearer)
+  , testProperty "202 traces TracerAlarmDelivered"           (once propDeliveredOutcome)
+  , testProperty "400 traces TracerAlarmPermanentlyFailed"   (once propPermanentOutcome)
+  , testProperty "5x 500 traces TracerAlarmPermanentlyFailed (exhausted)" (once propExhaustedOutcome)
   ]
 
 -- | A @202@ is a delivery: exactly one request, carrying the event shape
@@ -98,6 +103,83 @@ prop429ThenRetry = ioProperty $ withPagerDutyConsumer [status429, status202] \se
         ((seenBody <$> first) === (seenBody <$> second))
     , counterexample "no further request after the 202" (isNothing third)
     ]
+
+--------------------------------------------------------------------------------
+-- Escalation outcomes via the dummy path
+--------------------------------------------------------------------------------
+
+-- | A single @202@ transitions the alarm to @Delivered@, and
+--   'TracerAlarmDelivered' fires exactly once.
+propDeliveredOutcome :: Property
+propDeliveredOutcome = ioProperty $
+  withPagerDutyConsumerTraced [status202] \seen _consumer _tracer drained -> do
+    _ <- timeout 2_000_000 (readChan seen)
+    waitForOutcome drained
+    evs <- drained
+    pure $ counterexample (show evs) $ conjoin
+      [ counterexample "no TracerAlarmDelivered" $
+          any isDelivered evs
+      , counterexample "no PermanentlyFailed must fire on a 202" $
+          not (any isPermanentlyFailed evs)
+      ]
+ where
+  isDelivered TracerAlarmDelivered{} = True
+  isDelivered _                      = False
+
+-- | A @400@ is a permanent failure after a single attempt:
+--   'TracerAlarmPermanentlyFailed' fires, 'TracerAlarmRetrying' does not.
+propPermanentOutcome :: Property
+propPermanentOutcome = ioProperty $
+  withPagerDutyConsumerTraced [status400] \seen _consumer _tracer drained -> do
+    _ <- timeout 2_000_000 (readChan seen)
+    waitForOutcome drained
+    evs <- drained
+    pure $ counterexample (show evs) $ conjoin
+      [ counterexample "no TracerAlarmPermanentlyFailed" $
+          any isPermanentlyFailed evs
+      , counterexample "no TracerAlarmRetrying must fire on a 4xx" $
+          not (any isRetrying evs)
+      ]
+ where
+  isRetrying TracerAlarmRetrying{} = True
+  isRetrying _                      = False
+
+-- | Five @500@s run the retry budget out and trace
+--   'TracerAlarmPermanentlyFailed' with a reason that names \"exhausted\".
+propExhaustedOutcome :: Property
+propExhaustedOutcome = ioProperty $
+  withPagerDutyConsumerTraced
+    [status500, status500, status500, status500, status500]
+    \_seen _consumer _tracer drained -> do
+      waitForOutcome drained
+      evs <- drained
+      pure $ counterexample (show evs) $ conjoin
+        [ counterexample "no final TracerAlarmPermanentlyFailed" $
+            any isPermanentlyFailed evs
+        , counterexample "reason should name exhaustion" $
+            any isExhaustedReason evs
+        ]
+ where
+  isExhaustedReason TracerAlarmPermanentlyFailed{ttAlarmPermanentlyFailedReason = r}
+    = "exhausted" `Text.isPrefixOf` r
+  isExhaustedReason _ = False
+
+isPermanentlyFailed :: TracerTrace -> Bool
+isPermanentlyFailed TracerAlarmPermanentlyFailed{} = True
+isPermanentlyFailed _                              = False
+
+-- | Give the HTTP worker a moment to emit its terminal trace after the
+--   final HTTP response. Polls up to 5s.
+waitForOutcome :: IO [TracerTrace] -> IO ()
+waitForOutcome drained = go (50 :: Int)
+ where
+  go 0 = pure ()
+  go n = do
+    evs <- drained
+    if any terminal evs then pure () else threadDelay 100_000 >> go (n - 1)
+  terminal TracerAlarmDelivered{}         = True
+  terminal TracerAlarmPermanentlyFailed{} = True
+  terminal _                              = False
 
 -- | A @webhook@ consumer reads its token from @bearerTokenFile@ (stripped of
 --   the trailing newline) and sends it as a Bearer header, with the
@@ -171,6 +253,47 @@ withPagerDutyConsumer statuses action =
         }
         (action seen)
 
+-- | Variant of 'withPagerDutyConsumer' that captures every emitted
+--   'TracerTrace' and dispatches the alarm through the capturing tracer
+--   (both the worker's and the dispatch's traces end up in one list).
+withPagerDutyConsumerTraced
+  :: [Status]
+  -> (Chan Seen -> AlarmConsumer -> Trace IO TracerTrace -> IO [TracerTrace] -> IO a)
+  -> IO a
+withPagerDutyConsumerTraced statuses action =
+  withFakeEndpoint statuses \seen baseUrl ->
+    withKeyFile (routingKey <> "\n") \keyFile -> do
+      (tracer, drained) <- capturingTracer
+      bracket
+        (consumerFromConfig tracer AlarmsConsumerPagerDuty
+            { acpName           = "pd"
+            , acpEnabled        = Nothing
+            , acpFilter         = Nothing
+            , acpRoutingKeyFile = keyFile
+            , acpUrl            = Just (baseUrl <> "/v2/enqueue")
+            , acpQueueCapacity  = Nothing
+            , acpMaxBackoffSecs = Just 1
+            })
+        stopWorker
+        \consumer -> do
+          ev <- sampleEvent
+          dispatch tracer consumer ev
+          action seen consumer tracer drained
+ where
+  stopWorker = \case
+    ConsumerHttp{chWorker} -> cancel chWorker
+    ConsumerLog{}          -> pure ()
+    ConsumerFile{}         -> pure ()
+
+-- | Capture every 'TracerTrace' emitted via the returned tracer; the second
+--   action yields the captured sequence in emission order.
+capturingTracer :: IO (Trace IO TracerTrace, IO [TracerTrace])
+capturingTracer = do
+  ref <- newIORef []
+  let record = either (const (pure ())) (\t -> atomicModifyIORef' ref \ts -> (t : ts, ())) . snd
+      drained = reverse <$> readIORef ref
+  pure (contramapM' record, drained)
+
 -- | A fresh fake endpoint answering the scripted statuses. The action gets
 --   the requests it receives and its base URL.
 withFakeEndpoint :: [Status] -> (Chan Seen -> Text -> IO a) -> IO a
@@ -182,11 +305,14 @@ withFakeEndpoint statuses action = do
 
 -- | Builds a consumer from its configuration and stops its worker afterwards.
 withConsumer :: AlarmsConsumerConfig -> (AlarmConsumer -> IO a) -> IO a
-withConsumer cfg = bracket (consumerFromConfig cfg) stopWorker
+withConsumer cfg action = do
+  bundle <- mkTraceBundle (SeverityF (Just Warning))
+  bracket (consumerFromConfig (assorted bundle) cfg) stopWorker action
  where
   stopWorker = \case
     ConsumerHttp{chWorker} -> cancel chWorker
     ConsumerLog{}          -> pure ()
+    ConsumerFile{}         -> pure ()
 
 dispatchOnce :: AlarmConsumer -> AlarmEvent -> IO ()
 dispatchOnce consumer ev = do

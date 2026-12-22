@@ -83,7 +83,7 @@ newAlarmRegistry tracer AlarmsConfig
   } = do
   store     <- newAlarmStore alRetention
   authT     <- loadCredentials alAuthentication
-  consumers <- traverse consumerFromConfig alConsumers
+  consumers <- traverse (consumerFromConfig tracer) alConsumers
   tsRules   <- traverse timeseriesRuleFromConfig (fromMaybe [] alTimeseriesRules)
   for_ alTimeseriesStatePath \path -> do
     persisted <- loadTimeseriesState path
