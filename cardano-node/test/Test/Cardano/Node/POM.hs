@@ -97,6 +97,13 @@ testNodeConwayProtocolConfiguration =
     , npcConwayGenesisFileHash  = Nothing
     }
 
+testNodeDijkstraProtocolConfiguration :: NodeDijkstraProtocolConfiguration
+testNodeDijkstraProtocolConfiguration =
+  NodeDijkstraProtocolConfiguration
+    { npcDijkstraGenesisFile      = GenesisFile "dummmy-genesis-file"
+    , npcDijkstraGenesisFileHash  = Nothing
+    }
+
 testNodeHardForkProtocolConfiguration :: NodeHardForkProtocolConfiguration
 testNodeHardForkProtocolConfiguration =
   NodeHardForkProtocolConfiguration
@@ -131,7 +138,7 @@ testNodeProtocolConfiguration =
     testNodeShelleyProtocolConfiguration
     testNodeAlonzoProtocolConfiguration
     testNodeConwayProtocolConfiguration
-    Nothing -- Dijkstra configuration
+    testNodeDijkstraProtocolConfiguration
     testNodeHardForkProtocolConfiguration
     testNodeCheckpointsConfiguration
 
@@ -436,6 +443,7 @@ dummyRequiredValues = mconcat
   , ", \"ShelleyGenesisFile\": \"x\""
   , ", \"AlonzoGenesisFile\": \"x\""
   , ", \"ConwayGenesisFile\": \"x\""
+  , ", \"DijkstraGenesisFile\": \"x\""
   , ", \"LastKnownBlockVersion-Major\": 0"
   , ", \"LastKnownBlockVersion-Minor\": 0"
   , ", \"LastKnownBlockVersion-Alt\": 0"
