@@ -55,6 +55,7 @@ data ChainCommand
   |             PrepareDB   String [TextInputFile] SqliteOutputFile
   |    PrepareDBFromLines   String (JsonInputFile HostSummary) SqliteOutputFile
   | ListInterpretedNamespaces
+  | ListLegacyNamespaces
   |               UnlogDB   (JsonInputFile (RunLogs ()))
   |          DumpTraceFreqs
 
@@ -134,6 +135,8 @@ parseChainCommand =
        <*> optSqliteOutputFile        "db"              "DB output file")
    , op "list-interpreted-namespaces" "Print the namespaces locli interprets, one per line"
      (ListInterpretedNamespaces & pure)
+   , op "list-legacy-namespaces" "Print the interpreted namespaces of node builds before 11.3, one per line"
+     (ListLegacyNamespaces & pure)
    , op "dump-logobjects" "Dump lifted log object streams, alongside input files"
      (DumpLogObjects & pure)
    , op "dump-tracefreqs" "Dump host trace frequencies to JSON"
@@ -467,6 +470,11 @@ runChainCommand s
 runChainCommand s
   ListInterpretedNamespaces = do
     liftIO $ mapM_ (putStrLn . ShortText.toText) logObjectStreamInterpreterKeys
+    pure s
+
+runChainCommand s
+  ListLegacyNamespaces = do
+    liftIO $ mapM_ (putStrLn . ShortText.toText) legacyInterpretedNamespaces
     pure s
 
 runChainCommand s@State{sRun=Just run, sRunLogs=Just (rlLogs -> objs)}

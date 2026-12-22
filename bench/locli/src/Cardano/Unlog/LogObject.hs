@@ -22,6 +22,7 @@ module Cardano.Unlog.LogObject
   , LogObject (..)
   , loPretty
   , logObjectStreamInterpreterKeys
+  , legacyInterpretedNamespaces
   , LOBody (..)
   , CertOutcomeKind (..)
   , PreparedTxCounts (..)
@@ -433,6 +434,13 @@ interpreters = Map.fromList
 
 logObjectStreamInterpreterKeys :: [Text]
 logObjectStreamInterpreterKeys = Map.keys interpreters
+
+-- | Interpreted namespaces of node builds before 11.3, which no longer emit them.
+legacyInterpretedNamespaces :: [Text]
+legacyInterpretedNamespaces =
+  [ "Forge.Loop.BlockContext"
+  , "Forge.Loop.LedgerView"
+  ]
 
 data LOBody
   -- Every second:

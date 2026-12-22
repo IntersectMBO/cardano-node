@@ -239,6 +239,10 @@ prop_interpreters_covered_by_fixture = withTests 1 $ property $ do
   Set.toList (exempted `Set.difference` keys)    === []
   Set.toList (exempted `Set.intersection` covered) === []
 
+-- A legacy namespace (of node builds before 11.3) is one locli still interprets.
+prop_legacy_namespaces_interpreted = withTests 1 $ property $
+  filter (`notElem` logObjectStreamInterpreterKeys) legacyInterpretedNamespaces === []
+
 -- Interpreted namespaces without a real log line yet: the certification outcomes of a node
 -- that couldn't certify an endorser block. Their interpreters follow the payloads in
 -- ouroboros-consensus' tracing (Ouroboros.Consensus.Tracing.Consensus); they store into the
