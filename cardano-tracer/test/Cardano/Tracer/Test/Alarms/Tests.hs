@@ -512,19 +512,19 @@ propTraceRuleThreshold = forAll genSeverity \sev -> ioProperty do
   let expected = if sev >= Error then 1 else 0
   pure (length events === expected)
 
--- | Two matches whose timestamps land in the same 60s window collapse
--- into one alarm regardless of their severities. Both timestamps are
--- taken relative to a window-aligned boundary so we can guarantee they
--- land in the same window index.
+-- | Two matches at the same severity within one 60s window collapse to a
+--   single alarm; a higher severity in the same window raises a fresh
+--   alarm (severity is part of the dedup key).
 propTraceRuleSuppression :: Property
 propTraceRuleSuppression = ioProperty $ do
   registry <- newTestRegistry
   now      <- getCurrentTime
   let boundary = snapToWindow 60 now
   checkTraceObjectsForAlarms registry "node-1" [mkTraceObject Error boundary]
-  checkTraceObjectsForAlarms registry "node-1" [mkTraceObject Critical (addUTCTime 30 boundary)]
+  checkTraceObjectsForAlarms registry "node-1" [mkTraceObject Error (addUTCTime 20 boundary)]
+  checkTraceObjectsForAlarms registry "node-1" [mkTraceObject Critical (addUTCTime 40 boundary)]
   events <- readHistoryFiltered registry Nothing 10 emptyAlarmFilter
-  pure (length events === 1)
+  pure (length events === 2)
 
 -- | A match one full window after another raises a fresh alarm. The
 -- second timestamp is +60s from a window boundary, guaranteed to land
