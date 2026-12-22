@@ -26,6 +26,7 @@ module Cardano.Tracer.Configuration
   , AlarmsConsumerConfig (..)
   , AlarmsLimitsConfig (..)
   , AlarmsRetentionConfig (..)
+  , defaultRetention
   , AlarmsTimeseriesRuleConfig (..)
   , AlarmsTraceRuleConfig (..)
   , Certificate (..)
@@ -315,7 +316,7 @@ data AlarmsConfig = AlarmsConfig
   { alEndpoint           :: !Endpoint
   , alAllowOpenProducer  :: !(Maybe Bool)        -- ^ allow a tokenless producer
   , alAllowHttp          :: !(Maybe Bool)        -- ^ allow plain HTTP without a cert
-  , alRetention          :: !(Maybe AlarmsRetentionConfig)
+  , alRetention          :: !AlarmsRetentionConfig  -- ^ 'defaultRetention' if omitted
   , alLimits          :: !(Maybe AlarmsLimitsConfig)
   , alAuthentication  :: !AlarmsAuthConfig
   , alConsumers       :: ![AlarmsConsumerConfig]
@@ -337,7 +338,18 @@ instance FromJSON AlarmsConfig where
                     (withObject "Endpoint" (onlyKeys ["epHost", "epPort", "epForceSSL"]))
                     o "alEndpoint")
            v
-    genericParseJSON strictAlarmOptions v
+    -- Inject 'defaultRetention' when the YAML omits @alRetention@.
+    let v' = case v of
+          Aeson.Object o
+            | not (KeyMap.member "alRetention" o) ->
+                Aeson.Object (KeyMap.insert "alRetention"
+                                (toJSON defaultRetention) o)
+          _ -> v
+    genericParseJSON strictAlarmOptions v'
+
+-- | 7 days by age, 100,000 events by count.
+defaultRetention :: AlarmsRetentionConfig
+defaultRetention = AlarmsRetentionConfig (Just 604800) (Just 100000)
 
 -- | Options for the generic 'FromJSON' instances of the @alarms@ section.
 --   Unknown keys are an error. aeson ignores them by default, so a

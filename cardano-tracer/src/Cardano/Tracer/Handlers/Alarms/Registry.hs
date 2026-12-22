@@ -26,8 +26,7 @@ module Cardano.Tracer.Handlers.Alarms.Registry
 import           Cardano.Logging.Types (TraceObject)
 import           Cardano.Timeseries.AsText (asText)
 import           Cardano.Timeseries.Component (TimeseriesHandle, execute)
-import           Cardano.Tracer.Configuration (AlarmsConfig (..), AlarmsLimitsConfig (..),
-                   AlarmsRetentionConfig (..))
+import           Cardano.Tracer.Configuration (AlarmsConfig (..), AlarmsLimitsConfig (..))
 import           Cardano.Tracer.Handlers.Alarms.Auth
 import           Cardano.Tracer.Handlers.Alarms.Consumers
 import           Cardano.Tracer.Handlers.Alarms.Store
@@ -82,7 +81,7 @@ newAlarmRegistry tracer AlarmsConfig
   { alRetention, alConsumers, alAuthentication, alLimits
   , alTraceRules, alTimeseriesRules, alTimeseriesStatePath
   } = do
-  store     <- newAlarmStore (fromMaybe emptyRetention alRetention)
+  store     <- newAlarmStore alRetention
   authT     <- loadCredentials alAuthentication
   consumers <- traverse consumerFromConfig alConsumers
   tsRules   <- traverse timeseriesRuleFromConfig (fromMaybe [] alTimeseriesRules)
@@ -104,8 +103,6 @@ newAlarmRegistry tracer AlarmsConfig
     , arAuth                         = authT
     , arTracer                       = tracer
     }
- where
-  emptyRetention = AlarmsRetentionConfig Nothing Nothing
 
 -- | Accept a (possibly duplicate) producer submission. On a genuinely new
 --   event: insert into the store, then synchronously dispatch to every
