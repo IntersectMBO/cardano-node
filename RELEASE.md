@@ -201,8 +201,9 @@ defines, so a release needs no change to it. The major version must be below
 256, and the minor and patch versions below 16. `cardano-node --version` prints
 the tag in hex and decimal.
 
-The payload bits 16 to 21 are reserved and must be 0. Change the payload only as
-CIP-0203 allows, by adding fields over them.
+The payload bits 20 and 21 hold the layout version, 0 for this layout. Bits 16 to
+19 are reserved and must be 0. Add fields over them as CIP-0203 allows; change or
+remove a field only under a new layout version.
 
 ## Pre-release vs Full Release
 
