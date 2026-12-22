@@ -85,7 +85,8 @@ prop_blockProp_slot_and_height_battles = withTests 1 $ property $ do
 
 -- | The forger record from real forge-loop lines (test/data/forge-loop-fixture.jsonl): one host
 --   per source, renamed so each gets its own view -- node 11.1.1 ("pre113"), 11.3 with prepared
---   forging off ("nopf"), 11.3 prepared and discarded preparation ("prepared"), and a Leios log in
+--   forging off ("nopf"), 11.3 prepared and discarded preparation ("prepared"), the same two
+--   from node 11.3.0 with prepared forging on by default ("r1130"), and a Leios log in
 --   the settled form ("leios"; certifying and not, with endorser blocks, and a discarded
 --   certifying preparation). Expected values follow the forger bucket spec (11.3_BP.md), computed
 --   from the lines independently of locli; timings in ns.
@@ -119,7 +120,8 @@ prop_forger_record_from_real_lines = withTests 1 $ property $ do
    runFrom start = run { genesis = (genesis run) { systemStart = start } }
    systemStarts = Map.fromList
      [ (Host "pre113",   posix 1790598334), (Host "nopf",  posix 1797590820)
-     , (Host "prepared", posix 1797588278), (Host "leios", posix 1797499385) ]
+     , (Host "prepared", posix 1797588278), (Host "leios", posix 1797499385)
+     , (Host "r1130",    posix 1797879498) ]
    posix :: Integer -> UTCTime
    posix = posixSecondsToUTCTime . fromInteger
 
@@ -154,6 +156,12 @@ expectedForges =
   , ( "leios", 13635
     , [ ("Started", Just (-998837289)), ("BlkCtx", Nothing), ("LgrState", Just 99000), ("LgrView", Nothing), ("Leading", Just 403091), ("PrepStart", Just 87099), ("PrepTicked", Just 15226446), ("PrepCert", Just 41660199), ("PrepMemSnap", Just 82084593), ("PrepTxs", Just 10557), ("Preparation", Just 138981795), ("Prepared", Just (-859365304)), ("StartForge", Just 847296), ("Ticked", Just 14112107), ("MemSnap", Just 20526325), ("TxsSelected", Just 7762), ("EbForge", Nothing), ("Forged", Just 702250), ("ForgedCum", Just 36294740) ]
     , ForgeAttrs (Just ForgeUnprepared) True (Just Certifying) Nothing (Just (65, 0)) (Just False) False False )
+  , ( "r1130", 21391
+    , [ ("Started", Just (-999166687)), ("BlkCtx", Nothing), ("LgrState", Nothing), ("LgrView", Nothing), ("Leading", Just 426387), ("PrepStart", Just 108818), ("PrepTicked", Just 11412037), ("PrepCert", Just 45721), ("PrepMemSnap", Just 38060739), ("PrepTxs", Just 10388), ("Preparation", Just 49528885), ("Prepared", Just (-949102597)), ("StartForge", Just 1018694), ("Ticked", Nothing), ("MemSnap", Nothing), ("TxsSelected", Nothing), ("EbForge", Nothing), ("Forged", Just 1476301), ("ForgedCum", Just 2494995) ]
+    , ForgeAttrs (Just ForgePrepared) True (Just NotCertifiable) (Just "NoCertifiableAnnouncement") (Just (236, 0)) (Just False) False False )
+  , ( "r1130", 23132
+    , [ ("Started", Just (-998440054)), ("BlkCtx", Nothing), ("LgrState", Just 84906), ("LgrView", Nothing), ("Leading", Just 411875), ("PrepStart", Just 96576), ("PrepTicked", Just 91433), ("PrepCert", Just 37143), ("PrepMemSnap", Just 33962494), ("PrepTxs", Just 11904), ("Preparation", Just 34102974), ("Prepared", Just (-963828629)), ("StartForge", Just 1552797), ("Ticked", Just 85128), ("MemSnap", Just 38494386), ("TxsSelected", Just 9803), ("EbForge", Nothing), ("Forged", Just 1256376), ("ForgedCum", Just 41483396) ]
+    , ForgeAttrs (Just ForgeUnprepared) True (Just NotCertifiable) (Just "NoCertifiableAnnouncement") (Just (236, 0)) (Just False) False False )
   ]
 
 -- | The Leios conditions on the hand-built chain b0 .. b5. b1, b2, b3 and b5 announce endorser
