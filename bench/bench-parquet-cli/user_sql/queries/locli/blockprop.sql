@@ -20,7 +20,7 @@
 --   request   BlockFetch.Client.SendFetchRequest          (data.head, data.length)
 --   fetch     BlockFetch.Client.CompletedBlockFetch       (data.block)
 --   forge     Forge.Loop.ForgedBlock                      (data.block)
---   adopt     ChainDB.AddBlockEvent.AddedToCurrentChain   (data.newtip, chainLengthDelta, default 1)
+--   adopt     ChainDB.AddBlockEvent.AddedToCurrentChain   (data.newtip; chain length delta 1)
 --             Forge.Loop.AdoptedBlock                     (data.blockHash, blockSize; delta 1)
 --   announce  ChainSync.ServerHeader.Update: rising edge (risingEdge true), not
 --             a non-blocking read (blockingRead false), no rollBackTo
@@ -30,10 +30,18 @@
 -- any other event first, a second forge, or a request or fetch on the forger
 -- makes the node's entry for that block an error, which locli then leaves out.
 --
--- THE FORGE LOOP is read the way locli folds it: at each ForgedBlock, the
--- latest StartLeadershipCheck, BlockContext, LedgerState, LedgerView,
--- NodeIsLeader, ForgeTickedLedgerState and ForgingMempoolSnapshot traced by
--- that node at or before it (any slot).
+-- THE FORGE LOOP is read the way locli folds it: per node, the forge-loop
+-- traces about the forged block's slot (data.slot; BlockContext's
+-- data."current slot"), of each kind the first. The first StartForgePrepared /
+-- StartForgeUnprepared (the forging path) splits them: ForgeTickedLedgerState,
+-- ForgingMempoolSnapshot and PreparedTxs before it were done ahead of the
+-- slot, LedgerState and those after it in the slot; without StartForge*,
+-- every step was in the slot. A certification outcome (NotCertifiable,
+-- Certifying, NoLeiosCert, NoEndorserBlock, EndorserBlockNotApplicable,
+-- EndorserBlockCutShort) belongs to the preparation under way: the slot of the
+-- latest StartPreparing, unless that slot's PreparedTxs came in between.
+-- Not covered: the Leios figures (cdfForgerEbForge, cdfBlockCertifying,
+-- cdfBlockAnnouncesEb, cdfBlockEbQuorum*, cdfPeer{Fetch,Adoption}{Certifying,Other}).
 --
 -- THE MAIN CHAIN is locli's: from the highest block any node knows, one block
 -- back (the tip's propagation is still in flight), then along blockPrev of the
@@ -49,7 +57,7 @@
 --   min_adoptions := N       BMinimumAdoptions N: at least N other nodes noticed,
 --                            requested, fetched and adopted the block
 --   unitary := true          BUnitaryChainDelta: the forger's adoption had chain
---                            length delta 1
+--                            length delta 1 (not traced: every block passes)
 -- A field left out lets every block pass: locli_filter() is the empty filter.
 -- Without filters, the DEFAULT is locli_filter(min_adoptions := nodes - 1),
 -- nodes being the session's node-* processes.
@@ -100,7 +108,7 @@ FROM (
     END AS hash,
     CASE ns
       WHEN 'BlockFetch.Client.SendFetchRequest'        THEN CAST(data->>'$.length' AS BIGINT)
-      WHEN 'ChainDB.AddBlockEvent.AddedToCurrentChain' THEN coalesce(CAST(data->>'$.chainLengthDelta' AS BIGINT), 1)
+      WHEN 'ChainDB.AddBlockEvent.AddedToCurrentChain' THEN 1
       WHEN 'Forge.Loop.AdoptedBlock'                   THEN 1
     END AS len,
     CASE WHEN ns = 'Forge.Loop.AdoptedBlock' THEN CAST(data->>'$.blockSize' AS BIGINT) END AS size,
@@ -119,6 +127,9 @@ FROM (
          AND coalesce((data->'$.blockingRead') <> 'false'::JSON, true)
          AND NOT json_exists(data, '$.rollBackTo')))
 WHERE hash IS NOT NULL;
+
+-- The time from instant b to instant a, seconds (NULL when either is).
+CREATE OR REPLACE MACRO locli_dt(a, b) AS (epoch_ns(a) - epoch_ns(b)) / 1e9;
 
 -- locli's per-node entry for each block: one row per (process, hash), with the
 -- first instant of each event, the role (forger, observer, error) and the
@@ -176,30 +187,73 @@ WITH RECURSIVE
       SELECT hash FROM tip
     UNION ALL
       SELECT f.prev_hash FROM forges f JOIN chain c ON f.hash = c.hash WHERE f.block_no > 0),
-  loop AS MATERIALIZED (
-    SELECT process, ts, ns FROM raw
+  -- The forge loop (see THE FORGE LOOP above): its events in order per node.
+  lev AS MATERIALIZED (
+    SELECT process, ts, ns,
+           row_number() OVER (PARTITION BY process ORDER BY ts, seq) AS ord,
+           CAST(CASE WHEN ns = 'Forge.Loop.BlockContext' THEN data->>'$."current slot"'
+                     ELSE data->>'$.slot' END AS BIGINT)            AS slot,
+           CAST(data->>'$.partial' AS BOOLEAN)                       AS partial
+    FROM raw
     WHERE ns IN ( 'Forge.Loop.StartLeadershipCheck', 'Forge.Loop.BlockContext'
                 , 'Forge.Loop.LedgerState', 'Forge.Loop.LedgerView', 'Forge.Loop.NodeIsLeader'
-                , 'Forge.Loop.ForgeTickedLedgerState', 'Forge.Loop.ForgingMempoolSnapshot')),
-  st AS (SELECT process, ts FROM loop WHERE ns = 'Forge.Loop.StartLeadershipCheck'),
-  bc AS (SELECT process, ts FROM loop WHERE ns = 'Forge.Loop.BlockContext'),
-  ls AS (SELECT process, ts FROM loop WHERE ns = 'Forge.Loop.LedgerState'),
-  lv AS (SELECT process, ts FROM loop WHERE ns = 'Forge.Loop.LedgerView'),
-  ld AS (SELECT process, ts FROM loop WHERE ns = 'Forge.Loop.NodeIsLeader'),
-  tk AS (SELECT process, ts FROM loop WHERE ns = 'Forge.Loop.ForgeTickedLedgerState'),
-  ms AS (SELECT process, ts FROM loop WHERE ns = 'Forge.Loop.ForgingMempoolSnapshot'),
+                , 'Forge.Loop.StartPreparing', 'Forge.Loop.ForgeTickedLedgerState'
+                , 'Forge.Loop.ForgingMempoolSnapshot', 'Forge.Loop.PreparedTxs'
+                , 'Forge.Loop.StartForgePrepared', 'Forge.Loop.StartForgeUnprepared'
+                , 'Forge.Loop.ForgedEndorserBlock'
+                , 'Forge.Loop.NotCertifiable', 'Forge.Loop.Certifying', 'Forge.Loop.NoLeiosCert'
+                , 'Forge.Loop.NoEndorserBlock', 'Forge.Loop.EndorserBlockNotApplicable'
+                , 'Forge.Loop.EndorserBlockCutShort')),
+  -- A certification outcome belongs to the preparation under way: the latest
+  -- StartPreparing, unless that slot's PreparedTxs came in between.
+  preps AS (SELECT process, ord, slot FROM lev WHERE ns = 'Forge.Loop.StartPreparing'),
+  certs AS (
+    SELECT c.process, p.slot, min(c.ts) AS t_cert
+    FROM (SELECT * FROM lev
+          WHERE ns IN ( 'Forge.Loop.NotCertifiable', 'Forge.Loop.Certifying', 'Forge.Loop.NoLeiosCert'
+                      , 'Forge.Loop.NoEndorserBlock', 'Forge.Loop.EndorserBlockNotApplicable'
+                      , 'Forge.Loop.EndorserBlockCutShort')) c
+    ASOF JOIN preps p ON p.process = c.process AND p.ord < c.ord
+    WHERE NOT EXISTS (SELECT 1 FROM lev x
+                      WHERE x.process = c.process AND x.ns = 'Forge.Loop.PreparedTxs'
+                        AND x.slot = p.slot AND x.ord > p.ord AND x.ord < c.ord)
+    GROUP BY c.process, p.slot),
+  -- Per node and slot: the first event of each kind; the first StartForge*
+  -- splits the steps taken ahead (before it) from those in the slot.
+  sf AS (
+    SELECT process, slot, min(ord) AS sf_ord
+    FROM lev WHERE ns IN ('Forge.Loop.StartForgePrepared', 'Forge.Loop.StartForgeUnprepared')
+    GROUP BY process, slot),
+  fli AS MATERIALIZED (
+    SELECT l.process, l.slot
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.StartLeadershipCheck') AS t_start
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.BlockContext')         AS t_blkctx
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.LedgerView')           AS t_lgrview
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.NodeIsLeader')         AS t_lead
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.StartPreparing')       AS t_prepstart
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.ForgedEndorserBlock')  AS t_ebforged
+      , arg_min(l.ts, l.ord) FILTER (WHERE l.ord = s.sf_ord)                       AS t_startforge
+      , CASE arg_min(l.ns, l.ord) FILTER (WHERE l.ord = s.sf_ord)
+          WHEN 'Forge.Loop.StartForgePrepared'   THEN 'prepared'
+          WHEN 'Forge.Loop.StartForgeUnprepared' THEN 'unprepared' END             AS path
+      -- ahead of the slot (only with a StartForge*):
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.ForgeTickedLedgerState'  AND l.ord < s.sf_ord) AS t_prep_ticked
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.ForgingMempoolSnapshot' AND l.ord < s.sf_ord) AS t_prep_memsnap
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.PreparedTxs'            AND l.ord < s.sf_ord) AS t_prep_txs
+      , arg_min(l.partial, l.ord) FILTER (WHERE ns = 'Forge.Loop.PreparedTxs'       AND l.ord < s.sf_ord) AS prep_partial
+      -- in the slot (all of them without a StartForge*):
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.LedgerState'            AND l.ord > coalesce(s.sf_ord, 0)) AS t_lgrstate
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.ForgeTickedLedgerState'  AND l.ord > coalesce(s.sf_ord, 0)) AS t_ticked
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.ForgingMempoolSnapshot' AND l.ord > coalesce(s.sf_ord, 0)) AS t_memsnap
+      , arg_min(l.ts, l.ord) FILTER (WHERE ns = 'Forge.Loop.PreparedTxs'            AND l.ord > coalesce(s.sf_ord, 0)) AS t_txs
+      , arg_min(l.partial, l.ord) FILTER (WHERE ns = 'Forge.Loop.PreparedTxs'       AND l.ord > coalesce(s.sf_ord, 0)) AS txs_partial
+    FROM lev l LEFT JOIN sf s ON s.process = l.process AND s.slot = l.slot
+    GROUP BY l.process, l.slot),
   fl AS (
-    SELECT f.*, slot_start(f.slot_no) AS slot_start,
-           st.ts AS t_start, bc.ts AS t_blkctx, ls.ts AS t_lgrstate, lv.ts AS t_lgrview,
-           ld.ts AS t_lead, tk.ts AS t_ticked, ms.ts AS t_memsnap
+    SELECT f.*, slot_start(f.slot_no) AS slot_start, i.* EXCLUDE (process, slot), ce.t_cert
     FROM forges f SEMI JOIN chain c ON c.hash = f.hash
-    ASOF LEFT JOIN st ON st.process = f.process AND st.ts <= f.t_forge
-    ASOF LEFT JOIN bc ON bc.process = f.process AND bc.ts <= f.t_forge
-    ASOF LEFT JOIN ls ON ls.process = f.process AND ls.ts <= f.t_forge
-    ASOF LEFT JOIN lv ON lv.process = f.process AND lv.ts <= f.t_forge
-    ASOF LEFT JOIN ld ON ld.process = f.process AND ld.ts <= f.t_forge
-    ASOF LEFT JOIN tk ON tk.process = f.process AND tk.ts <= f.t_forge
-    ASOF LEFT JOIN ms ON ms.process = f.process AND ms.ts <= f.t_forge),
+    LEFT JOIN fli i ON i.process = f.process AND i.slot = f.slot_no
+    LEFT JOIN certs ce ON ce.process = f.process AND ce.slot = f.slot_no),
   -- Observations (locli's BlockObservation): observer entries with notice,
   -- request and fetch.
   obs AS (
@@ -230,19 +284,39 @@ SELECT
   , coalesce(r.slot_battle, 0)                                            AS slot_battle
   , coalesce(r.height_battle, 0)                                          AS height_battle
   , c.t_forge
+  , c.path
+  , c.t_prepstart IS NOT NULL                                                  AS prep_ahead
+  -- the transactions that went into the block: selected in the slot, else ahead
+  , CASE WHEN c.t_txs IS NOT NULL THEN c.txs_partial ELSE c.prep_partial END   AS txs_partial
   -- locli's BlockForge timings, seconds:
-  , (epoch_ns(c.t_start) - epoch_ns(c.slot_start)) / 1e9                  AS forger_start
-  , (epoch_ns(c.t_blkctx) - epoch_ns(c.t_start)) / 1e9                    AS forger_blkctx
-  , (epoch_ns(c.t_lgrstate) - epoch_ns(c.t_blkctx)) / 1e9                 AS forger_lgrstate
-  , (epoch_ns(c.t_lgrview) - epoch_ns(c.t_lgrstate)) / 1e9                AS forger_lgrview
-  , (epoch_ns(c.t_lead) - epoch_ns(coalesce(c.t_lgrview, c.t_start))) / 1e9 AS forger_lead
-  , (epoch_ns(c.t_ticked) - epoch_ns(c.t_lead)) / 1e9                     AS forger_ticked
-  , (epoch_ns(c.t_memsnap) - epoch_ns(c.t_ticked)) / 1e9                  AS forger_memsnap
-  , (epoch_ns(c.t_forge) - epoch_ns(coalesce(c.t_memsnap, c.t_lead))) / 1e9 AS forger_forge
-  , (epoch_ns(c.t_announce) - epoch_ns(c.t_forge)) / 1e9                  AS forger_announce
-  , (epoch_ns(c.t_announce) - epoch_ns(c.slot_start)) / 1e9               AS forger_announce_cum
-  , (epoch_ns(c.t_send) - epoch_ns(c.t_forge)) / 1e9                      AS forger_send
-  , (epoch_ns(c.t_adopt) - epoch_ns(c.t_forge)) / 1e9                     AS forger_adoption
+  , locli_dt(c.t_start, c.slot_start)                                          AS forger_start
+  , locli_dt(c.t_blkctx, c.t_start)                                            AS forger_blkctx
+  , CASE WHEN c.path IS NOT NULL THEN locli_dt(c.t_lgrstate, c.t_startforge)
+         ELSE locli_dt(c.t_lgrstate, c.t_blkctx) END                           AS forger_lgrstate
+  , locli_dt(c.t_lgrview, c.t_lgrstate)                                        AS forger_lgrview
+  , coalesce(locli_dt(c.t_lead, c.t_lgrview), locli_dt(c.t_lead, c.t_start))   AS forger_lead
+  , locli_dt(c.t_prepstart, c.t_lead)                                          AS forger_prep_start
+  , locli_dt(c.t_prep_ticked, c.t_prepstart)                                   AS forger_prep_ticked
+  , locli_dt(c.t_cert, c.t_prep_ticked)                                        AS forger_prep_cert
+  , locli_dt(c.t_prep_memsnap, coalesce(c.t_cert, c.t_prep_ticked))            AS forger_prep_memsnap
+  , locli_dt(c.t_prep_txs, c.t_prep_memsnap)                                   AS forger_prep_txs
+  , locli_dt(c.t_prep_txs, c.t_prepstart)                                      AS forger_preparation
+  , locli_dt(c.t_prep_txs, c.slot_start)                                       AS forger_prepared
+  , locli_dt(c.t_startforge, c.slot_start)                                     AS forger_start_forge
+  , CASE WHEN c.path IS NOT NULL THEN locli_dt(c.t_ticked, coalesce(c.t_lgrstate, c.t_startforge))
+         ELSE locli_dt(c.t_ticked, c.t_lead) END                               AS forger_ticked
+  , locli_dt(c.t_memsnap, c.t_ticked)                                          AS forger_memsnap
+  , locli_dt(c.t_txs, c.t_memsnap)                                             AS forger_txs_selected
+  , locli_dt(c.t_ebforged, c.t_startforge)                                     AS forger_eb_forge
+  , CASE c.path
+      WHEN 'prepared'   THEN locli_dt(c.t_forge, coalesce(c.t_ebforged, c.t_startforge))
+      WHEN 'unprepared' THEN locli_dt(c.t_forge, coalesce(c.t_txs, c.t_memsnap, c.t_ticked, c.t_startforge))
+      ELSE coalesce(locli_dt(c.t_forge, c.t_memsnap), locli_dt(c.t_forge, c.t_lead)) END AS forger_forge
+  , locli_dt(c.t_forge, c.slot_start)                                          AS forger_forged_cum
+  , locli_dt(c.t_announce, c.t_forge)                                          AS forger_announce
+  , locli_dt(c.t_announce, c.slot_start)                                       AS forger_announce_cum
+  , locli_dt(c.t_send, c.t_forge)                                              AS forger_send
+  , locli_dt(c.t_adopt, c.t_forge)                                             AS forger_adoption
   , (flt.v.first_slot IS NULL OR c.slot_no >= flt.v.first_slot)
     AND (flt.v.last_slot IS NULL OR c.slot_no <= flt.v.last_slot)         AS slot_accepted
   , (flt.v.first_slot IS NULL OR c.slot_no >= flt.v.first_slot)
@@ -279,9 +353,9 @@ WHERE o.t_notice IS NOT NULL AND o.t_request IS NOT NULL AND o.t_fetch IS NOT NU
 -- locli's CDF of a list of samples (Data.CDF.cdfZ over stdCentiles): size,
 -- average, median, sample standard deviation, range and the standard
 -- centiles, each the sorted sample at index min(floor(n * c), n - 1). An empty
--- list gives zeros, as in locli.
+-- list (or NULL, an aggregate over no rows) gives zeros, as in locli.
 CREATE OR REPLACE MACRO locli_cdf(xs) AS (
-  WITH s AS (SELECT list_sort(xs) AS v, len(xs) AS n)
+  WITH s AS (SELECT list_sort(coalesce(xs, [])) AS v, len(coalesce(xs, [])) AS n)
   SELECT {
     'size':    n,
     'average': CASE WHEN n = 0 THEN 0 ELSE list_avg(v) END,
