@@ -9,7 +9,7 @@
 
 -- 'AlarmsConsumerConfig' is a sum type whose constructors define disjoint
 -- record fields (acl* for 'AlarmsConsumerLog', acw* for 'AlarmsConsumerWebhook',
--- acp* for 'AlarmsConsumerPagerDuty').
+-- acp* for 'AlarmsConsumerPagerDuty', acf* for 'AlarmsConsumerFile').
 -- Every use in this module is via 'RecordWildCards'\/'NamedFieldPuns' pattern
 -- binding, never as a selector function, so the generated partial selectors
 -- are harmless here.
@@ -180,6 +180,12 @@ data AlarmsConsumerConfig
       , acpUrl            :: !(Maybe Text)           -- ^ Events API endpoint (default: PagerDuty's)
       , acpQueueCapacity  :: !(Maybe Int)            -- ^ bounded buffer (default 1000)
       , acpMaxBackoffSecs :: !(Maybe Int)            -- ^ retry backoff cap, seconds (default 300)
+      }
+  | AlarmsConsumerFile
+      { acfName    :: !Text
+      , acfEnabled :: !(Maybe Bool)
+      , acfFilter  :: !(Maybe AlarmFilterConfig)
+      , acfPath    :: !FilePath                      -- ^ file the consumer appends alarms to
       }
   deriving stock (Eq, Show, Generic)
 
@@ -589,6 +595,7 @@ wellFormed TracerConfig
   consumerName AlarmsConsumerLog{aclName}       = aclName
   consumerName AlarmsConsumerWebhook{acwName}   = acwName
   consumerName AlarmsConsumerPagerDuty{acpName} = acpName
+  consumerName AlarmsConsumerFile{acfName}      = acfName
 
   nullAddress :: Address -> Bool
   nullAddress (Net.LocalPipe address)       = null address

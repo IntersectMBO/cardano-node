@@ -1,3 +1,4 @@
+{-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE NumericUnderscores #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -14,17 +15,18 @@ module Cardano.Tracer.Test.Alarms.Tests
   ) where
 
 import           Cardano.Logging (DetailLevel (..), SeverityF (..), SeverityS (..),
-                   TraceObject (..))
+                   TraceObject (..), contramapM')
 import           Cardano.Tracer.Configuration
 import           Cardano.Tracer.Handlers.Alarms.Auth (ProducerCredential (..), bearerToken,
                    loadCredentials, lookupProducer, openProducer)
-import           Cardano.Tracer.Handlers.Alarms.Consumers (Outcome (..), classify, consumerFromConfig)
+import           Cardano.Tracer.Handlers.Alarms.Consumers (AlarmConsumer (..), Outcome (..),
+                   classify, consumerFromConfig, dispatch)
 import           Cardano.Tracer.Handlers.Alarms.PagerDuty (dedupKey, pagerDutyEvent,
                    pagerDutySeverity)
 import           Cardano.Tracer.Handlers.Alarms.Registry
 import           Cardano.Tracer.Handlers.Alarms.Store
 import           Cardano.Tracer.Handlers.Alarms.Types
-import           Cardano.Tracer.MetaTrace (TraceBundle (..), mkTraceBundle)
+import           Cardano.Tracer.MetaTrace (TraceBundle (..), TracerTrace (..), mkTraceBundle)
 
 import           Control.Concurrent.Async (forConcurrently)
 import           Control.Exception (IOException, bracket, try)
@@ -36,6 +38,7 @@ import           Data.Aeson.Types (parseEither)
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString.Lazy as BSL
 import           Data.Either (isLeft)
+import           Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import           Data.Foldable (traverse_)
 import qualified Data.List as List
 import           Data.List.NonEmpty (NonEmpty (..))
@@ -99,6 +102,10 @@ tests = testGroup "Test.Alarms"
       ]
   , testGroup "webhook"
       [ testProperty "bearerTokenFile parses, inline bearerToken is rejected" propWebhookTokenConfig
+      ]
+  , testGroup "file consumer"
+      [ testProperty "writes one JSON line per alarm to the configured path" propFileConsumerWrites
+      , testProperty "write failure traces TracerAlarmDropped"               propFileConsumerWriteFailed
       ]
   , testGroup "pagerduty"
       [ testProperty "severity maps onto PagerDuty's four levels"    propPdSeverityTable
@@ -834,7 +841,8 @@ propPdConsumerConfig = once $ conjoin
 
 propPdEmptyKeyRejected :: Property
 propPdEmptyKeyRejected = once $ ioProperty $ withTokenFile "  \n" \keyFile -> do
-  r <- try @IOException $ consumerFromConfig AlarmsConsumerPagerDuty
+  bundle <- mkTraceBundle (SeverityF (Just Warning))
+  r <- try @IOException $ consumerFromConfig (assorted bundle) AlarmsConsumerPagerDuty
          { acpName           = "oncall"
          , acpEnabled        = Nothing
          , acpFilter         = Nothing
@@ -884,6 +892,65 @@ propPdDuplicateName = once $
           , AlarmsConsumerPagerDuty "oncall" Nothing Nothing "/run/key" Nothing Nothing Nothing
           ]
       }
+
+--------------------------------------------------------------------------------
+-- File consumer
+--------------------------------------------------------------------------------
+
+-- | A file consumer appends one JSON-encoded 'AlarmEvent' per dispatch to the
+--   configured path. Decoding the file's contents yields the same event back.
+propFileConsumerWrites :: Property
+propFileConsumerWrites = forAll genEvent \ev -> ioProperty $ withTempPath \path -> do
+  bundle   <- mkTraceBundle (SeverityF (Just Warning))
+  consumer <- consumerFromConfig (assorted bundle) (fileConsumerAt path)
+  dispatch (assorted bundle) consumer ev
+  -- Close the consumer's append handle before reading; GHC's I/O manager
+  -- refuses to open a file for read that it already has open for append.
+  case consumer of
+    ConsumerFile{cfHandle} -> hClose cfHandle
+    _                      -> pure ()
+  contents <- BSL.readFile path
+  pure $ case decode contents of
+    Just ev' -> ev === ev'
+    Nothing  -> counterexample ("decode failed; got: " <> show contents) (property False)
+
+-- | When the file consumer's write fails (handle closed under it), the
+--   dispatch returns without throwing and traces 'TracerAlarmDropped' with a
+--   "write failed" reason.
+propFileConsumerWriteFailed :: Property
+propFileConsumerWriteFailed = forAll genEvent \ev -> ioProperty $ withTempPath \path -> do
+  ref <- newIORef []
+  let tracer = contramapM' $
+        either (const (pure ())) (\t -> atomicModifyIORef' ref \ts -> (t : ts, ())) . snd
+  consumer <- consumerFromConfig tracer (fileConsumerAt path)
+  case consumer of
+    ConsumerFile{cfHandle} -> hClose cfHandle
+    _                      -> pure ()
+  dispatch tracer consumer ev
+  evs <- reverse <$> readIORef ref
+  pure $ counterexample ("expected a TracerAlarmDropped; got: " <> show evs)
+    (any isDropped evs)
+ where
+  isDropped TracerAlarmDropped{} = True
+  isDropped _                    = False
+
+fileConsumerAt :: FilePath -> AlarmsConsumerConfig
+fileConsumerAt path = AlarmsConsumerFile
+  { acfName    = "test-file"
+  , acfEnabled = Nothing
+  , acfFilter  = Nothing
+  , acfPath    = path
+  }
+
+-- | Fresh empty file path on disk; removed after use.
+withTempPath :: (FilePath -> IO a) -> IO a
+withTempPath = bracket acquire removeFile
+ where
+  acquire = do
+    tmpDir      <- getTemporaryDirectory
+    (path, hdl) <- openTempFile tmpDir "alarm-file-consumer"
+    hClose hdl
+    pure path
 
 -- | The JSON value at a path of object keys.
 jsonAt :: [Aeson.Key] -> Aeson.Value -> Maybe Aeson.Value

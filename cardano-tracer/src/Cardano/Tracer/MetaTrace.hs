@@ -106,6 +106,31 @@ data TracerTrace
     , ttAlarmDispatchedSeverity :: SeverityS
     , ttAlarmDispatchedSummary  :: Text
     }
+  | TracerAlarmDelivered
+    { ttAlarmDeliveredConsumer :: Text
+    , ttAlarmDeliveredEventId  :: Text
+    }
+  | TracerAlarmRetrying
+    { ttAlarmRetryingConsumer     :: Text
+    , ttAlarmRetryingEventId      :: Text
+    , ttAlarmRetryingReason       :: Text
+    , ttAlarmRetryingBackoffSecs  :: Int
+    , ttAlarmRetryingAttemptsLeft :: Int
+    }
+  | TracerAlarmPermanentlyFailed
+    { ttAlarmPermanentlyFailedConsumer :: Text
+    , ttAlarmPermanentlyFailedEventId  :: Text
+    , ttAlarmPermanentlyFailedReason   :: Text
+    }
+  | TracerAlarmDropped
+    { ttAlarmDroppedConsumer :: Text
+    , ttAlarmDroppedEventId  :: Text
+    , ttAlarmDroppedReason   :: Text
+    }
+  | TracerAlarmCancelled
+    { ttAlarmCancelledConsumer :: Text
+    , ttAlarmCancelledEventId  :: Text
+    }
   | TracerAlarmHistoryRead
     { ttAlarmHistoryReader      :: Text
     , ttAlarmHistoryResultCount :: Int
@@ -241,6 +266,36 @@ instance LogFormatting TracerTrace where
       , "severity" .= ttAlarmDispatchedSeverity
       , "summary"  .= ttAlarmDispatchedSummary
       ]
+    TracerAlarmDelivered{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmDelivered"
+      , "consumer" .= ttAlarmDeliveredConsumer
+      , "eventId"  .= ttAlarmDeliveredEventId
+      ]
+    TracerAlarmRetrying{..} -> mconcat
+      [ "kind"         .= AE.String "TracerAlarmRetrying"
+      , "consumer"     .= ttAlarmRetryingConsumer
+      , "eventId"      .= ttAlarmRetryingEventId
+      , "reason"       .= ttAlarmRetryingReason
+      , "backoffSecs"  .= ttAlarmRetryingBackoffSecs
+      , "attemptsLeft" .= ttAlarmRetryingAttemptsLeft
+      ]
+    TracerAlarmPermanentlyFailed{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmPermanentlyFailed"
+      , "consumer" .= ttAlarmPermanentlyFailedConsumer
+      , "eventId"  .= ttAlarmPermanentlyFailedEventId
+      , "reason"   .= ttAlarmPermanentlyFailedReason
+      ]
+    TracerAlarmDropped{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmDropped"
+      , "consumer" .= ttAlarmDroppedConsumer
+      , "eventId"  .= ttAlarmDroppedEventId
+      , "reason"   .= ttAlarmDroppedReason
+      ]
+    TracerAlarmCancelled{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmCancelled"
+      , "consumer" .= ttAlarmCancelledConsumer
+      , "eventId"  .= ttAlarmCancelledEventId
+      ]
     TracerAlarmHistoryRead{..} -> mconcat
       [ "kind"        .= AE.String "TracerAlarmHistoryRead"
       , "reader"      .= ttAlarmHistoryReader
@@ -280,6 +335,11 @@ instance MetaTrace TracerTrace where
     namespaceFor TracerAlarmDuplicate {} = Namespace [] ["AlarmDuplicate"]
     namespaceFor TracerAlarmRejected {} = Namespace [] ["AlarmRejected"]
     namespaceFor TracerAlarmDispatched {} = Namespace [] ["AlarmDispatched"]
+    namespaceFor TracerAlarmDelivered {} = Namespace [] ["AlarmDelivered"]
+    namespaceFor TracerAlarmRetrying {} = Namespace [] ["AlarmRetrying"]
+    namespaceFor TracerAlarmPermanentlyFailed {} = Namespace [] ["AlarmPermanentlyFailed"]
+    namespaceFor TracerAlarmDropped {} = Namespace [] ["AlarmDropped"]
+    namespaceFor TracerAlarmCancelled {} = Namespace [] ["AlarmCancelled"]
     namespaceFor TracerAlarmHistoryRead {} = Namespace [] ["AlarmHistoryRead"]
     namespaceFor TracerAlarmTimeseriesEvalFailed {} = Namespace [] ["AlarmTimeseriesEvalFailed"]
 
@@ -310,6 +370,11 @@ instance MetaTrace TracerTrace where
     severityFor (Namespace _ ["AlarmDuplicate"]) _ = Just Debug
     severityFor (Namespace _ ["AlarmRejected"]) _ = Just Warning
     severityFor (Namespace _ ["AlarmDispatched"]) _ = Just Info
+    severityFor (Namespace _ ["AlarmDelivered"]) _ = Just Info
+    severityFor (Namespace _ ["AlarmRetrying"]) _ = Just Warning
+    severityFor (Namespace _ ["AlarmPermanentlyFailed"]) _ = Just Error
+    severityFor (Namespace _ ["AlarmDropped"]) _ = Just Warning
+    severityFor (Namespace _ ["AlarmCancelled"]) _ = Just Warning
     severityFor (Namespace _ ["AlarmHistoryRead"]) _ = Just Info
     severityFor (Namespace _ ["AlarmTimeseriesEvalFailed"]) _ = Just Warning
     severityFor _ _ = Nothing
@@ -344,6 +409,11 @@ instance MetaTrace TracerTrace where
       , Namespace [] ["AlarmDuplicate"]
       , Namespace [] ["AlarmRejected"]
       , Namespace [] ["AlarmDispatched"]
+      , Namespace [] ["AlarmDelivered"]
+      , Namespace [] ["AlarmRetrying"]
+      , Namespace [] ["AlarmPermanentlyFailed"]
+      , Namespace [] ["AlarmDropped"]
+      , Namespace [] ["AlarmCancelled"]
       , Namespace [] ["AlarmHistoryRead"]
       , Namespace [] ["AlarmTimeseriesEvalFailed"]
       ]
