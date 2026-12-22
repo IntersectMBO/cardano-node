@@ -56,12 +56,19 @@
 --                      adopted it, which is what Forge.Loop.DidntAdoptBlock
 --                      leaves behind.
 --
+-- * forger_path        The path of the forger's adoption: 'extend' or
+--   (NULL)             'switch', as v_block_adoptions states it.
+--
 -- * peer_process       The other node that adopted it. NULL only on the
 --   (NULL)             single row of a block no peer adopted, as is
 --                      peer_adopted_at.
 --
 -- * peer_adopted_at    When that peer put it on its chain, by either path,
 --   (NULL)             from v_block_adoptions verbatim.
+--
+-- * peer_path          The path of that adoption: 'extend' or 'switch'.
+--   (NULL)             A delay measured to a 'switch' adoption includes the
+--                      switch (v_block_adoptions).
 --
 -- Example (in chronological order):
 ------------------------------------
@@ -102,20 +109,20 @@
 CREATE OR REPLACE VIEW v_block_adoptions_by_peer AS
 WITH
   by_forger AS (
-    SELECT f.hash, f.block_no, f.slot_no, f.process, a.ts AS adopted_at
+    SELECT f.hash, f.block_no, f.slot_no, f.process, a.ts AS adopted_at, a.path
     FROM v_block_forged f
     LEFT JOIN v_block_adoptions a ON a.hash = f.hash AND a.process = f.process),
   by_peer AS (
     SELECT b.hash, b.block_no, b.slot_no, b.process AS forger_process,
-           b.adopted_at AS forger_adopted_at,
-           a.process AS peer_process, a.ts AS peer_adopted_at
+           b.adopted_at AS forger_adopted_at, b.path AS forger_path,
+           a.process AS peer_process, a.ts AS peer_adopted_at, a.path AS peer_path
     FROM v_block_adoptions a
     JOIN by_forger b ON b.hash = a.hash AND a.process <> b.process)
 SELECT * FROM by_peer
 UNION ALL
 -- A block no peer adopted: one row, peer columns NULL.
-SELECT b.hash, b.block_no, b.slot_no, b.process, b.adopted_at, NULL, NULL
+SELECT b.hash, b.block_no, b.slot_no, b.process, b.adopted_at, b.path, NULL, NULL, NULL
 FROM by_forger b
 ANTI JOIN by_peer p ON p.hash = b.hash;
 
-COMMENT ON VIEW v_block_adoptions_by_peer IS 'tier 2: every adoption by a peer with the forger''s own adoption alongside, one row per (block, peer); every forged block has a row (previously: block_adoptions_by_peer)';
+COMMENT ON VIEW v_block_adoptions_by_peer IS 'tier 2: every adoption by a peer with the forger''s own adoption alongside, one row per (block, peer), with the path of each adoption; every forged block has a row (previously: block_adoptions_by_peer)';
