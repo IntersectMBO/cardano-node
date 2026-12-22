@@ -156,15 +156,15 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: 2df32d3163095da148df954049f5a2856d8bb3aa
-  --sha256: sha256-dVSRcdvYC9euaB1ik0L5zkT/La4NU8GXgVwxKbc0t/s=
+  tag: a38471e9384cfc56e6d1b753ee89092f2bf55931
+  --sha256: sha256-KBqJOIzLUT5sSsAGIDudeFIEOqdGIcZX6PPgj2/KAdU=
   subdir:
     cardano-api
 
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: faeb7f80d7c2fbbebc54f22a378dd25b2b6fdac6
-  --sha256: sha256-IOE3iPbwWTKBZRzvP1FOT91vpULYhM8W8HRy3rqDc88=
+  tag: 57e1e4e842481ccaa1f509da433f6eec4e09876f
+  --sha256: sha256-re0VBqvtPvQQMogjVpNxHR0r5hZ7X3Ii7AyM4Yn2SRo=
   subdir:
     cardano-cli
