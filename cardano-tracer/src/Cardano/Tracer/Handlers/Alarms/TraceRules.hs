@@ -14,7 +14,8 @@ module Cardano.Tracer.Handlers.Alarms.TraceRules
   ) where
 
 import           Cardano.Logging.Types (SeverityS, TraceObject (..))
-import           Cardano.Tracer.Configuration (AlarmsTraceRuleConfig (..), alarmSeverityToText)
+import           Cardano.Tracer.Configuration (AlarmSeverity (..),
+                   AlarmsTraceRuleConfig (..), alarmSeverityToText)
 import           Cardano.Tracer.Handlers.Alarms.Types
 
 import           Data.Aeson (object, (.=))
@@ -38,14 +39,14 @@ traceRuleFromConfig :: AlarmsTraceRuleConfig -> TraceAlarmRule
 traceRuleFromConfig AlarmsTraceRuleConfig{..} = TraceAlarmRule
   { tarRuleId       = RuleId atrRuleId
   , tarSummary      = fromMaybe defaultSummary atrSummary
-  , tarThreshold    = atrThreshold
+  , tarThreshold    = unAlarmSeverity atrThreshold
   , tarSuppressSecs = max 1 (fromMaybe 300 atrSuppressForSecs)
   , tarLabels       = fromMaybe Map.empty atrLabels
   }
  where
   defaultSummary =
     "Trace message with severity at or above "
-      <> alarmSeverityToText atrThreshold <> " received"
+      <> alarmSeverityToText (unAlarmSeverity atrThreshold) <> " received"
 
 -- | The fixed trusted source identity for alarms raised by trace severity
 --   rules. Internal producers never pass HTTP authentication, so the source

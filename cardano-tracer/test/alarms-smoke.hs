@@ -75,7 +75,6 @@ tracerYaml alarmPort sock logs pTok rTok = unlines
   , "logging: [{logRoot: " ++ show logs ++ ", logMode: FileMode, logFormat: ForMachine}]"
   , "alarms:"
   , "  alEndpoint: {epHost: \"127.0.0.1\", epPort: " ++ show alarmPort ++ ", epForceSSL: false}"
-  , "  alAllowInsecure: true"
   , "  alAuthentication:"
   , "    aacProducers: [{pcName: p, pcTokenFile: " ++ show pTok ++ ", pcSource: hermod-recon}]"
   , "    aacReaders:   [{rcName: r, rcTokenFile: " ++ show rTok ++ ", rcAllowHistory: true}]"

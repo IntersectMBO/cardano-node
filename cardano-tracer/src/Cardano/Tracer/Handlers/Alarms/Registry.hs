@@ -164,7 +164,7 @@ traceHistoryRead registry readerName resultCount =
     }
 
 -- | Spawn one supervised thread per timeseries rule. Each ticks on the
---   rule's evaluateEvery interval and pushes any resulting alarms
+--   rule's evaluateEverySecs interval and pushes any resulting alarms
 --   through 'acceptEvent'.
 runTimeseriesEvaluator :: AlarmRegistry -> TimeseriesHandle -> IO ()
 runTimeseriesEvaluator registry tsHandle =

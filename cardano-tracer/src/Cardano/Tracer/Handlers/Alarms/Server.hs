@@ -200,10 +200,10 @@ runAlarms tracerEnv =
 -- | Unlike the existing Prometheus\/EKG\/Timeseries servers -- which fall
 --   back to plaintext with just a warning trace if TLS was requested but no
 --   certificate is configured -- the alarm server refuses to start in that
---   situation unless 'alAllowInsecure' is explicitly set. Alarm requests
---   carry bearer tokens in the clear otherwise, and the design doc's
---   Security section calls for refusing an externally reachable clear-text
---   endpoint by default.
+--   situation unless 'alAllowHttp' is explicitly set. Alarm requests carry
+--   bearer tokens in the clear otherwise, and the design doc's Security
+--   section calls for refusing an externally reachable clear-text endpoint
+--   by default.
 runAlarmsServer :: TracerEnv -> AlarmsConfig -> AlarmRegistry -> IO ()
 runAlarmsServer tracerEnv cfg registry = do
   -- Pause to prevent collision between "Listening"-notifications from servers.
@@ -213,7 +213,7 @@ runAlarmsServer tracerEnv cfg registry = do
       traceWith (teTracer tracerEnv) TracerAlarmRejected
         { ttAlarmRejectedReason =
             "alarms endpoint requested TLS but no certificate is configured; " <>
-            "refusing to start (set alAllowInsecure: true to override)"
+            "refusing to start (set alAllowHttp: true to override)"
         }
     (True, Nothing) -> do
       traceWith (teTracer tracerEnv) TracerMissingCertificate { ttMissingCertificateEndpoint = endpoint }
@@ -227,7 +227,7 @@ runAlarmsServer tracerEnv cfg registry = do
       startPlain
  where
   endpoint   = alEndpoint cfg
-  insecureOk = fromMaybe False (alAllowInsecure cfg)
+  insecureOk = fromMaybe False (alAllowHttp cfg)
   wantsSSL   = epForceSSL endpoint == Just True
 
   settings    = setEndpoint endpoint defaultSettings

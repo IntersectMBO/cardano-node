@@ -30,9 +30,11 @@ import           Control.Concurrent.Async (forConcurrently)
 import           Control.Exception (IOException, bracket, try)
 import           Data.Aeson (decode, encode)
 import qualified Data.Aeson as Aeson
+
 import qualified Data.Aeson.KeyMap as KeyMap
 import           Data.Aeson.Types (parseEither)
 import           Data.ByteString (ByteString)
+import qualified Data.ByteString.Lazy as BSL
 import           Data.Either (isLeft)
 import           Data.Foldable (traverse_)
 import qualified Data.List as List
@@ -89,9 +91,9 @@ tests = testGroup "Test.Alarms"
   , testGroup "producer auth"
       [ testProperty "open producer resolves for headerless requests"      propOpenProducerHonored
       , testProperty "unrecognised token is rejected despite open producer" propWrongTokenRejectedWithOpenProducer
-      , testProperty "wellFormed accepts a single open producer with alAllowInsecure" propOpenProducerAllowedWhenWellFormed
+      , testProperty "wellFormed accepts a single open producer with alAllowOpenProducer" propOpenProducerAllowedWhenWellFormed
       , testProperty "wellFormed rejects more than one open producer"      propRejectsMultipleOpenProducers
-      , testProperty "wellFormed rejects an open producer without alAllowInsecure" propRejectsOpenProducerWithoutAllowInsecure
+      , testProperty "wellFormed rejects an open producer without alAllowOpenProducer" propRejectsOpenProducerWithoutAllowOpenProducer
       , testProperty "empty producer or reader token file stops startup"   propEmptyTokenFileRejected
       , testProperty "an empty bearer value carries no token"              propEmptyBearerIsNoToken
       ]
@@ -449,17 +451,18 @@ propBroaderRejected =
 -- | One trace rule at Error threshold, 60s suppression window.
 testAlarmsConfig :: AlarmsConfig
 testAlarmsConfig = AlarmsConfig
-  { alEndpoint        = Endpoint "127.0.0.1" 0 Nothing
-  , alAllowInsecure   = Just True
-  , alRetention       = Nothing
-  , alLimits          = Nothing
-  , alAuthentication  = AlarmsAuthConfig [] []
-  , alConsumers       = []
+  { alEndpoint          = Endpoint "127.0.0.1" 0 Nothing
+  , alAllowOpenProducer = Just True
+  , alAllowHttp         = Just True
+  , alRetention         = Nothing
+  , alLimits            = Nothing
+  , alAuthentication    = AlarmsAuthConfig [] []
+  , alConsumers         = []
   , alTraceRules      = Just
       [ AlarmsTraceRuleConfig
           { atrRuleId          = "error-traces"
           , atrSummary         = Nothing
-          , atrThreshold       = Error
+          , atrThreshold       = AlarmSeverity Error
           , atrSuppressForSecs = Just 60
           , atrLabels          = Nothing
           }
@@ -683,8 +686,8 @@ openProducerConfig :: Text -> ProducerCredentialConfig
 openProducerConfig name = ProducerCredentialConfig
   { pcName = name, pcTokenFile = Nothing, pcSource = name }
 
--- | Sanity control: a single open producer with 'alAllowInsecure' set is
---   accepted -- without this, the two rejection properties below could
+-- | Sanity control: a single open producer with 'alAllowOpenProducer' set
+--   is accepted -- without this, the two rejection properties below could
 --   pass vacuously for an unrelated reason.
 propOpenProducerAllowedWhenWellFormed :: Property
 propOpenProducerAllowedWhenWellFormed = forAll genShortText \name ->
@@ -695,7 +698,7 @@ propOpenProducerAllowedWhenWellFormed = forAll genShortText \name ->
 
 -- | Two open (tokenless) producers are ambiguous -- an unauthenticated
 --   request could not be attributed to either -- so 'wellFormed' rejects
---   the config outright, regardless of 'alAllowInsecure'.
+--   the config outright, regardless of 'alAllowOpenProducer'.
 propRejectsMultipleOpenProducers :: Property
 propRejectsMultipleOpenProducers =
   forAll genShortText \n1 -> forAll (genShortText `suchThat` (/= n1)) \n2 ->
@@ -705,15 +708,15 @@ propRejectsMultipleOpenProducers =
         }
 
 -- | A single open producer still requires an explicit
---   @alAllowInsecure: true@ acknowledgement; 'Nothing' and 'Just False' are
---   both rejected.
-propRejectsOpenProducerWithoutAllowInsecure :: Property
-propRejectsOpenProducerWithoutAllowInsecure =
-  forAll genShortText \name -> forAll (elements [Nothing, Just False]) \allowInsecure ->
-    expectRejectedContaining "requires alAllowInsecure" $
+--   @alAllowOpenProducer: true@ acknowledgement; 'Nothing' and 'Just False'
+--   are both rejected.
+propRejectsOpenProducerWithoutAllowOpenProducer :: Property
+propRejectsOpenProducerWithoutAllowOpenProducer =
+  forAll genShortText \name -> forAll (elements [Nothing, Just False]) \allowOpen ->
+    expectRejectedContaining "requires alAllowOpenProducer" $
       tracerConfigWithAlarms testAlarmsConfig
-        { alAllowInsecure  = allowInsecure
-        , alAuthentication = AlarmsAuthConfig [openProducerConfig name] []
+        { alAllowOpenProducer = allowOpen
+        , alAuthentication    = AlarmsAuthConfig [openProducerConfig name] []
         }
 
 --------------------------------------------------------------------------------
@@ -810,35 +813,35 @@ propPdConsumerConfig = once $ conjoin
  where
   minimal = AlarmsConsumerPagerDuty
     { acpName           = "oncall"
-    , acpEnabled        = True
+    , acpEnabled        = Nothing
     , acpFilter         = Nothing
     , acpRoutingKeyFile = "/run/key"
     , acpUrl            = Nothing
-    , acpQueueCap       = Nothing
-    , acpMaxBackoff     = Nothing
+    , acpQueueCapacity  = Nothing
+    , acpMaxBackoffSecs = Nothing
     }
   -- Spelled out, not as an update of 'minimal': a record update on the sum
   -- type 'AlarmsConsumerConfig' fails -Wincomplete-record-updates on GHC 9.12.
   full = AlarmsConsumerPagerDuty
     { acpName           = "oncall"
-    , acpEnabled        = False
+    , acpEnabled        = Just False
     , acpFilter         = Nothing
     , acpRoutingKeyFile = "/run/key"
     , acpUrl            = Just "http://127.0.0.1:9999/v2/enqueue"
-    , acpQueueCap       = Just 10
-    , acpMaxBackoff     = Just 30
+    , acpQueueCapacity  = Just 10
+    , acpMaxBackoffSecs = Just 30
     }
 
 propPdEmptyKeyRejected :: Property
 propPdEmptyKeyRejected = once $ ioProperty $ withTokenFile "  \n" \keyFile -> do
   r <- try @IOException $ consumerFromConfig AlarmsConsumerPagerDuty
          { acpName           = "oncall"
-         , acpEnabled        = True
+         , acpEnabled        = Nothing
          , acpFilter         = Nothing
          , acpRoutingKeyFile = keyFile
          , acpUrl            = Nothing
-         , acpQueueCap       = Nothing
-         , acpMaxBackoff     = Nothing
+         , acpQueueCapacity  = Nothing
+         , acpMaxBackoffSecs = Nothing
          }
   pure (counterexample "an empty routing key must be rejected" (isLeft r))
 
@@ -864,12 +867,12 @@ propWebhookTokenConfig = once $ conjoin
  where
   hook = AlarmsConsumerWebhook
     { acwName            = "hook"
-    , acwEnabled         = True
+    , acwEnabled         = Nothing
     , acwFilter          = Nothing
     , acwUrl             = "https://example.org/hook"
     , acwBearerTokenFile = Just "/run/token"
-    , acwQueueCap        = Nothing
-    , acwMaxBackoff      = Nothing
+    , acwQueueCapacity   = Nothing
+    , acwMaxBackoffSecs  = Nothing
     }
 
 propPdDuplicateName :: Property
@@ -877,8 +880,8 @@ propPdDuplicateName = once $
   expectRejectedContaining "duplicate consumer names" $
     tracerConfigWithAlarms testAlarmsConfig
       { alConsumers =
-          [ AlarmsConsumerLog "oncall" True Nothing
-          , AlarmsConsumerPagerDuty "oncall" True Nothing "/run/key" Nothing Nothing Nothing
+          [ AlarmsConsumerLog "oncall" Nothing Nothing
+          , AlarmsConsumerPagerDuty "oncall" Nothing Nothing "/run/key" Nothing Nothing Nothing
           ]
       }
 
@@ -980,7 +983,7 @@ sampleFilter :: AlarmFilterConfig
 sampleFilter = AlarmFilterConfig
   { afcSource      = Just "hermod-recon"
   , afcRuleId      = Just "chain-growth"
-  , afcMinSeverity = Just Warning
+  , afcMinSeverity = Just (AlarmSeverity Warning)
   , afcScope       = Just (Map.fromList [("nodeId", "relay-1")])
   , afcLabels      = Just (Map.fromList [("team", "node-operations")])
   }
@@ -999,35 +1002,35 @@ sampleAuth = AlarmsAuthConfig { aacProducers = [sampleProducer], aacReaders = [s
 
 sampleLogConsumer :: AlarmsConsumerConfig
 sampleLogConsumer = AlarmsConsumerLog
-  { aclName = "audit", aclEnabled = True, aclFilter = Just sampleFilter }
+  { aclName = "audit", aclEnabled = Just True, aclFilter = Just sampleFilter }
 
 sampleWebhookConsumer :: AlarmsConsumerConfig
 sampleWebhookConsumer = AlarmsConsumerWebhook
   { acwName            = "hook"
-  , acwEnabled         = False
+  , acwEnabled         = Just False
   , acwFilter          = Just sampleFilter
   , acwUrl             = "https://example.org/hook"
   , acwBearerTokenFile = Just "/run/hook.token"
-  , acwQueueCap        = Just 10
-  , acwMaxBackoff      = Just 30
+  , acwQueueCapacity   = Just 10
+  , acwMaxBackoffSecs  = Just 30
   }
 
 samplePagerDutyConsumer :: AlarmsConsumerConfig
 samplePagerDutyConsumer = AlarmsConsumerPagerDuty
   { acpName           = "oncall"
-  , acpEnabled        = True
+  , acpEnabled        = Just True
   , acpFilter         = Just sampleFilter
   , acpRoutingKeyFile = "/run/pd.key"
   , acpUrl            = Just "https://events.eu.pagerduty.com/v2/enqueue"
-  , acpQueueCap       = Just 10
-  , acpMaxBackoff     = Just 300
+  , acpQueueCapacity  = Just 10
+  , acpMaxBackoffSecs = Just 300
   }
 
 sampleTraceRule :: AlarmsTraceRuleConfig
 sampleTraceRule = AlarmsTraceRuleConfig
   { atrRuleId          = "error-traces"
   , atrSummary         = Just "A trace message with severity error or above"
-  , atrThreshold       = Error
+  , atrThreshold       = AlarmSeverity Error
   , atrSuppressForSecs = Just 60
   , atrLabels          = Just (Map.fromList [("team", "node-operations")])
   }
@@ -1036,18 +1039,19 @@ sampleTimeseriesRule :: AlarmsTimeseriesRuleConfig
 sampleTimeseriesRule = AlarmsTimeseriesRuleConfig
   { atsRuleId        = "mempool-high"
   , atsSummary       = Just "More than 200 transactions in mempool"
-  , atsSeverity      = Warning
+  , atsSeverity      = AlarmSeverity Warning
   , atsQuery         = "cardano_node_metrics_txsInMempool_int now > 200"
-  , atsEvaluateEvery = 30
-  , atsFor           = Just 600
-  , atsRepeatEvery   = Just 3600
+  , atsEvaluateEverySecs = 30
+  , atsForSecs       = Just 600
+  , atsRepeatEverySecs = Just 3600
   , atsLabels        = Just (Map.fromList [("team", "node-operations")])
   }
 
 sampleAlarmsConfig :: AlarmsConfig
 sampleAlarmsConfig = AlarmsConfig
   { alEndpoint            = Endpoint "127.0.0.1" 3210 (Just False)
-  , alAllowInsecure       = Just True
+  , alAllowOpenProducer   = Just True
+  , alAllowHttp           = Just True
   , alRetention           = Just (AlarmsRetentionConfig (Just 600) (Just 1000))
   , alLimits              = Just (AlarmsLimitsConfig (Just 4096) (Just 10))
   , alAuthentication      = sampleAuth

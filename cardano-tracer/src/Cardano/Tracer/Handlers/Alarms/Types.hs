@@ -21,8 +21,8 @@ module Cardano.Tracer.Handlers.Alarms.Types
   ) where
 
 import           Cardano.Logging.Types (SeverityS)
-import           Cardano.Tracer.Configuration (AlarmFilterConfig (..), alarmSeverityToText,
-                   parseAlarmSeverityText)
+import           Cardano.Tracer.Configuration (AlarmFilterConfig (..), AlarmSeverity (..),
+                   alarmSeverityToText, parseAlarmSeverityText)
 
 import           Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, (.:), (.:?), (.=))
 import qualified Data.Aeson as Aeson
@@ -162,7 +162,7 @@ filterFromConfig :: AlarmFilterConfig -> AlarmFilter
 filterFromConfig AlarmFilterConfig{..} = AlarmFilter
   { afSource      = AlarmSource <$> afcSource
   , afRuleId      = RuleId <$> afcRuleId
-  , afMinSeverity = afcMinSeverity
+  , afMinSeverity = fmap unAlarmSeverity afcMinSeverity
   , afScope       = fromMaybe Map.empty afcScope
   , afLabels      = fromMaybe Map.empty afcLabels
   }

@@ -5,6 +5,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | The timeseries-query alarm producer (concept-doc § Producers —
 -- Timeseries rules). Periodically evaluates a @cardano-timeseries-io@
@@ -17,7 +18,7 @@
 --
 -- Each output series has a deterministic key derived from its labels;
 -- the @sourceEventId@ embeds that key so the alarm store dedupes
--- per-series edges. When @repeatEvery@ is configured, a still-true
+-- per-series edges. When @repeatEverySecs@ is configured, a still-true
 -- series republishes at that interval with a fresh window-index in the
 -- key.
 --
@@ -47,7 +48,8 @@ module Cardano.Tracer.Handlers.Alarms.TimeseriesRules
 import           Cardano.Logging.Types (SeverityS)
 import           Cardano.Timeseries.API (Value (..))
 import           Cardano.Timeseries.Domain.Instant (Instant (..))
-import           Cardano.Tracer.Configuration (AlarmsTimeseriesRuleConfig (..))
+import           Cardano.Tracer.Configuration (AlarmSeverity (..),
+                   AlarmsTimeseriesRuleConfig (..))
 import           Cardano.Tracer.Handlers.Alarms.Types
 
 import           Control.Exception (SomeException, try)
@@ -125,11 +127,11 @@ timeseriesRuleFromConfig AlarmsTimeseriesRuleConfig{..} = do
   pure TimeseriesAlarmRule
     { tarRuleId        = RuleId atsRuleId
     , tarSummary       = fromMaybe defaultSummary atsSummary
-    , tarSeverity      = atsSeverity
+    , tarSeverity      = unAlarmSeverity atsSeverity
     , tarQuery         = atsQuery
-    , tarEvaluateEvery = max 1 atsEvaluateEvery
-    , tarFor           = fromMaybe 0 atsFor
-    , tarRepeatEvery   = atsRepeatEvery
+    , tarEvaluateEvery = max 1 atsEvaluateEverySecs
+    , tarFor           = fromMaybe 0 atsForSecs
+    , tarRepeatEvery   = atsRepeatEverySecs
     , tarLabels        = fromMaybe Map.empty atsLabels
     , tarSeriesState   = stateRef
     }
@@ -230,7 +232,7 @@ buildRequest TimeseriesAlarmRule{tarRuleId, tarSummary, tarSeverity, tarLabels}
  where
   sampleLabels = maybe Map.empty spLabels mSample
   -- Millisecond-resolution window index so successive publishes (from
-  -- 'repeatEvery') always get distinct source-event-ids.
+  -- 'repeatEverySecs') always get distinct source-event-ids.
   windowIndex :: UTCTime -> Integer
   windowIndex t = floor (realToFrac (utcTimeToPOSIXSeconds t) * (1000 :: Double))
 

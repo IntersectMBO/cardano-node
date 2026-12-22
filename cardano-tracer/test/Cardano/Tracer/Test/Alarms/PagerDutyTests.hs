@@ -108,12 +108,12 @@ propWebhookBearer = ioProperty $
     withKeyFile "webhook-token\n" \tokenFile ->
       withConsumer AlarmsConsumerWebhook
         { acwName            = "hook"
-        , acwEnabled         = True
+        , acwEnabled         = Nothing
         , acwFilter          = Nothing
         , acwUrl             = baseUrl <> "/hook"
         , acwBearerTokenFile = Just tokenFile
-        , acwQueueCap        = Nothing
-        , acwMaxBackoff      = Just 1
+        , acwQueueCapacity   = Nothing
+        , acwMaxBackoffSecs  = Just 1
         }
         \consumer -> do
           ev <- sampleEvent
@@ -162,12 +162,12 @@ withPagerDutyConsumer statuses action =
     withKeyFile (routingKey <> "\n") \keyFile ->
       withConsumer AlarmsConsumerPagerDuty
         { acpName           = "pd"
-        , acpEnabled        = True
+        , acpEnabled        = Nothing
         , acpFilter         = Nothing
         , acpRoutingKeyFile = keyFile
         , acpUrl            = Just (baseUrl <> "/v2/enqueue")
-        , acpQueueCap       = Nothing
-        , acpMaxBackoff     = Just 1
+        , acpQueueCapacity  = Nothing
+        , acpMaxBackoffSecs = Just 1
         }
         (action seen)
 
