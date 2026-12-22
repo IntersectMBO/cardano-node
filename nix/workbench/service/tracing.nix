@@ -57,6 +57,8 @@ let
       "Consensus.GSM".severity = "Info";
       "Forge.Loop".severity = "Debug";
       "Forge.StateInfo".severity = "Debug";
+      "Leios.VoteState".severity = "Info";
+      "Leios.VoteState.VoteAdded".severity = "Silence";
       "Mempool".severity = "Debug";
       "Mempool.Synced".severity = "Silence";
       "Net".severity = "Notice";
