@@ -98,11 +98,11 @@ The answer is `{"events": [...], "nextCursor": "17"}`, oldest alarm first. Pass 
 
 ## 5. Trace rules
 
-The rule `error-traces` above raises an alarm for every forwarded trace message at `error` or above. A threshold can be any of the eight severities from `debug` to `emergency`. All matches from one node and namespace within one `suppressForSecs` window (default 300) become a single alarm. See [Trace rules](./cardano-tracer.md#trace-rules).
+The rule `error-traces` above raises an alarm for every forwarded trace message at `error` or above. A threshold can be any of the eight severities from `debug` to `emergency`. All matches from one node, namespace and severity within one `suppressForSecs` window (default 300) become a single alarm; a higher severity in the same window raises its own alarm. See [Trace rules](./cardano-tracer.md#trace-rules).
 
 ## 6. Timeseries rules
 
-Timeseries rules run against the tracer's timeseries store, so they need `hasTimeseries`; without it they are ignored without a warning. Add to the configuration from step 1:
+Timeseries rules run against the tracer's timeseries store, so they need `hasTimeseries`; `cardano-tracer` refuses to start with `alTimeseriesRules` and no `hasTimeseries`. Add to the configuration from step 1:
 
 ```yaml
 hasTimeseries:
@@ -114,8 +114,8 @@ alarms:
       summary:       "Remaining KES periods under threshold"
       severity:      warning
       query:         "remainingKESPeriods_int now <= 42"
-      evaluateEvery: 30
-      for:           120
+      evaluateEverySecs: 30
+      forSecs:           120
   alTimeseriesStatePath: /var/lib/cardano-tracer/alarm-ts-state.json
 ```
 
@@ -129,7 +129,7 @@ alarms:
 
   A name the store has not received yet makes the rule fail with `Undefined name`, traced as `Tracer.AlarmTimeseriesEvalFailed`, until a node forwards that metric.
 
-- `evaluateEvery` and `for` are seconds. The condition must hold at every evaluation for `for` seconds before the first alarm; a single evaluation where it does not hold starts the wait again.
+- `evaluateEverySecs` and `forSecs` are seconds. The condition must hold at every evaluation for `forSecs` seconds before the first alarm; a single evaluation where it does not hold starts the wait again.
 - One query may run for at most `alLimits.alcTimeseriesQueryTimeoutSecs` seconds (default 10). A slower query is abandoned and traced as `Tracer.AlarmTimeseriesEvalFailed`.
 - `alTimeseriesStatePath` keeps the rules' state across restarts. A missing file means a cold start.
 - Each series alarms on its own and carries its labels. With `node_name` as the only label, that is one alarm per node.

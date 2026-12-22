@@ -625,7 +625,7 @@ The file [`configuration/alarms-example.json`](../configuration/alarms-example.j
 
 The required field `alEndpoint` gives the host and port of the alarm HTTP endpoint. Its port must differ from the ports of the other services.
 
-| `epForceSSL` | `tlsCertificate` | `alAllowInsecure` | Result |
+| `epForceSSL` | `tlsCertificate` | `alAllowHttp` | Result |
 | --- | --- | --- | --- |
 | absent or `false` | any | any | plain HTTP |
 | `true` | set | any | HTTPS |
@@ -653,7 +653,7 @@ A reader has:
 
 Token files are read once at startup and stripped of surrounding whitespace. A missing or empty file stops `cardano-tracer`. Clients send the token as `Authorization: Bearer <token>`.
 
-**Open producer.** A producer without `pcTokenFile` (absent or `null`) is the open producer: requests with no `Authorization` header are accepted as coming from it. Only one producer may be open, and only with `"alAllowInsecure": true`. A request that carries a wrong token is still rejected.
+**Open producer.** A producer without `pcTokenFile` (absent or `null`) is the open producer: requests with no `Authorization` header are accepted as coming from it. Only one producer may be open, and only with `"alAllowOpenProducer": true`. A request that carries a wrong token is still rejected.
 
 ### Retention and limits
 
@@ -705,7 +705,7 @@ The optional field `alTraceRules` lists rules over the trace messages that nodes
 - `suppressForSecs`: the length of the suppression window (default 300);
 - `labels`: added to every alarm of the rule.
 
-The alarm has source `trace` and the message's own severity. Its `scope.nodeId` is the node's name, and `labels.namespace` the message's namespace. All matches from one node and namespace within one window become a single alarm.
+The alarm has source `trace` and the message's own severity. Its `scope.nodeId` is the node's name, and `labels.namespace` the message's namespace. All matches from one node, namespace and severity within one window become a single alarm; a higher severity in the same window raises its own alarm.
 
 ### Timeseries rules
 
@@ -714,9 +714,9 @@ The optional field `alTimeseriesRules` lists rules over the timeseries store. **
 - `ruleId` (required);
 - `severity` (required);
 - `query` (required): a `cardano-timeseries-io` query that returns booleans, or a comparison such as `m now > 200` that returns the series for which it holds;
-- `evaluateEvery` (required): seconds between evaluations;
-- `for`: seconds the condition must hold before the first alarm (default 0);
-- `repeatEvery`: seconds between reminder alarms while the condition still holds (default: no reminders);
+- `evaluateEverySecs` (required): seconds between evaluations;
+- `forSecs`: seconds the condition must hold before the first alarm (default 0);
+- `repeatEverySecs`: seconds between reminder alarms while the condition still holds (default: no reminders);
 - `summary`, `labels`.
 
 Each series alarms on its own, and its labels are added to the alarm's `labels`. The alarm has source `timeseries`. When the condition stops holding and later holds again, a new alarm is raised. All durations are whole seconds. [grafana-alerts-as-timeseries-rules.md](grafana-alerts-as-timeseries-rules.md) has example rules.
@@ -771,7 +771,7 @@ The request must be at least as narrow as the reader's `rcFilter`: it has to rep
 
 - an unknown key;
 - no producer and no reader;
-- more than one open producer, or an open producer without `"alAllowInsecure": true`;
+- more than one open producer, or an open producer without `"alAllowOpenProducer": true`;
 - two consumers with the same name;
 - an `epHost` that is empty, or a port used by another service;
 - a token, `bearerTokenFile` or `routingKeyFile` that is missing or empty;

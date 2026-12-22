@@ -51,7 +51,7 @@ covers most of it:
 | History API | implemented; requests can filter by `source`, `ruleId` and `minSeverity`, not by `scope` or `labels` |
 | Alarm store | in memory: lost on restart; retention by age and count |
 | Trace severity rules | implemented |
-| Timeseries rules | implemented, including `for`, `repeatEvery`, optional state persistence and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`, default 10 s); no node scope, no limits on result size or concurrency, missing data not traced |
+| Timeseries rules | implemented, including `forSecs`, `repeatEverySecs`, optional state persistence and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`, default 10 s); no node scope, no limits on result size or concurrency, missing data not traced |
 | Consumers | `log`, `webhook` and `pagerduty` ([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)); retries are unbounded, queues are in memory, delivery failures go to standard error only |
 | Security | token files, deny by default, source from the credential, body size limit; no rate limits, no limits on labels or JSON depth, no administrator role; plain HTTP unless `epForceSSL` is set |
 | Observability | traces for accepted, duplicate, rejected and dispatched alarms, history reads and evaluation failures; no metrics |
@@ -150,6 +150,7 @@ by `alcMaxEventBytes`.)
 
 The pair `(source, sourceEventId)` is the idempotency key. Re-submitting the same
 event returns the already assigned `eventId` and does not dispatch it twice.
+Past retention, a replay is a new alarm.
 
 ## Producers
 
@@ -198,10 +199,14 @@ false/missing -- true --> pending -- true for configured duration --> publish
 ```
 
 The default is edge-triggered: one event is published when the rule first meets
-its `for` duration. It does not publish a resolution event. After the expression
+its `forSecs` duration. It does not publish a resolution event. After the expression
 becomes false or missing, a later false-to-true transition may publish a new
-alarm. When `repeatEvery` is configured, a still-true rule may publish reminders
+alarm. When `repeatEverySecs` is configured, a still-true rule may publish reminders
 at that interval.
+
+Per-series state is held only while the series is true: a disappearing series
+drops on the next evaluation, a still-true series holds its Pending or Active
+state.
 
 Each output series must generate a distinct deterministic series key from its
 labels. The series key is included in `sourceEventId` and in `details.seriesKey`;
@@ -369,8 +374,8 @@ alarms:
       summary: "Average node ping latency is above 500 ms"
       severity: warning
       query: "avg_over_time (netdata_statsd_cardano_node_ping_latency_ms_gauge_value_average[now - 5m; now]) > 500"
-      evaluateEvery: 30
-      for: 120
+      evaluateEverySecs: 30
+      forSecs: 120
       labels:
         team: node-operations
   alTraceRules:
@@ -438,14 +443,14 @@ the credential, credentials are read from files and kept out of the traced
 configuration, and the request size is bounded. Not implemented: an
 administrator role, request and connection limits, and limits on labels, JSON
 depth and result size. The endpoint serves plain HTTP unless `epForceSSL` is
-set. `alAllowInsecure` permits an open producer (below), and plain HTTP when
-`epForceSSL` is set without a certificate; it is not needed for plain HTTP
-otherwise.
+set. `alAllowOpenProducer` permits an open producer (below). `alAllowHttp`
+permits plain HTTP when `epForceSSL` is set without a certificate; neither is
+needed for plain HTTP otherwise.
 
 A producer credential may omit `pcTokenFile` entirely, making it an "open
 producer": ingress requests that carry no `Authorization` header at all are
 attributed to it with no authentication whatsoever. This is only accepted
-when `alAllowInsecure: true`, and at most one such producer may be configured
+when `alAllowOpenProducer: true`, and at most one such producer may be configured
 (otherwise an unauthenticated request would be ambiguous as to which producer
 it belongs to); any request that does carry an `Authorization` header is
 still resolved by the usual token lookup, and an unrecognised token is still
