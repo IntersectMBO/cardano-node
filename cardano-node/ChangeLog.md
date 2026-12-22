@@ -7,6 +7,11 @@
   `DijkstraGenesisFile` fails with `key "DijkstraGenesisFile" not found`. With
   `cardano-config` 5, the key and `DijkstraGenesisHash` move from `Testing` to
   `Protocol` (format version 5), and older documents are migrated in memory.
+- The node advertises protocol version 12 whether or not
+  `ExperimentalHardForksEnabled` is set, so it follows the hard fork to Dijkstra
+  instead of stopping with `ObsoleteNode`.
+- `TestDijkstraHardForkAtEpoch` and `TestDijkstraHardForkAtVersion` take effect
+  without `ExperimentalHardForksEnabled`, which the node no longer uses.
 
 - Block headers carry the self-reported software tag of
   [CIP-0203](https://cips.cardano.org/cip/CIP-0203) as the minor protocol
