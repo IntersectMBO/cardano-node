@@ -86,16 +86,27 @@ parseIntText t = case decimal t of
 cursorToText :: AlarmCursor -> Text
 cursorToText (AlarmCursor n) = Text.pack (show n)
 
-requestedFilterFromQuery :: [(Text, Maybe Text)] -> AlarmFilter
-requestedFilterFromQuery params = AlarmFilter
-  { afSource      = AlarmSource <$> lookupParam "source" params
-  , afRuleId      = RuleId <$> lookupParam "ruleId" params
-  , afMinSeverity = lookupParam "minSeverity" params >>= parseAlarmSeverityText
-  -- Scope/label query-string filtering isn't implemented in this sketch;
-  -- only source/ruleId/minSeverity are selectable via GET requests.
-  , afScope       = mempty
-  , afLabels      = mempty
-  }
+-- | Any other key returns 400.
+historyParams :: [Text]
+historyParams = ["source", "ruleId", "minSeverity", "after", "limit"]
+
+-- | An unparsable @minSeverity@ returns 'Left' instead of silently widening the filter.
+requestedFilterFromQuery :: [(Text, Maybe Text)] -> Either Text AlarmFilter
+requestedFilterFromQuery params = do
+  minSev <- case lookupParam "minSeverity" params of
+    Nothing -> Right Nothing
+    Just t  -> case parseAlarmSeverityText t of
+      Nothing -> Left ("minSeverity: unknown severity: " <> t)
+      Just s  -> Right (Just s)
+  pure AlarmFilter
+    { afSource      = AlarmSource <$> lookupParam "source" params
+    , afRuleId      = RuleId <$> lookupParam "ruleId" params
+    , afMinSeverity = minSev
+    -- Scope/label query-string filtering isn't implemented in this sketch;
+    -- only source/ruleId/minSeverity are selectable via GET requests.
+    , afScope       = mempty
+    , afLabels      = mempty
+    }
 
 --------------------------------------------------------------------------------
 -- Body-size-limited read (checked before decoding, per the design doc's
@@ -173,20 +184,36 @@ handleHistory registry request send =
       | not (rcrAllowHistory credential) -> send (forbidden "history access is not permitted for this credential")
       | otherwise ->
           let params = queryToQueryText (queryString request)
-              requested = requestedFilterFromQuery params
-              after = lookupParam "after" params >>= parseCursorText
-              limit = fromMaybe 100 (lookupParam "limit" params >>= parseIntText)
-          in if not (filterNarrows (rcrFilter credential) requested)
-               then send (forbidden "requested filter is not permitted by this credential")
-               else do
-                 events <- readHistoryFiltered registry after limit requested
-                 traceHistoryRead registry (rcrName credential) (length events)
-                 send $ okResponse $ object
-                   [ "events"     .= map (Aeson.toJSON . snd) events
-                   , "nextCursor" .= case events of
-                       [] -> Nothing
-                       _  -> Just (cursorToText (fst (last events)))
-                   ]
+              parsed = do
+                case [k | (k, _) <- params, k `notElem` historyParams] of
+                  [] -> Right ()
+                  xs -> Left ("unknown query parameter: " <> Text.intercalate ", " xs)
+                requested <- requestedFilterFromQuery params
+                after     <- parseOptional "after" parseCursorText params
+                mLimit    <- parseOptional "limit" parseIntText    params
+                pure (requested, after, fromMaybe 100 mLimit)
+          in case parsed of
+               Left err -> send (badRequest err)
+               Right (requested, after, limit)
+                 | not (filterNarrows (rcrFilter credential) requested) ->
+                     send (forbidden "requested filter is not permitted by this credential")
+                 | otherwise -> do
+                     events <- readHistoryFiltered registry after limit requested
+                     traceHistoryRead registry (rcrName credential) (length events)
+                     send $ okResponse $ object
+                       [ "events"     .= map (Aeson.toJSON . snd) events
+                       , "nextCursor" .= case events of
+                           [] -> Nothing
+                           _  -> Just (cursorToText (fst (last events)))
+                       ]
+
+-- | @Right Nothing@ for absent, @Right (Just x)@ for parsed, @Left err@ for unparsable.
+parseOptional :: Text -> (Text -> Maybe a) -> [(Text, Maybe Text)] -> Either Text (Maybe a)
+parseOptional name parse params = case lookupParam name params of
+  Nothing -> Right Nothing
+  Just t  -> case parse t of
+    Nothing -> Left (name <> ": unparsable value: " <> t)
+    Just x  -> Right (Just x)
 
 --------------------------------------------------------------------------------
 -- Server startup

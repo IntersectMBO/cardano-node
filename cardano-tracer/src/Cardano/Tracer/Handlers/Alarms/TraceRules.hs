@@ -65,8 +65,12 @@ traceRuleRequest :: TraceAlarmRule -> Text -> TraceObject -> Maybe IngressReques
 traceRuleRequest TraceAlarmRule{..} nodeName trObj
   | toSeverity trObj < tarThreshold = Nothing
   | otherwise = Just IngressRequest
+      -- Including severity keeps a higher-severity match distinct from an earlier lower one.
       { irSourceEventId = Text.intercalate ":"
-          [unRuleId tarRuleId, nodeName, namespace, Text.pack (show windowIndex)]
+          [ unRuleId tarRuleId, nodeName, namespace
+          , alarmSeverityToText (toSeverity trObj)
+          , Text.pack (show windowIndex)
+          ]
       , irRaisedAt      = toTimestamp trObj
       , irRuleId        = tarRuleId
       , irSeverity      = toSeverity trObj

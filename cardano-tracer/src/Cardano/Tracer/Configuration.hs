@@ -72,7 +72,7 @@ import           Data.List.Extra (notNull)
 import           Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NE
 import           Data.Map.Strict (Map)
-import           Data.Maybe (catMaybes, isNothing)
+import           Data.Maybe (catMaybes, fromMaybe, isNothing)
 import           Data.String (fromString)
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -544,6 +544,8 @@ wellFormed TracerConfig
     , check "alarms: more than one open (tokenless) producer configured" . hasMultipleOpenProducers =<< alarms
     , check "alarms: open (tokenless) producer requires alAllowOpenProducer: true" . openProducerWithoutAllowOpenProducer =<< alarms
     , check "alarms: alcTimeseriesQueryTimeoutSecs must be between 1 and 86400" . badQueryTimeout =<< alarms
+    , check "alarms: alTimeseriesRules require hasTimeseries to be configured" $
+        maybe False (timeseriesRulesWithoutTimeseries hasTimeseries) alarms
     ]
 
   -- NB. every internal service's endpoint port is included here, including
@@ -590,6 +592,11 @@ wellFormed TracerConfig
   hasDuplicateConsumerNames :: AlarmsConfig -> Bool
   hasDuplicateConsumerNames AlarmsConfig{alConsumers} =
     hasDuplicates (map consumerName alConsumers)
+
+  -- | 'alTimeseriesRules' with no 'hasTimeseries' endpoint is almost certainly a mistake.
+  timeseriesRulesWithoutTimeseries :: Maybe Endpoint -> AlarmsConfig -> Bool
+  timeseriesRulesWithoutTimeseries hasTs AlarmsConfig{alTimeseriesRules} =
+    not (null (fromMaybe [] alTimeseriesRules)) && isNothing hasTs
 
   consumerName :: AlarmsConsumerConfig -> Text
   consumerName AlarmsConsumerLog{aclName}       = aclName

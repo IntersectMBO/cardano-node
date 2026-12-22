@@ -68,6 +68,8 @@ loadCredentials AlarmsAuthConfig{aacProducers, aacReaders} = do
   producerEntries <- traverse loadProducer aacProducers
   readers         <- traverse loadReader aacReaders
   let (openProducers, tokenProducers) = partitionEithers producerEntries
+  rejectDuplicateTokens "producer" (map fst tokenProducers)
+  rejectDuplicateTokens "reader"   (map fst readers)
   pure AuthTables
     { atProducers    = Map.fromList tokenProducers
     , atOpenProducer = listToMaybe openProducers
@@ -92,6 +94,13 @@ loadCredentials AlarmsAuthConfig{aacProducers, aacReaders} = do
              , rcrFilter       = maybe emptyAlarmFilter filterFromConfig rcFilter
              }
          )
+
+-- | Silently collapsing duplicates in 'Map.fromList' would let one operator impersonate another.
+rejectDuplicateTokens :: Text -> [Text] -> IO ()
+rejectDuplicateTokens kind tokens = do
+  let counts = Map.fromListWith (+) [(t, 1 :: Int) | t <- tokens]
+  when (any (> 1) counts) $
+    fail ("duplicate " <> Text.unpack kind <> " token(s) across credentials")
 
 -- | Read a credential (bearer token, PagerDuty routing key) from a file,
 --   stripped of surrounding whitespace. An empty file stops startup: its
