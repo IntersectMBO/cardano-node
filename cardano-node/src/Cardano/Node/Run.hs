@@ -26,6 +26,7 @@ module Cardano.Node.Run
 import           Cardano.Api (File (..), FileDirection (..))
 import           Cardano.Api.Error (displayError)
 import qualified Cardano.Api as Api
+import           Cardano.Ledger.BaseTypes (UnitInterval)
 import           Cardano.Base.FeatureFlags (CardanoFeatureFlag (..))
 import           System.Random (randomIO)
 
@@ -70,7 +71,8 @@ import           Cardano.Slotting.Slot (WithOrigin (..))
 import           Cardano.Logging.Types (LogFormatting, TraceConfig)
 import           Cardano.Logging.Utils (showT)
 
-import           Ouroboros.Consensus.Block.Forging (MkBlockForging)
+import           Ouroboros.Consensus.Block.Forging (BlockForging (forgeEbCapacityScale),
+                   MkBlockForging (MkBlockForging))
 import qualified Ouroboros.Consensus.Config as Consensus
 import           Ouroboros.Consensus.Config.SupportsNode (ConfigSupportsNode (..))
 import           Ouroboros.Consensus.Node (SnapshotPolicyArgs (..),
@@ -138,7 +140,7 @@ import qualified Control.Exception as Exception
 import           Control.Monad (forM, forM_, unless, void, when, join)
 import           Control.Monad.Class.MonadThrow (MonadThrow (..))
 import           Control.Monad.IO.Class (MonadIO (..))
-import           Control.Monad.Trans.Except (ExceptT, runExceptT)
+import           Control.Monad.Trans.Except (ExceptT (ExceptT), runExceptT, withExceptT)
 import           Control.Monad.Trans.Except.Extra (left, hushM)
 import           Control.Monad.Trans.Maybe (MaybeT(runMaybeT, MaybeT), hoistMaybe)
 import           Control.ResourceRegistry (ResourceRegistry)
@@ -163,6 +165,7 @@ import qualified Data.Text.IO as Text
 import           Data.Time.Clock (getCurrentTime)
 import           Network.DNS (Resolver)
 import           Network.Socket (Socket)
+import           Generic.Data (gmempty)
 import           System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist,
                    makeAbsolute)
 import           System.Environment (lookupEnv)
@@ -419,7 +422,7 @@ handleSimpleNode blockType shelleyGenesisHash pInfo mkBlockForging tracers forgi
               blockForging <- mkBlockForging (Consensus.kesAgentTracer $ consensusTracers tracers)
 
               unless (ncStartAsNonProducingNode nc) $
-                setBlockForging nodeKernel blockForging
+                setBlockForging nodeKernel $ map (withEbCapacityScale (ncLeiosEbCapacityScale nc)) blockForging
 
               maybeSpawnOnSlotSyncedShutdownHandler
                 (ncShutdownConfig nc)
@@ -660,13 +663,20 @@ updateBlockForging :: Tracer IO (StartupTrace blk)
                    -> NodeConfiguration
                    -> IO ()
 updateBlockForging startupTracer kesAgentTracer forgingStateVar blockType nodeKernel nc = do
-  eitherSomeProtocol <-
-    runExceptT $
-      mkConsensusProtocol
-        (ncProtocolConfig nc)
-        (Just (ncProtocolFiles nc))
-  case eitherSomeProtocol of
-    Left err ->
+  forgingConfigResult <-
+    runExceptT $ do
+      capacityScale <- withExceptT Left . ExceptT . try @Exception.SomeException $
+        ncLeiosEbCapacityScale . rncConfiguration
+          <$> buildNodeConfiguration SkipCrossCheck (gmempty{pncConfigFile = pure (ncConfigFile nc)})
+      protocol <- withExceptT Right $
+        mkConsensusProtocol
+          (ncProtocolConfig nc)
+          (Just (ncProtocolFiles nc))
+      pure (protocol, capacityScale)
+  case forgingConfigResult of
+    Left (Left err) ->
+      traceWith startupTracer (LeiosEbCapacityScaleUpdateError err)
+    Left (Right err) ->
       case wasFileRemovedFromScope err of
         Just (Api.FileDoesNotExistError _) -> do
           noteForgingState forgingStateVar False
@@ -674,7 +684,7 @@ updateBlockForging startupTracer kesAgentTracer forgingStateVar blockType nodeKe
           setBlockForging nodeKernel []
         _NothingOrOtherFileError ->
           traceWith startupTracer (BlockForgingUpdateError err)
-    Right (SomeConsensusProtocol blockType' runP', _) ->
+    Right ((SomeConsensusProtocol blockType' runP', _), capacityScale) ->
       case Api.reflBlockType blockType blockType' of
         Just Refl -> do
           -- TODO: check if runP' has changed
@@ -691,7 +701,8 @@ updateBlockForging startupTracer kesAgentTracer forgingStateVar blockType nodeKe
                     (BlockForgingUpdate (if enabled
                                           then EnabledBlockForging
                                           else DisabledBlockForging))
-          setBlockForging nodeKernel blockForging
+          setBlockForging nodeKernel $ map (withEbCapacityScale capacityScale) blockForging
+          traceWith startupTracer (LeiosEbCapacityScaleUpdate capacityScale)
         Nothing ->
           traceWith startupTracer
             $ BlockForgingBlockTypeMismatch
@@ -800,6 +811,10 @@ updateLedgerPeerSnapshot startupTracer NodeConfiguration { ncConsensusMode } net
                 liftIO . throwIO $ LedgerPeerSnapshotTooOld ledgerSlotNo fileSlot snapshotFile
 
   mLedgerPeerSnapshot <$ atomically (writeVar mLedgerPeerSnapshot)
+
+withEbCapacityScale :: Functor m => UnitInterval -> MkBlockForging m blk -> MkBlockForging m blk
+withEbCapacityScale factor (MkBlockForging allocate) =
+  MkBlockForging $ (\forger -> forger{forgeEbCapacityScale = factor}) <$> allocate
 
 -- | Run the RPC server in a loop, restarting when configuration changes.
 --

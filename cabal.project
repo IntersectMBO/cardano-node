@@ -13,7 +13,7 @@ repository cardano-haskell-packages
 -- See CONTRIBUTING for information about these, including some Nix commands
 -- you need to run if you change them
 index-state:
-  , hackage.haskell.org 2026-12-17T08:38:45Z
+  , hackage.haskell.org 2026-12-21T01:17:10Z
   , cardano-haskell-packages 2026-12-20T09:17:54Z
 
 constraints:
@@ -141,17 +141,19 @@ if impl(ghc >= 9.14)
 
 -- TODO Drop these once cardano-config 5.0.0.0, and the ouroboros-consensus,
 -- cardano-api and cardano-cli that build against it, are on CHaP.
+-- The config and consensus pins also include the manual endorser-block capacity
+-- scale; retain them until that feature is available in released packages.
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-config
-  tag: a0a47d43040c79d587846e0ff6a17d529e1245c8
-  --sha256: sha256-BmYh8RjnUTqjfE+kabl5mcoUJNzcsmt665tlcb8PmBg=
+  tag: 6db8963446671b5146ef074f4a5c481c1ebb6007
+  --sha256: sha256-8r1ToPl/FGROifecAKKyWMRLy3dilzuNSZgbUTL0usI=
 
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 044e607234530c7eb5e0cc455cda9cdf5ad702c0
-  --sha256: sha256-loyX/NdZN5UIAmi4CuipBKXfic4VXBWnfWvpZwU4fU0=
+  tag: 408f379dafc1c4eae1713fefcee49fa1eb3c52c9
+  --sha256: sha256-7Nz+thXRH6q7vfLq+oqnjX3dy5veiEKi4sVnCAAezhI=
 
 source-repository-package
   type: git

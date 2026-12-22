@@ -25,11 +25,10 @@ module Cardano.Node.Parsers
   , renderHelpDoc
   ) where
 
-import qualified Cardano.Configuration.CliArgs as Cfg
 import           Cardano.Configuration.CliArgs (parseConfigFile)
-import           Cardano.Node.Configuration.CardanoConfigAdapter
-                   (credentialsToProtocolFilepaths, fromCfgDbPaths, fromCfgGrpcEndpoint,
-                   fromCfgTracerConnection, toNodeShutdownOn)
+import qualified Cardano.Configuration.CliArgs as Cfg
+import           Cardano.Node.Configuration.CardanoConfigAdapter (credentialsToProtocolFilepaths,
+                   fromCfgDbPaths, fromCfgGrpcEndpoint, fromCfgTracerConnection, toNodeShutdownOn)
 import           Cardano.Node.Configuration.NodeAddress (File (..),
                    NodeHostIPv4Address (NodeHostIPv4Address),
                    NodeHostIPv6Address (NodeHostIPv6Address))
@@ -138,6 +137,7 @@ nodeRunParser = do
            , pncMempoolTimeoutCapacity = mempty
            , pncPreparedForging = mempty
            , pncLeiosAnnouncementAgeLimits = mempty
+           , pncLeiosEbCapacityScale = mempty
            , pncAcceptedConnectionsLimit = mempty
            , pncDeadlineTargetOfRootPeers = mempty
            , pncDeadlineTargetOfKnownPeers = mempty

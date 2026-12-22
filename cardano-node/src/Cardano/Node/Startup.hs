@@ -18,6 +18,7 @@ module Cardano.Node.Startup
 import qualified Cardano.Api as Api
 
 import           Cardano.Git.Rev (gitRev)
+import           Cardano.Ledger.BaseTypes (UnitInterval)
 import           Cardano.Ledger.Shelley.Genesis (sgSystemStart)
 import           Cardano.Logging
 import           Cardano.Logging.Types.NodeInfo (NodeInfo (..))
@@ -47,7 +48,7 @@ import           Ouroboros.Network.PeerSelection.State.LocalRootPeers (HotValenc
 
 import           Prelude
 
-import           Control.Exception (Exception (..))
+import           Control.Exception (Exception (..), SomeException)
 import           Data.Map.Strict (Map)
 import           Data.Monoid (Last (..))
 import           Data.Text (Text, pack)
@@ -93,6 +94,11 @@ data StartupTrace blk =
   | BlockForgingBlockTypeMismatch
        Api.SomeBlockType -- ^ expected
        Api.SomeBlockType -- ^ provided
+
+  -- | The local endorser-block capacity factor installed with forging credentials.
+  | LeiosEbCapacityScaleUpdate UnitInterval
+  -- | Reading or parsing the configuration failed; retain the parsed factor.
+  | LeiosEbCapacityScaleUpdateError SomeException
 
   -- | Log that the network configuration is being updated.
   --

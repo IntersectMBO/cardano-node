@@ -2,6 +2,16 @@
 
 ## Next version
 
+- Add `Leios.EndorserBlockCapacityScale` (flat: `LeiosEndorserBlockCapacityScale`),
+  a multiplier in `[0,1]` for every limit on newly forged endorser blocks,
+  including transaction count. It defaults to `1`; `0.5` halves the limits.
+  The node stops adding transactions when a scaled limit is reached. If no
+  transaction fits, the node neither forges nor announces an endorser block.
+  Ranking blocks and certification retain their protocol limits. Edit the
+  configuration and send SIGHUP to reload it with the forging credentials.
+  Removing the option restores `1`; a configuration read or parse failure
+  retains the running forging records. The node traces the installed factor
+  and reload failures.
 - The node requires a Dijkstra genesis in every configuration and reads it
   whether or not `ExperimentalHardForksEnabled` is set. A configuration without
   `DijkstraGenesisFile` fails with `key "DijkstraGenesisFile" not found`. With
