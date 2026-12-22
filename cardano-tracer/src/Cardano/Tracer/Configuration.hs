@@ -20,6 +20,7 @@
 module Cardano.Tracer.Configuration
   ( Address
   , AlarmFilterConfig (..)
+  , AlarmSeverity (..)
   , AlarmsAuthConfig (..)
   , AlarmsConfig (..)
   , AlarmsConsumerConfig (..)
@@ -52,13 +53,15 @@ import qualified Cardano.Logging.Types as Log
 import qualified Cardano.Logging.Types as Net
 
 import           Control.Applicative ((<|>))
-import           Control.Monad (when)
-import           Data.Aeson (FromJSON (..), ToJSON (..), object, withObject, (.:), (.:?), (.=))
+import           Data.Aeson (FromJSON (..), ToJSON (..), withObject, withText, (.:))
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import           Data.Aeson.Types (Options, Parser, defaultOptions, explicitParseFieldMaybe,
-                   genericParseJSON, rejectUnknownFields)
+import           Data.Aeson.Types (Options, Parser, SumEncoding (..), constructorTagModifier,
+                   defaultOptions, explicitParseFieldMaybe, fieldLabelModifier,
+                   genericParseJSON, genericToJSON, omitNothingFields, rejectUnknownFields,
+                   sumEncoding)
+import           Data.Char (toLower)
 import           Data.Fixed (Pico)
 import           Data.Function ((&))
 import           Data.Functor ((<&>))
@@ -68,7 +71,7 @@ import           Data.List.Extra (notNull)
 import           Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NE
 import           Data.Map.Strict (Map)
-import           Data.Maybe (catMaybes, fromMaybe, isJust, isNothing)
+import           Data.Maybe (catMaybes, isNothing)
 import           Data.String (fromString)
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -139,34 +142,16 @@ instance FromJSON RotationParams where
 data AlarmFilterConfig = AlarmFilterConfig
   { afcSource      :: !(Maybe Text)
   , afcRuleId      :: !(Maybe Text)
-  , afcMinSeverity :: !(Maybe SeverityS)
+  , afcMinSeverity :: !(Maybe AlarmSeverity)
   , afcScope       :: !(Maybe (Map Text Text))
   , afcLabels      :: !(Maybe (Map Text Text))
   }
   deriving stock (Eq, Show, Generic)
 
 instance FromJSON AlarmFilterConfig where
-  parseJSON = withObject "AlarmFilterConfig" \o -> do
-    onlyKeys ["source", "ruleId", "minSeverity", "scope", "labels"] o
-    afcSource          <- o .:? "source"
-    afcRuleId          <- o .:? "ruleId"
-    afcMinSeverityText <- o .:? "minSeverity"
-    afcMinSeverity     <- traverse parseSeverityOrFail afcMinSeverityText
-    afcScope           <- o .:? "scope"
-    afcLabels          <- o .:? "labels"
-    pure AlarmFilterConfig{..}
-   where
-    parseSeverityOrFail t =
-      maybe (fail ("unknown severity: " <> Text.unpack t)) pure (parseAlarmSeverityText t)
-
+  parseJSON = genericParseJSON (alarmOptions 3)
 instance ToJSON AlarmFilterConfig where
-  toJSON AlarmFilterConfig{..} = object $ catMaybes
-    [ ("source" .=) <$> afcSource
-    , ("ruleId" .=) <$> afcRuleId
-    , ("minSeverity" .=) . alarmSeverityToText <$> afcMinSeverity
-    , ("scope" .=) <$> afcScope
-    , ("labels" .=) <$> afcLabels
-    ]
+  toJSON = genericToJSON (alarmOptions 3)
 
 -- | A statically configured alarm dispatch target: @log@, @webhook@ or
 --   @pagerduty@ (see @Cardano.Tracer.Handlers.Alarms.Consumers@ and
@@ -174,98 +159,41 @@ instance ToJSON AlarmFilterConfig where
 data AlarmsConsumerConfig
   = AlarmsConsumerLog
       { aclName    :: !Text
-      , aclEnabled :: !Bool
+      , aclEnabled :: !(Maybe Bool)
       , aclFilter  :: !(Maybe AlarmFilterConfig)
       }
   | AlarmsConsumerWebhook
       { acwName            :: !Text
-      , acwEnabled         :: !Bool
+      , acwEnabled         :: !(Maybe Bool)
       , acwFilter          :: !(Maybe AlarmFilterConfig)
       , acwUrl             :: !Text                  -- ^ POST target
       , acwBearerTokenFile :: !(Maybe FilePath)      -- ^ optional; its token is sent as "Authorization: Bearer …"
-      , acwQueueCap        :: !(Maybe Int)           -- ^ bounded buffer (default 1000)
-      , acwMaxBackoff      :: !(Maybe Int)           -- ^ retry backoff cap, seconds (default 60)
+      , acwQueueCapacity   :: !(Maybe Int)           -- ^ bounded buffer (default 1000)
+      , acwMaxBackoffSecs  :: !(Maybe Int)           -- ^ retry backoff cap, seconds (default 60)
       }
   | AlarmsConsumerPagerDuty
       { acpName           :: !Text
-      , acpEnabled        :: !Bool
+      , acpEnabled        :: !(Maybe Bool)
       , acpFilter         :: !(Maybe AlarmFilterConfig)
       , acpRoutingKeyFile :: !FilePath               -- ^ file holding the Events API v2 integration key
       , acpUrl            :: !(Maybe Text)           -- ^ Events API endpoint (default: PagerDuty's)
-      , acpQueueCap       :: !(Maybe Int)            -- ^ bounded buffer (default 1000)
-      , acpMaxBackoff     :: !(Maybe Int)            -- ^ retry backoff cap, seconds (default 300)
+      , acpQueueCapacity  :: !(Maybe Int)            -- ^ bounded buffer (default 1000)
+      , acpMaxBackoffSecs :: !(Maybe Int)            -- ^ retry backoff cap, seconds (default 300)
       }
   deriving stock (Eq, Show, Generic)
 
 instance FromJSON AlarmsConsumerConfig where
-  parseJSON = withObject "AlarmsConsumerConfig" \o -> do
-    consumerType :: Text <- o .: "type"
-    case consumerType of
-      "log" -> do
-        onlyKeys ["type", "name", "enabled", "filter"] o
-        AlarmsConsumerLog
-          <$> o .: "name"
-          <*> (fromMaybe True <$> o .:? "enabled")
-          <*> o .:? "filter"
-      "webhook" -> do
-        -- The configuration is traced at startup, so a token must not be
-        -- part of it. Checked before the other keys, for a clearer message.
-        inlineToken :: Maybe Aeson.Value <- o .:? "bearerToken"
-        when (isJust inlineToken) $
-          fail "webhook consumer: bearerToken is not supported, put the token in a file and use bearerTokenFile"
-        onlyKeys [ "type", "name", "enabled", "filter", "url", "bearerTokenFile"
-                 , "queueCapacity", "maxBackoffSecs" ] o
-        AlarmsConsumerWebhook
-          <$> o .:  "name"
-          <*> (fromMaybe True <$> o .:? "enabled")
-          <*> o .:? "filter"
-          <*> o .:  "url"
-          <*> o .:? "bearerTokenFile"
-          <*> o .:? "queueCapacity"
-          <*> o .:? "maxBackoffSecs"
-      "pagerduty" -> do
-        onlyKeys [ "type", "name", "enabled", "filter", "routingKeyFile", "url"
-                 , "queueCapacity", "maxBackoffSecs" ] o
-        AlarmsConsumerPagerDuty
-          <$> o .:  "name"
-          <*> (fromMaybe True <$> o .:? "enabled")
-          <*> o .:? "filter"
-          <*> o .:  "routingKeyFile"
-          <*> o .:? "url"
-          <*> o .:? "queueCapacity"
-          <*> o .:? "maxBackoffSecs"
-      other -> fail ("unknown alarm consumer type: " <> Text.unpack other)
-
+  parseJSON v = do
+    -- Config is traced at startup; a webhook bearer token must not be inlined.
+    case v of
+      Aeson.Object o
+        | KeyMap.lookup "type" o == Just (Aeson.String "webhook")
+        , KeyMap.member "bearerToken" o ->
+            fail "webhook consumer: bearerToken is not supported, put the token in a file and use bearerTokenFile"
+      _ -> pure ()
+    genericParseJSON consumerOptions v
 instance ToJSON AlarmsConsumerConfig where
-  toJSON AlarmsConsumerLog{..} = object
-    [ "type"    .= ("log" :: Text)
-    , "name"    .= aclName
-    , "enabled" .= aclEnabled
-    , "filter"  .= aclFilter
-    ]
-  toJSON AlarmsConsumerWebhook{..} = object $
-    [ "type"    .= ("webhook" :: Text)
-    , "name"    .= acwName
-    , "enabled" .= acwEnabled
-    , "url"     .= acwUrl
-    ] <> catMaybes
-    [ ("filter" .=)          <$> acwFilter
-    , ("bearerTokenFile" .=) <$> acwBearerTokenFile
-    , ("queueCapacity" .=)   <$> acwQueueCap
-    , ("maxBackoffSecs" .=)  <$> acwMaxBackoff
-    ]
-  -- Only the key's file path: the configuration is traced at startup.
-  toJSON AlarmsConsumerPagerDuty{..} = object $
-    [ "type"           .= ("pagerduty" :: Text)
-    , "name"           .= acpName
-    , "enabled"        .= acpEnabled
-    , "routingKeyFile" .= acpRoutingKeyFile
-    ] <> catMaybes
-    [ ("filter" .=)         <$> acpFilter
-    , ("url" .=)            <$> acpUrl
-    , ("queueCapacity" .=)  <$> acpQueueCap
-    , ("maxBackoffSecs" .=) <$> acpMaxBackoff
-    ]
+  toJSON = genericToJSON consumerOptions
 
 -- | A producer credential: a bearer token (read once from @pcTokenFile@) that
 --   authenticates alarm ingress requests as coming from @pcSource@. The
@@ -275,8 +203,8 @@ instance ToJSON AlarmsConsumerConfig where
 --   designates the "open producer": ingress requests carrying no
 --   @Authorization@ header at all are attributed to it, with no token check.
 --   This is opt-in and deliberately narrow -- see 'wellFormed', which allows
---   at most one open producer, and only when @alAllowInsecure@ is @Just
---   True@.
+--   at most one open producer, and only when @alAllowOpenProducer@ is
+--   @Just True@.
 data ProducerCredentialConfig = ProducerCredentialConfig
   { pcName      :: !Text
   , pcTokenFile :: !(Maybe FilePath)
@@ -346,35 +274,16 @@ instance FromJSON AlarmsLimitsConfig where
 data AlarmsTraceRuleConfig = AlarmsTraceRuleConfig
   { atrRuleId          :: !Text
   , atrSummary         :: !(Maybe Text)
-  , atrThreshold       :: !SeverityS
+  , atrThreshold       :: !AlarmSeverity
   , atrSuppressForSecs :: !(Maybe Word64)
   , atrLabels          :: !(Maybe (Map Text Text))
   }
   deriving stock (Eq, Show, Generic)
 
 instance FromJSON AlarmsTraceRuleConfig where
-  parseJSON = withObject "AlarmsTraceRuleConfig" \o -> do
-    onlyKeys ["ruleId", "summary", "threshold", "suppressForSecs", "labels"] o
-    atrRuleId          <- o .: "ruleId"
-    atrSummary         <- o .:? "summary"
-    thresholdText      <- o .: "threshold"
-    atrThreshold       <- parseSeverityOrFail thresholdText
-    atrSuppressForSecs <- o .:? "suppressForSecs"
-    atrLabels          <- o .:? "labels"
-    pure AlarmsTraceRuleConfig{..}
-   where
-    parseSeverityOrFail t =
-      maybe (fail ("unknown severity: " <> Text.unpack t)) pure (parseAlarmSeverityText t)
-
+  parseJSON = genericParseJSON (alarmOptions 3)
 instance ToJSON AlarmsTraceRuleConfig where
-  toJSON AlarmsTraceRuleConfig{..} = object $
-    [ "ruleId"    .= atrRuleId
-    , "threshold" .= alarmSeverityToText atrThreshold
-    ] <> catMaybes
-    [ ("summary" .=)         <$> atrSummary
-    , ("suppressForSecs" .=) <$> atrSuppressForSecs
-    , ("labels" .=)          <$> atrLabels
-    ]
+  toJSON = genericToJSON (alarmOptions 3)
 
 -- | A rule that periodically evaluates a @cardano-timeseries-io@ query and
 --   raises an alarm when the query returns 'Truth' (or a truthy
@@ -384,52 +293,29 @@ instance ToJSON AlarmsTraceRuleConfig where
 data AlarmsTimeseriesRuleConfig = AlarmsTimeseriesRuleConfig
   { atsRuleId        :: !Text
   , atsSummary       :: !(Maybe Text)
-  , atsSeverity      :: !SeverityS
+  , atsSeverity      :: !AlarmSeverity
   , atsQuery         :: !Text
-  , atsEvaluateEvery :: !Word64                 -- ^ seconds between evaluations
-  , atsFor           :: !(Maybe Word64)         -- ^ seconds the sample must stay truthy before publishing
-  , atsRepeatEvery   :: !(Maybe Word64)         -- ^ seconds between reminder alarms while still true
+  , atsEvaluateEverySecs :: !Word64             -- ^ seconds between evaluations
+  , atsForSecs           :: !(Maybe Word64)     -- ^ seconds the sample must stay truthy before publishing
+  , atsRepeatEverySecs   :: !(Maybe Word64)     -- ^ seconds between reminder alarms while still true
   , atsLabels        :: !(Maybe (Map Text Text))
   }
   deriving stock (Eq, Show, Generic)
 
 instance FromJSON AlarmsTimeseriesRuleConfig where
-  parseJSON = withObject "AlarmsTimeseriesRuleConfig" \o -> do
-    onlyKeys [ "ruleId", "summary", "severity", "query", "evaluateEvery", "for"
-             , "repeatEvery", "labels" ] o
-    atsRuleId        <- o .: "ruleId"
-    atsSummary       <- o .:? "summary"
-    severityText     <- o .: "severity"
-    atsSeverity      <- maybe (fail ("unknown severity: " <> Text.unpack severityText)) pure
-                              (parseAlarmSeverityText severityText)
-    atsQuery         <- o .: "query"
-    atsEvaluateEvery <- o .: "evaluateEvery"
-    atsFor           <- o .:? "for"
-    atsRepeatEvery   <- o .:? "repeatEvery"
-    atsLabels        <- o .:? "labels"
-    pure AlarmsTimeseriesRuleConfig{..}
-
+  parseJSON = genericParseJSON (alarmOptions 3)
 instance ToJSON AlarmsTimeseriesRuleConfig where
-  toJSON AlarmsTimeseriesRuleConfig{..} = object $
-    [ "ruleId"        .= atsRuleId
-    , "severity"      .= alarmSeverityToText atsSeverity
-    , "query"         .= atsQuery
-    , "evaluateEvery" .= atsEvaluateEvery
-    ] <> catMaybes
-    [ ("summary" .=)     <$> atsSummary
-    , ("for" .=)         <$> atsFor
-    , ("repeatEvery" .=) <$> atsRepeatEvery
-    , ("labels" .=)      <$> atsLabels
-    ]
+  toJSON = genericToJSON (alarmOptions 3)
 
 -- | Configuration for the alarm subsystem (see
 --   @cardano-tracer/docs/alarm-system-concept.md@). @Nothing@ for the
 --   enclosing 'Maybe' in 'TracerConfig' is the on/off switch for the whole
 --   subsystem; every field below is only meaningful once it's turned on.
 data AlarmsConfig = AlarmsConfig
-  { alEndpoint        :: !Endpoint
-  , alAllowInsecure   :: !(Maybe Bool)
-  , alRetention       :: !(Maybe AlarmsRetentionConfig)
+  { alEndpoint           :: !Endpoint
+  , alAllowOpenProducer  :: !(Maybe Bool)        -- ^ allow a tokenless producer
+  , alAllowHttp          :: !(Maybe Bool)        -- ^ allow plain HTTP without a cert
+  , alRetention          :: !(Maybe AlarmsRetentionConfig)
   , alLimits          :: !(Maybe AlarmsLimitsConfig)
   , alAuthentication  :: !AlarmsAuthConfig
   , alConsumers       :: ![AlarmsConsumerConfig]
@@ -460,6 +346,25 @@ instance FromJSON AlarmsConfig where
 strictAlarmOptions :: Options
 strictAlarmOptions = defaultOptions { rejectUnknownFields = True }
 
+-- | Strip field's first @N@ characters, reject unknown keys, omit @Nothing@.
+alarmOptions :: Int -> Options
+alarmOptions prefixLen = defaultOptions
+  { fieldLabelModifier  = lowerFirst . drop prefixLen
+  , rejectUnknownFields = True
+  , omitNothingFields   = True
+  }
+
+-- | 'alarmOptions' 3 with a @TaggedObject "type"@ consumer discriminator.
+consumerOptions :: Options
+consumerOptions = (alarmOptions 3)
+  { sumEncoding            = TaggedObject "type" "contents"
+  , constructorTagModifier = map toLower . drop (length ("AlarmsConsumer" :: String))
+  }
+
+lowerFirst :: String -> String
+lowerFirst (c : cs) = toLower c : cs
+lowerFirst []       = []
+
 -- | The same check for the hand-written parsers of the @alarms@ section:
 --   fail on any key outside the given list. A misspelled filter key, for
 --   one, would otherwise widen the filter to match every alarm.
@@ -484,6 +389,18 @@ alarmSeverityToText = Text.toLower . Text.pack . show
 parseAlarmSeverityText :: Text -> Maybe SeverityS
 parseAlarmSeverityText t =
   lookup (Text.toLower t) [(alarmSeverityToText s, s) | s <- [minBound .. maxBound]]
+
+-- | 'SeverityS' as it appears on the alarm wire: lowercase names.
+newtype AlarmSeverity = AlarmSeverity { unAlarmSeverity :: SeverityS }
+  deriving stock (Eq, Show)
+
+instance FromJSON AlarmSeverity where
+  parseJSON = withText "AlarmSeverity" \t ->
+    maybe (fail ("unknown severity: " <> Text.unpack t)) (pure . AlarmSeverity)
+          (parseAlarmSeverityText t)
+
+instance ToJSON AlarmSeverity where
+  toJSON = toJSON . alarmSeverityToText . unAlarmSeverity
 
 -- | Logging mode.
 data LogMode
@@ -607,7 +524,7 @@ wellFormed TracerConfig
     , check "alarms: no producer or reader credentials configured" . noCredentials =<< alarms
     , check "alarms: duplicate consumer names" . hasDuplicateConsumerNames =<< alarms
     , check "alarms: more than one open (tokenless) producer configured" . hasMultipleOpenProducers =<< alarms
-    , check "alarms: open (tokenless) producer requires alAllowInsecure: true" . openProducerWithoutAllowInsecure =<< alarms
+    , check "alarms: open (tokenless) producer requires alAllowOpenProducer: true" . openProducerWithoutAllowOpenProducer =<< alarms
     , check "alarms: alcTimeseriesQueryTimeoutSecs must be between 1 and 86400" . badQueryTimeout =<< alarms
     ]
 
@@ -635,12 +552,11 @@ wellFormed TracerConfig
 
   -- | An open (tokenless) producer relaxes the alarm ingress endpoint's
   --   default deny-by-default authentication, so it is only accepted once an
-  --   operator has explicitly acknowledged that with @alAllowInsecure: true@
-  --   -- the same flag that lets the alarms HTTP server fall back to plain
-  --   HTTP when @epForceSSL@ is set but no certificate is configured.
-  openProducerWithoutAllowInsecure :: AlarmsConfig -> Bool
-  openProducerWithoutAllowInsecure AlarmsConfig{alAuthentication = AlarmsAuthConfig{aacProducers}, alAllowInsecure} =
-    any isOpenProducer aacProducers && alAllowInsecure /= Just True
+  --   operator has explicitly acknowledged that with
+  --   @alAllowOpenProducer: true@.
+  openProducerWithoutAllowOpenProducer :: AlarmsConfig -> Bool
+  openProducerWithoutAllowOpenProducer AlarmsConfig{alAuthentication = AlarmsAuthConfig{aacProducers}, alAllowOpenProducer} =
+    any isOpenProducer aacProducers && alAllowOpenProducer /= Just True
 
   isOpenProducer :: ProducerCredentialConfig -> Bool
   isOpenProducer ProducerCredentialConfig{pcTokenFile} = isNothing pcTokenFile
@@ -658,8 +574,8 @@ wellFormed TracerConfig
     hasDuplicates (map consumerName alConsumers)
 
   consumerName :: AlarmsConsumerConfig -> Text
-  consumerName AlarmsConsumerLog{aclName}     = aclName
-  consumerName AlarmsConsumerWebhook{acwName} = acwName
+  consumerName AlarmsConsumerLog{aclName}       = aclName
+  consumerName AlarmsConsumerWebhook{acwName}   = acwName
   consumerName AlarmsConsumerPagerDuty{acpName} = acpName
 
   nullAddress :: Address -> Bool

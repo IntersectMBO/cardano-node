@@ -16,7 +16,8 @@
       "epHost": "127.0.0.1",
       "epPort": 1234
     },
-    "alAllowInsecure": true,
+    "alAllowOpenProducer": true,
+    "alAllowHttp": true,
     "alAuthentication": {
       "aacProducers": [
         {

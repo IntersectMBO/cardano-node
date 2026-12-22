@@ -123,12 +123,13 @@ testTimeseriesConfig = TimeseriesConfig
 
 mkAlarmsConfig :: AlarmsTimeseriesRuleConfig -> AlarmsConfig
 mkAlarmsConfig rule = AlarmsConfig
-  { alEndpoint        = Endpoint "127.0.0.1" 0 Nothing
-  , alAllowInsecure   = Just True
-  , alRetention       = Nothing
-  , alLimits          = Nothing
-  , alAuthentication  = AlarmsAuthConfig [] []
-  , alConsumers       = []
+  { alEndpoint          = Endpoint "127.0.0.1" 0 Nothing
+  , alAllowOpenProducer = Just True
+  , alAllowHttp         = Just True
+  , alRetention         = Nothing
+  , alLimits            = Nothing
+  , alAuthentication    = AlarmsAuthConfig [] []
+  , alConsumers         = []
   , alTraceRules      = Nothing
   , alTimeseriesRules = Just [rule]
   , alTimeseriesStatePath = Nothing
@@ -227,7 +228,7 @@ expectOneAlarm :: AlarmsTimeseriesRuleConfig -> [(AlarmCursor, AlarmEvent)] -> P
 expectOneAlarm rule = \case
   [(_, ev)] -> conjoin
     [ counterexample "ruleId"   (ruleId ev   === RuleId (atsRuleId rule))
-    , counterexample "severity" (severity ev === atsSeverity rule)
+    , counterexample "severity" (severity ev === unAlarmSeverity (atsSeverity rule))
     , counterexample "source"   (source ev   === AlarmSource "timeseries")
     , counterexample "summary"  (Just (summary ev) === atsSummary rule)
     , counterexample "node_name label"
@@ -250,11 +251,11 @@ mempoolRule :: AlarmsTimeseriesRuleConfig
 mempoolRule = AlarmsTimeseriesRuleConfig
   { atsRuleId        = "mempool-high"
   , atsSummary       = Just "More than 200 transactions in mempool for over 10 minutes"
-  , atsSeverity      = Warning
+  , atsSeverity      = AlarmSeverity Warning
   , atsQuery         = "cardano_node_metrics_txsInMempool_int now > 200"
-  , atsEvaluateEvery = 30
-  , atsFor           = Just 600
-  , atsRepeatEvery   = Nothing
+  , atsEvaluateEverySecs = 30
+  , atsForSecs       = Just 600
+  , atsRepeatEverySecs = Nothing
   , atsLabels        = Nothing
   }
 
@@ -288,11 +289,11 @@ blockheightRule :: AlarmsTimeseriesRuleConfig
 blockheightRule = AlarmsTimeseriesRuleConfig
   { atsRuleId        = "blockheight-unchanged"
   , atsSummary       = Just "Blockheight unchanged for more than 7 minutes"
-  , atsSeverity      = Critical
+  , atsSeverity      = AlarmSeverity Critical
   , atsQuery         = "rate (cardano_node_metrics_blockNum_int[now - 5m; now]) == 0"
-  , atsEvaluateEvery = 30
-  , atsFor           = Just 120
-  , atsRepeatEvery   = Nothing
+  , atsEvaluateEverySecs = 30
+  , atsForSecs       = Just 120
+  , atsRepeatEverySecs = Nothing
   , atsLabels        = Nothing
   }
 
@@ -324,11 +325,11 @@ pingRule :: AlarmsTimeseriesRuleConfig
 pingRule = AlarmsTimeseriesRuleConfig
   { atsRuleId        = "high-ping-latency"
   , atsSummary       = Just "Average node ping latency above 500 ms"
-  , atsSeverity      = Warning
+  , atsSeverity      = AlarmSeverity Warning
   , atsQuery         = "avg_over_time (netdata_statsd_cardano_node_ping_latency_ms_gauge_value_average[now - 5m; now]) > 500"
-  , atsEvaluateEvery = 30
-  , atsFor           = Just 3600
-  , atsRepeatEvery   = Nothing
+  , atsEvaluateEverySecs = 30
+  , atsForSecs       = Just 3600
+  , atsRepeatEverySecs = Nothing
   , atsLabels        = Nothing
   }
 
@@ -490,11 +491,11 @@ kesRuleWith :: Int -> AlarmsTimeseriesRuleConfig
 kesRuleWith threshold = AlarmsTimeseriesRuleConfig
   { atsRuleId        = "kes-low"
   , atsSummary       = Just "Remaining KES periods under threshold"
-  , atsSeverity      = Warning
+  , atsSeverity      = AlarmSeverity Warning
   , atsQuery         = kesMetric <> " now <= " <> Text.pack (show threshold)
-  , atsEvaluateEvery = 30
-  , atsFor           = Nothing
-  , atsRepeatEvery   = Nothing
+  , atsEvaluateEverySecs = 30
+  , atsForSecs       = Nothing
+  , atsRepeatEverySecs = Nothing
   , atsLabels        = Nothing
   }
 
@@ -569,11 +570,11 @@ densityRule :: AlarmsTimeseriesRuleConfig
 densityRule = AlarmsTimeseriesRuleConfig
   { atsRuleId        = "density-quantile"
   , atsSummary       = Just "Slowest 20% of nodes below chain-density floor"
-  , atsSeverity      = Warning
+  , atsSeverity      = AlarmSeverity Warning
   , atsQuery         = "100 * quantile_by (\"node_name\") 0.2 (20 * density_real now) < 42"
-  , atsEvaluateEvery = 30
-  , atsFor           = Nothing
-  , atsRepeatEvery   = Nothing
+  , atsEvaluateEverySecs = 30
+  , atsForSecs       = Nothing
+  , atsRepeatEverySecs = Nothing
   , atsLabels        = Nothing
   }
 
@@ -629,7 +630,7 @@ blockSlotLagRule :: AlarmsTimeseriesRuleConfig
 blockSlotLagRule = AlarmsTimeseriesRuleConfig
   { atsRuleId        = "block-slot-lag"
   , atsSummary       = Just "Node >42 blocks AND >=42 slots behind leader"
-  , atsSeverity      = Warning
+  , atsSeverity      = AlarmSeverity Warning
   , atsQuery         = Text.intercalate "\n"
       [ "let maxBlock = max (blockNum_int now) in"
       , "let maxSlot  = max (slotNum_int  now) in"
@@ -637,9 +638,9 @@ blockSlotLagRule = AlarmsTimeseriesRuleConfig
       , "let slot  = map (\\x -> abs (maxSlot  - x) < 42) (slotNum_int  now) in"
       , "map (\\p -> fst p) (filter (\\x -> fst x && !(snd x)) (join block slot))"
       ]
-  , atsEvaluateEvery = 30
-  , atsFor           = Nothing
-  , atsRepeatEvery   = Nothing
+  , atsEvaluateEverySecs = 30
+  , atsForSecs       = Nothing
+  , atsRepeatEverySecs = Nothing
   , atsLabels        = Nothing
   }
 

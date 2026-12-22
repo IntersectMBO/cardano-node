@@ -84,12 +84,13 @@ consumerFromConfig :: AlarmsConsumerConfig -> IO AlarmConsumer
 consumerFromConfig = \case
   AlarmsConsumerLog{aclName, aclEnabled, aclFilter} -> pure ConsumerLog
     { clName    = aclName
-    , clEnabled = aclEnabled
+    , clEnabled = fromMaybe True aclEnabled
     , clFilter  = maybe emptyAlarmFilter filterFromConfig aclFilter
     }
   AlarmsConsumerWebhook{..} -> do
     token <- traverse readTokenFile acwBearerTokenFile
-    httpConsumer acwEnabled acwFilter acwQueueCap (fromMaybe 60 acwMaxBackoff) HttpTarget
+    httpConsumer (fromMaybe True acwEnabled) acwFilter acwQueueCapacity
+      (fromMaybe 60 acwMaxBackoffSecs) HttpTarget
       { htKind    = "webhook"
       , htName    = acwName
       , htUrl     = acwUrl
@@ -98,7 +99,8 @@ consumerFromConfig = \case
       }
   AlarmsConsumerPagerDuty{..} -> do
     routingKey <- readTokenFile acpRoutingKeyFile
-    httpConsumer acpEnabled acpFilter acpQueueCap (fromMaybe 300 acpMaxBackoff) HttpTarget
+    httpConsumer (fromMaybe True acpEnabled) acpFilter acpQueueCapacity
+      (fromMaybe 300 acpMaxBackoffSecs) HttpTarget
       { htKind    = "pagerduty"
       , htName    = acpName
       , htUrl     = fromMaybe defaultPagerDutyUrl acpUrl
@@ -130,10 +132,10 @@ httpConsumer enabled mFilter mQueueCap maxBackoff target = do
 dispatch :: Trace IO TracerTrace -> AlarmConsumer -> AlarmEvent -> IO ()
 dispatch tracer consumer ev = case consumer of
   ConsumerLog{clName, clEnabled, clFilter}
-    | clEnabled && matchesFilter clFilter ev -> traced clName
+    | clEnabled, matchesFilter clFilter ev -> traced clName
     | otherwise                              -> pure ()
   ConsumerHttp{chKind, chName, chEnabled, chFilter, chQueue}
-    | chEnabled && matchesFilter chFilter ev -> do
+    | chEnabled, matchesFilter chFilter ev -> do
         enqueued <- atomically $ do
           full <- isFullTBQueue chQueue
           if full then pure False
