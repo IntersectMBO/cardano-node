@@ -39,9 +39,9 @@ library
                       , aeson
                       , async
                       , bytestring
-                      , cardano-api ^>= 11.14
+                      , cardano-api ^>= 11.15
                       , cardano-binary
-                      , cardano-cli ^>= 11.9
+                      , cardano-cli ^>= 11.10
                       , cardano-crypto-class ^>=2.7
                       , containers
                       , ekg-core

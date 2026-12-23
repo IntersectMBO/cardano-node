@@ -1,0 +1,6 @@
+project: cardano-node-chairman
+pr: 6820
+kind:
+  - compatible
+description: |
+  Bumped `cardano-cli` to 11.10, and `cardano-node` to 12.0 in the node the tests run against.

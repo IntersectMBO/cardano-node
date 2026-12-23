@@ -127,7 +127,7 @@ library
                       , async
                       , base16-bytestring
                       , bytestring
-                      , cardano-api ^>= 11.14
+                      , cardano-api ^>= 11.15
                       , cardano-base ^>=0.1
                       , cardano-config ^>= 5.0
                       , cardano-crypto-class ^>=2.7
@@ -144,7 +144,7 @@ library
                       , cardano-prelude
                       , cardano-protocol ^>= 0.3
                       , cardano-slotting >= 0.2
-                      , cardano-rpc ^>= 11.6
+                      , cardano-rpc ^>= 11.7
                       , cborg ^>= 0.2.4
                       , containers
                       , contra-tracer >= 0.2.1

@@ -117,9 +117,9 @@ library
                       , attoparsec-aeson
                       , base16-bytestring
                       , bytestring
-                      , cardano-api ^>= 11.14
+                      , cardano-api ^>= 11.15
                       , cardano-binary
-                      , cardano-cli ^>= 11.9
+                      , cardano-cli ^>= 11.10
                       , cardano-config ^>= 5.0
                       , cardano-crypto-class
                       , cardano-data

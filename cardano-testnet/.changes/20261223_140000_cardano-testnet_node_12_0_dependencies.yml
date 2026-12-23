@@ -1,0 +1,6 @@
+project: cardano-testnet
+pr: 6820
+kind:
+  - breaking
+description: |
+  Bumped `cardano-api` to 11.15, `cardano-cli` to 11.10 and `ouroboros-consensus` to 6.1.
