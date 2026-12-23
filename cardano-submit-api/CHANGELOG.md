@@ -1,5 +1,11 @@
 # Changelog for cardano-submit-api
 
+## 12.0.0 -- 2026-12-23
+
+- Bumped `cardano-api` to 11.15 and `cardano-cli` to 11.10.
+  (breaking)
+  [PR 6820](https://github.com/IntersectMBO/cardano-node/pull/6820)
+
 ## 11.3.0 -- 2026-12-20
 
 - Bumped `cardano-api` to 11.14, `cardano-cli` to 11.9 and `cardano-crypto-class` to 2.7.

@@ -1,4 +1,10 @@
 # Changelog for cardano-node-chairman
+## 12.0.0 -- 2026-12-23
+
+- Bumped `cardano-cli` to 11.10, and `cardano-node` to 12.0 in the node the tests run against.
+  (compatible)
+  [PR 6820](https://github.com/IntersectMBO/cardano-node/pull/6820)
+
 ## 11.3.0 -- 2026-12-20
 
 - Bumped `cardano-node` to 11.3, `cardano-cli` to 11.9, `cardano-config` to 4.0 and `cardano-crypto-class` to 2.7.

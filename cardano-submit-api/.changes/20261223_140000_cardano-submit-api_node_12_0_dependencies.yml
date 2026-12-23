@@ -1,6 +1,0 @@
-project: cardano-submit-api
-pr: 6820
-kind:
-  - breaking
-description: |
-  Bumped `cardano-api` to 11.15 and `cardano-cli` to 11.10.
