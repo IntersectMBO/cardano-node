@@ -191,6 +191,13 @@ Updated to `cardano-api` TODO:
 </details>
 
 <details>
+  <summary>cardano-rpc</summary>
+
+Updated to `cardano-rpc` 11.7.0.0, which only builds against `cardano-api` 11.15. No user-facing changes since 11.6.0.1.
+
+</details>
+
+<details>
   <summary>cardano-config</summary>
 
 <!-- TODO(node team): review. Summarised from cardano-config 4.0.0.1 → 5.0.0.0. -->
