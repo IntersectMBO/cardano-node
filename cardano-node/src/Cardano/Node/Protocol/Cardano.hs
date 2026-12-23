@@ -97,19 +97,13 @@ mkSomeConsensusProtocolCardano NodeByronProtocolConfiguration {
                              npcDijkstraGenesisFileHash
                            }
                            NodeHardForkProtocolConfiguration {
-                            -- During testing of the Alonzo era, we conditionally declared that we
-                            -- knew about the Alonzo era. We do so only when a config option for
-                            -- testing development/unstable eras is used. This lets us include
-                            -- not-yet-ready eras in released node versions without mainnet nodes
-                            -- prematurely advertising that they could hard fork into the new era.
                              npcTestShelleyHardForkAtEpoch,
                              npcTestAllegraHardForkAtEpoch,
                              npcTestMaryHardForkAtEpoch,
                              npcTestAlonzoHardForkAtEpoch,
                              npcTestBabbageHardForkAtEpoch,
                              npcTestConwayHardForkAtEpoch,
-                             npcTestDijkstraHardForkAtEpoch,
-                             npcExperimentalHardForksEnabled
+                             npcTestDijkstraHardForkAtEpoch
                            }
                            checkpointsConfiguration
                            files = do
@@ -189,9 +183,7 @@ mkSomeConsensusProtocolCardano NodeByronProtocolConfiguration {
                                             shelleyGenesisHash,
           shelleyBasedLeaderCredentials = shelleyLeaderCredentials
         }
-      , Consensus.cardanoProtocolVersion = if npcExperimentalHardForksEnabled
-                                           then ProtVer (natVersion @12) softwareTag
-                                           else ProtVer (natVersion @11) softwareTag
+      , Consensus.cardanoProtocolVersion = ProtVer (natVersion @12) softwareTag
         -- The remaining arguments specify the parameters needed to transition between two eras
       , Consensus.cardanoLedgerTransitionConfig =
           Ledger.mkLatestTransitionConfig

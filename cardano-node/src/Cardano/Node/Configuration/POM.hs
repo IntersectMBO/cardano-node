@@ -728,9 +728,8 @@ instance FromJSON PartialNodeConfiguration where
         npcTestConwayHardForkAtEpoch   <- v .:? "TestConwayHardForkAtEpoch"
         npcTestConwayHardForkAtVersion <- v .:? "TestConwayHardForkAtVersion"
 
-        (npcTestDijkstraHardForkAtEpoch, npcTestDijkstraHardForkAtVersion) <- if npcExperimentalHardForksEnabled
-           then (,) <$>  v .:? "TestDijkstraHardForkAtEpoch" <*> v .:? "TestDijkstraHardForkAtVersion"
-           else pure (Nothing, Nothing)
+        npcTestDijkstraHardForkAtEpoch   <- v .:? "TestDijkstraHardForkAtEpoch"
+        npcTestDijkstraHardForkAtVersion <- v .:? "TestDijkstraHardForkAtVersion"
 
         pure NodeHardForkProtocolConfiguration
           { npcExperimentalHardForksEnabled
