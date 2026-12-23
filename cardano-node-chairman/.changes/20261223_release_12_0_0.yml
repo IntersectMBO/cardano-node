@@ -1,0 +1,7 @@
+pr: 6820
+kind:
+  - release
+description: |
+  Release 12.0.0, cut alongside cardano-node 12.0.0.
+
+  Picks up cardano-api 11.15, cardano-cli 11.10 and ouroboros-consensus 6.1.

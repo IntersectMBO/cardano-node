@@ -1,7 +1,11 @@
 # Changelog for cardano-node
 
-## Next version
+## 12.0.0 -- 2026-12-23
 
+### Changes
+
+- Requires `ouroboros-consensus` 6.1, `cardano-ledger-core` 1.25,
+  `cardano-api` 11.15, `cardano-cli` 11.10 and `cardano-config` 5.0.
 - The node requires a Dijkstra genesis in every configuration and reads it
   whether or not `ExperimentalHardForksEnabled` is set. A configuration without
   `DijkstraGenesisFile` fails with `key "DijkstraGenesisFile" not found`. With
