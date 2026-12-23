@@ -32,6 +32,8 @@ let
         AlonzoGenesisFile = "alonzo-genesis.json";
       } // lib.optionalAttrs (env.nodeConfig ? ConwayGenesisFile) {
         ConwayGenesisFile = "conway-genesis.json";
+      } // lib.optionalAttrs (env.nodeConfig ? DijkstraGenesisFile) {
+        DijkstraGenesisFile = "dijkstra-genesis.json";
       } // lib.optionalAttrs (env.nodeConfig ? CheckpointsFile) {
         CheckpointsFile = "checkpoints.json";
       };
@@ -95,6 +97,11 @@ let
         cp -n --remove-destination -v \
           "${env.nodeConfig.ConwayGenesisFile}" \
            share/${name}/conway-genesis.json
+        ''}
+        ${lib.optionalString (env.nodeConfig ? DijkstraGenesisFile) ''
+        cp -n --remove-destination -v \
+          "${env.nodeConfig.DijkstraGenesisFile}" \
+           share/${name}/dijkstra-genesis.json
         ''}
         ${lib.optionalString (env.nodeConfig ? CheckpointsFile) ''
         cp -n --remove-destination -v \
