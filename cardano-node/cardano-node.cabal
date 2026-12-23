@@ -166,7 +166,7 @@ library
                       , network-mux >= 1.1
                       , nothunks
                       , optparse-applicative
-                      , ouroboros-consensus:{ouroboros-consensus, lsm, cardano, diffusion, protocol, tracing} ^>= 6.0
+                      , ouroboros-consensus:{ouroboros-consensus, lsm, cardano, diffusion, protocol, tracing} ^>= 6.1
                       , ouroboros-network:{api, ouroboros-network, orphan-instances, framework, protocols, tracing} ^>= 3.0
                       , cardano-diffusion:{api, cardano-diffusion, tracing, orphan-instances} ^>=2.0
                       , prettyprinter
