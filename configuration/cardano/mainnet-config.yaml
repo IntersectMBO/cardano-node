@@ -14,15 +14,15 @@
 # Commented-out examples below show the section each key belongs to, so they are
 # correct as written if uncommented.
 
-$schema: https://raw.githubusercontent.com/IntersectMBO/cardano-config/v4/schemas/config.schema.json
+$schema: https://raw.githubusercontent.com/IntersectMBO/cardano-config/v5/schemas/config.schema.json
 
 # The configuration format version this document is written in.
-Version: 4
+Version: 5
 
 ##### Version Information #####
 
-# Node 11.2 rejects format 4 envelopes.
-MinNodeVersion: "11.3.0"
+# Node 11.3 rejects format 5 envelopes.
+MinNodeVersion: "12.0.0"
 
 Configuration:
 
@@ -38,6 +38,8 @@ Configuration:
     ByronGenesisHash: 5f20df933584822601f9e3f8c024eb5eb252fe8cefb24d1317dc3d432e940ebb
     ConwayGenesisFile: mainnet-conway-genesis.json
     ConwayGenesisHash: 15a199f895e461ec0ffc6dd4e4028af28a492ab4e806d39cb674c88f7643ef62
+    DijkstraGenesisFile: mainnet-dijkstra-genesis.json
+    DijkstraGenesisHash: 079b78337d60d2a6b384fda58d1a5bf30582996ffb1f40b75a9d346b6ce654b2
     ShelleyGenesisFile: mainnet-shelley-genesis.json
     ShelleyGenesisHash: 1a3be38bcbb7911969283716ad7aa550250226b76a61fc51cc9a9a35d9276d81
     CheckpointsFile: mainnet-checkpoints.json
@@ -263,6 +265,22 @@ Configuration:
 
       Forge.StateInfo:
         severity: Info
+
+      # Keep routine peer responses and periodic database statistics off stdout.
+      Leios:
+        severity: Info
+
+      LeiosDB:
+        severity: Info
+
+      LeiosDB.Stats:
+        severity: Notice
+
+      LeiosFetch:
+        severity: Info
+
+      LeiosFetch.Server:
+        severity: Notice
 
       Mempool:
         severity: Silence

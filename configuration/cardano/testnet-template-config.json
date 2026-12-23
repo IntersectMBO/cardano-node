@@ -80,6 +80,21 @@
     "Forge.StateInfo": {
       "severity": "Info"
     },
+    "Leios": {
+      "severity": "Info"
+    },
+    "LeiosDB": {
+      "severity": "Info"
+    },
+    "LeiosDB.Stats": {
+      "severity": "Notice"
+    },
+    "LeiosFetch": {
+      "severity": "Info"
+    },
+    "LeiosFetch.Server": {
+      "severity": "Notice"
+    },
     "Mempool": {
       "severity": "Info"
     },
