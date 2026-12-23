@@ -34,59 +34,51 @@ module Cardano.Node.Configuration.CardanoConfigAdapter
   ) where
 
 import           Cardano.Api (File (..))
+
 import qualified Cardano.Configuration as Cfg
 import qualified Cardano.Configuration.CliArgs as CliArgs
 import           Cardano.Crypto (RequiresNetworkMagic (..))
 import           Cardano.Ledger.BaseTypes (strictMaybeToMaybe)
 import           Cardano.Ledger.BaseTypes.NonZero (nonZero)
+import           Cardano.Logging.Types (ForwarderMode (..), HowToConnect (..))
 import           Cardano.Network.ConsensusMode (ConsensusMode (..))
 import           Cardano.Network.PeerSelection (NumberOfBigLedgerPeers (..))
-import           Cardano.Logging.Types (ForwarderMode (..), HowToConnect (..))
 import           Cardano.Node.Configuration.LedgerDB (LedgerDbConfiguration (..),
                    LedgerDbSelectorFlag (..), noDeprecatedOptions)
 import           Cardano.Node.Configuration.NodeAddress (NodeHostIPv4Address (..),
                    NodeHostIPv6Address (..))
-import           Cardano.Node.Configuration.POM (NodeConfiguration,
-                   PartialNodeConfiguration (..), ResponderCoreAffinityPolicy (..),
-                   defaultPartialNodeConfiguration, makeNodeConfiguration)
+import           Cardano.Node.Configuration.POM (NodeConfiguration, PartialNodeConfiguration (..),
+                   ResponderCoreAffinityPolicy (..), defaultPartialNodeConfiguration,
+                   makeNodeConfiguration)
 import           Cardano.Node.Configuration.Socket (SocketConfig (..))
-import           Cardano.Node.Handlers.Shutdown (ShutdownConfig (..),
-                   ShutdownOn (..))
+import           Cardano.Node.Handlers.Shutdown (ShutdownConfig (..), ShutdownOn (..))
 import           Cardano.Node.Types (CheckpointsFile (..), CheckpointsHash (..),
-                   ConfigYamlFilePath (..), GenesisFile (..),
-                   GenesisHash (..), KESSource (..), MaxConcurrencyBulkSync (..),
-                   MaxConcurrencyDeadline (..),
-                   NodeAlonzoProtocolConfiguration (..),
-                   NodeByronProtocolConfiguration (..),
-                   NodeCheckpointsConfiguration (..),
-                   NodeConwayProtocolConfiguration (..),
-                   NodeDijkstraProtocolConfiguration (..),
-                   NodeHardForkProtocolConfiguration (..),
-                   NodeProtocolConfiguration (..),
-                   NodeShelleyProtocolConfiguration (..), ProtocolFilepaths (..),
-                   TopologyFile (..))
+                   ConfigYamlFilePath (..), GenesisFile (..), GenesisHash (..), KESSource (..),
+                   MaxConcurrencyBulkSync (..), MaxConcurrencyDeadline (..),
+                   NodeAlonzoProtocolConfiguration (..), NodeByronProtocolConfiguration (..),
+                   NodeCheckpointsConfiguration (..), NodeConwayProtocolConfiguration (..),
+                   NodeDijkstraProtocolConfiguration (..), NodeHardForkProtocolConfiguration (..),
+                   NodeProtocolConfiguration (..), NodeShelleyProtocolConfiguration (..),
+                   ProtocolFilepaths (..), TopologyFile (..))
+import           Cardano.Rpc.Server.Config (RpcConfigF (..), RpcEndpoint (..), RpcTlsFiles (..))
 import           Cardano.Slotting.Block (BlockNo (..))
 import           Cardano.Slotting.Slot (EpochNo (..), SlotNo (..))
-import           Cardano.Rpc.Server.Config (RpcConfigF (..), RpcEndpoint (..),
-                   RpcTlsFiles (..))
-import           Data.Functor.Identity (runIdentity)
-import           Data.Monoid (Last (..))
-import           Data.Time.Clock (secondsToDiffTime)
-import           Ouroboros.Consensus.Node (NodeDatabasePaths (..))
-import           Ouroboros.Consensus.Node.Genesis (GenesisConfigFlags (..),
-                   defaultGenesisConfigFlags)
 import           Ouroboros.Consensus.Ledger.SupportsMempool (ByteSize32 (..))
 import           Ouroboros.Consensus.Mempool (MempoolCapacityBytesOverride (..))
 import           Ouroboros.Consensus.MiniProtocol.LeiosNotify.Client.Announcements.Validation
                    (LeiosAnnouncementAgeLimits, mkLeiosAnnouncementAgeLimits)
+import           Ouroboros.Consensus.Node (NodeDatabasePaths (..))
+import           Ouroboros.Consensus.Node.Genesis (GenesisConfigFlags (..),
+                   defaultGenesisConfigFlags)
 import           Ouroboros.Consensus.Storage.LedgerDB.Args (QueryBatchSize (..))
-import           Ouroboros.Consensus.Storage.LedgerDB.Snapshots
-                   (NumOfDiskSnapshots (..), SnapshotDelayRange (..),
-                   SnapshotFrequency (..), SnapshotFrequencyArgs (..),
-                   SnapshotInterval (..), SnapshotPolicyArgs (..),
-                   defaultSnapshotPolicyArgs)
-import           Ouroboros.Network.TxSubmission.Inbound.V2.Types
-                   (TxSubmissionInitDelay (..))
+import           Ouroboros.Consensus.Storage.LedgerDB.Snapshots (NumOfDiskSnapshots (..),
+                   SnapshotDelayRange (..), SnapshotFrequency (..), SnapshotFrequencyArgs (..),
+                   SnapshotInterval (..), SnapshotPolicyArgs (..), defaultSnapshotPolicyArgs)
+import           Ouroboros.Network.TxSubmission.Inbound.V2.Types (TxSubmissionInitDelay (..))
+
+import           Data.Functor.Identity (runIdentity)
+import           Data.Monoid (Last (..))
+import           Data.Time.Clock (secondsToDiffTime)
 import           System.FilePath (takeDirectory, (</>))
 
 -- | Build the node's 'NodeConfiguration' from a @cardano-config@-resolved
@@ -120,6 +112,7 @@ cardanoConfigToPartialNodeConfiguration cfg =
       , pncMempoolTimeoutCapacity = Last (Just (runIdentity (Cfg.mempoolTimeoutCapacity mempCfg)))
       , pncPreparedForging =
           Last (Just (runIdentity (Cfg.preparedForging (Cfg.consensusConfiguration cfg))))
+      , pncLeiosEbCapacityScale = Last (strictMaybeToMaybe (Cfg.leiosEbCapacityScale leiosCfg))
       , pncLeiosAnnouncementAgeLimits =
           Last (strictMaybeToMaybe (Cfg.leiosAnnouncementAgeLimits leiosCfg) >>= fromCfgAnnouncementAgeLimits)
       , pncMinBigLedgerPeersForTrustedState =

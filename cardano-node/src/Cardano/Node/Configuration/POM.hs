@@ -30,6 +30,7 @@ where
 
 import qualified Cardano.Configuration as Cfg
 import           Cardano.Crypto (RequiresNetworkMagic (..))
+import           Cardano.Ledger.BaseTypes (UnitInterval)
 import           Cardano.Ledger.BaseTypes.NonZero (nonZero)
 import           Cardano.Logging.Types
 import           Cardano.Network.ConsensusMode (ConsensusMode (..), defaultConsensusMode)
@@ -187,6 +188,12 @@ data NodeConfiguration
          -- 'Nothing' keeps the consensus defaults.
        , ncLeiosAnnouncementAgeLimits :: !(Maybe LeiosAnnouncementAgeLimits)
 
+         -- | Local multiplier for every endorser-block limit, including
+         -- transaction count. Reloaded on SIGHUP. If the node cannot forge a
+         -- non-empty endorser block within the scaled capacity, it neither
+         -- forges nor announces an endorser block.
+       , ncLeiosEbCapacityScale :: !UnitInterval
+
          -- | Node AcceptedConnectionsLimit
        , ncAcceptedConnectionsLimit :: !AcceptedConnectionsLimit
 
@@ -298,6 +305,7 @@ data PartialNodeConfiguration
 
        , pncPreparedForging :: !(Last Bool)
        , pncLeiosAnnouncementAgeLimits :: !(Last LeiosAnnouncementAgeLimits)
+       , pncLeiosEbCapacityScale :: !(Last UnitInterval)
 
          -- AcceptedConnectionsLimit
        , pncAcceptedConnectionsLimit :: !(Last AcceptedConnectionsLimit)
@@ -436,6 +444,7 @@ instance FromJSON PartialNodeConfiguration where
       pncMempoolTimeoutCapacity <- Last <$> v .:? "MempoolTimeoutCapacity"
 
       pncPreparedForging <- Last <$> v .:? "PreparedForging"
+      pncLeiosEbCapacityScale <- Last <$> v .:? "LeiosEndorserBlockCapacityScale"
       pncLeiosAnnouncementAgeLimits <-
         Last <$> (traverse parseLeiosAnnouncementAgeLimits =<< v .:? "LeiosAnnouncementAgeLimits")
 
@@ -487,6 +496,7 @@ instance FromJSON PartialNodeConfiguration where
            , pncMempoolTimeoutCapacity
            , pncPreparedForging
            , pncLeiosAnnouncementAgeLimits
+           , pncLeiosEbCapacityScale
            , pncEgressPollInterval
            , pncAcceptedConnectionsLimit
            , pncDeadlineTargetOfRootPeers
@@ -858,6 +868,7 @@ defaultPartialNodeConfiguration =
       -- As cardano-config's PreparedForging defaults to.
     , pncPreparedForging          = Last (Just True)
     , pncLeiosAnnouncementAgeLimits = mempty
+    , pncLeiosEbCapacityScale = Last (Just maxBound)
 
     -- these targets are set properly in makeNodeConfiguration below
     , pncDeadlineTargetOfRootPeers                 = mempty
@@ -1094,6 +1105,7 @@ makeNodeConfiguration pnc = do
              , ncMempoolTimeoutCapacity
              , ncPreparedForging
              , ncLeiosAnnouncementAgeLimits = getLast $ pncLeiosAnnouncementAgeLimits pnc
+             , ncLeiosEbCapacityScale = fromMaybe maxBound (getLast (pncLeiosEbCapacityScale pnc))
              , ncEgressPollInterval
              , ncAcceptedConnectionsLimit
              , ncDeadlineTargetOfRootPeers

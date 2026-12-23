@@ -47,6 +47,7 @@ import           Ouroboros.Network.PeerSelection.LedgerPeers.Type (AfterSlot (..
 
 import           Prelude
 
+import           Control.Exception (displayException)
 import           Data.Aeson (ToJSON (..), Value (..), (.=))
 import qualified Data.Aeson as Aeson
 import           Data.List (intercalate)
@@ -212,6 +213,12 @@ instance ( Show (BlockNodeToNodeVersion blk)
               , "expected" .= String (showT expected)
               , "provided" .= String (showT provided)
               ]
+  forMachine _dtal (LeiosEbCapacityScaleUpdate factor) =
+      mconcat [ "kind" .= String "LeiosEbCapacityScaleUpdate"
+               , "factor" .= factor ]
+  forMachine _dtal (LeiosEbCapacityScaleUpdateError err) =
+      mconcat [ "kind" .= String "LeiosEbCapacityScaleUpdateError"
+               , "error" .= displayException err ]
   forMachine _dtal NetworkConfigUpdate =
       mconcat [ "kind" .= String "NetworkConfigUpdate"
                , "message" .= String "network configuration update" ]
@@ -345,6 +352,10 @@ instance MetaTrace  (StartupTrace blk) where
     Namespace [] ["BlockForgingUpdateError"]
   namespaceFor BlockForgingBlockTypeMismatch {} =
     Namespace [] ["BlockForgingBlockTypeMismatch"]
+  namespaceFor LeiosEbCapacityScaleUpdate {} =
+    Namespace [] ["LeiosEbCapacityScaleUpdate"]
+  namespaceFor LeiosEbCapacityScaleUpdateError {} =
+    Namespace [] ["LeiosEbCapacityScaleUpdateError"]
   namespaceFor NetworkConfigUpdate {}  =
     Namespace [] ["NetworkConfigUpdate"]
   namespaceFor (LedgerPeerSnapshotLoaded {}) =
@@ -401,6 +412,8 @@ instance MetaTrace  (StartupTrace blk) where
   severityFor (Namespace _ ["NonP2PWarning"]) _ = Just Warning
   severityFor (Namespace _ ["WarningDevelopmentNodeToNodeVersions"]) _ = Just Warning
   severityFor (Namespace _ ["WarningDevelopmentNodeToClientVersions"]) _ = Just Warning
+  severityFor (Namespace _ ["LeiosEbCapacityScaleUpdate"]) _ = Just Notice
+  severityFor (Namespace _ ["LeiosEbCapacityScaleUpdateError"]) _ = Just Error
   severityFor (Namespace _ ["RpcConfigUpdate"]) _ = Just Notice
   severityFor (Namespace _ ["RpcConfigUpdateError"]) _ = Just Error
   severityFor (Namespace _ ["RpcUnsupportedBlockType"]) _ = Just Warning
@@ -435,6 +448,10 @@ instance MetaTrace  (StartupTrace blk) where
     ""
   documentFor (Namespace [] ["BlockForgingBlockTypeMismatch"]) = Just
     ""
+  documentFor (Namespace [] ["LeiosEbCapacityScaleUpdate"]) = Just
+    "Local endorser-block capacity factor updated; applies to the next preparation."
+  documentFor (Namespace [] ["LeiosEbCapacityScaleUpdateError"]) = Just
+    "Configuration reload failed; retaining the previous endorser-block capacity factor."
   documentFor (Namespace [] ["RpcConfigUpdate"]) = Just
     ""
   documentFor (Namespace [] ["RpcConfigUpdateError"]) = Just
@@ -521,6 +538,8 @@ instance MetaTrace  (StartupTrace blk) where
     , Namespace [] ["BlockForgingUpdate"]
     , Namespace [] ["BlockForgingUpdateError"]
     , Namespace [] ["BlockForgingBlockTypeMismatch"]
+    , Namespace [] ["LeiosEbCapacityScaleUpdate"]
+    , Namespace [] ["LeiosEbCapacityScaleUpdateError"]
     , Namespace [] ["RpcConfigUpdate"]
     , Namespace [] ["RpcConfigUpdateError"]
     , Namespace [] ["RpcUnsupportedBlockType"]
@@ -618,6 +637,8 @@ ppStartupInfoTrace (BlockForgingBlockTypeMismatch expected provided) =
     <> " provided "
     <> showT provided
 
+ppStartupInfoTrace (LeiosEbCapacityScaleUpdate factor) = "Updated Leios endorser-block capacity factor: " <> showT factor
+ppStartupInfoTrace (LeiosEbCapacityScaleUpdateError err) = "Error while updating Leios endorser-block capacity factor: " <> pack (displayException err)
 ppStartupInfoTrace NetworkConfigUpdate = "Performing topology configuration update"
 ppStartupInfoTrace NetworkConfigUpdateUnsupported =
   "Network topology reconfiguration is not supported in non-p2p mode"

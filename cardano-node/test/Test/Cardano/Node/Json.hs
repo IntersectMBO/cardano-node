@@ -4,11 +4,16 @@ module Test.Cardano.Node.Json
   ( tests
   ) where
 
+import           Cardano.Logging (DetailLevel (DNormal), LogFormatting (forMachine))
 import           Cardano.Network.Diffusion.Topology (CardanoNetworkTopology)
 import           Cardano.Network.OrphanInstances ()
+import           Cardano.Node.Startup (StartupTrace (LeiosEbCapacityScaleUpdate))
+import           Cardano.Node.Tracing.Tracers.Startup ()
+import           Ouroboros.Consensus.Byron.ByronHFC (ByronBlockHFC)
 
-import           Data.Aeson (decode, encode, fromJSON, toJSON)
-import           Data.Maybe (isJust)
+import           Data.Aeson (Value (Number), decode, encode, fromJSON, toJSON)
+import qualified Data.Aeson.KeyMap as KeyMap
+import           Data.Maybe (fromJust, isJust)
 
 import           Test.Cardano.Node.Gen
 
@@ -60,6 +65,14 @@ prop_decode_NetworkTopology_JSON =
     let tp :: Maybe CardanoNetworkTopology
         tp = decode enc
     Hedgehog.assert $ isJust tp
+
+prop_endorserBlockCapacityScaleTrace_JSON :: Property
+prop_endorserBlockCapacityScaleTrace_JSON =
+  Hedgehog.withTests 1 . Hedgehog.property $
+    KeyMap.lookup "factor" (forMachine DNormal message) Hedgehog.=== Just (Number 0.5)
+ where
+  message :: StartupTrace ByronBlockHFC
+  message = LeiosEbCapacityScaleUpdate (fromJust (decode "0.5"))
 
 
 -- -----------------------------------------------------------------------------

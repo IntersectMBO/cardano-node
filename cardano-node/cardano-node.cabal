@@ -222,10 +222,14 @@ test-suite cardano-config-compare-test
   type:                 exitcode-stdio-1.0
 
   build-depends:        base
+                      , aeson
+                      , bytestring
                       , cardano-config ^>= 5.0
+                      , cardano-ledger-core
                       , cardano-node
                       , directory
                       , filepath
+                      , temporary
                       , tasty
                       , tasty-hunit
 

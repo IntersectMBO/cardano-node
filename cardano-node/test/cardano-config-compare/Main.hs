@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
 -- | Tests for the two configuration dialects the node understands
@@ -19,28 +20,29 @@
 -- file paths and can be compared field by field.
 module Main (main) where
 
-import           Control.Exception (SomeException, evaluate, try)
-import           Control.Monad (filterM)
-import           Data.List (isInfixOf, isPrefixOf)
-
 import qualified Cardano.Configuration as Cfg
-import           Cardano.Node.Configuration.CardanoConfigAdapter
-                   (cardanoConfigToNodeConfiguration)
-import           Cardano.Node.Configuration.CardanoConfigCompare
-                   (compareConfigurations, deprecatedFlagWarnings)
-import           Cardano.Node.Configuration.CardanoConfigResolve
-                   (ConfigurationDialect (..), cardanoConfigCliLayer,
-                   classifyConfigurationFile, nodeCliLayer)
+import           Cardano.Ledger.BaseTypes (unboundRational)
+import           Cardano.Node.Configuration.CardanoConfigAdapter (cardanoConfigToNodeConfiguration)
+import           Cardano.Node.Configuration.CardanoConfigCompare (compareConfigurations,
+                   deprecatedFlagWarnings)
+import           Cardano.Node.Configuration.CardanoConfigResolve (ConfigurationDialect (..),
+                   CrossCheck (..), ResolvedNodeConfiguration (..), buildNodeConfiguration,
+                   cardanoConfigCliLayer, classifyConfigurationFile, nodeCliLayer)
 import           Cardano.Node.Configuration.POM (NodeConfiguration (..),
-                   defaultPartialNodeConfiguration, makeNodeConfiguration,
-                   parseNodeConfigurationFP)
+                   defaultPartialNodeConfiguration, makeNodeConfiguration, parseNodeConfigurationFP)
 import           Cardano.Node.Configuration.Socket (SocketConfig (..))
 import           Cardano.Node.Types (ConfigYamlFilePath (..))
 
+import           Control.Exception (SomeException, evaluate, try)
+import           Control.Monad (filterM, forM_)
+import           Data.Aeson (Value (..), eitherDecodeFileStrict', encode)
+import qualified Data.Aeson.KeyMap as KM
+import qualified Data.ByteString.Lazy as LBS
+import           Data.List (isInfixOf, isPrefixOf)
 import           Data.Monoid (Last (..))
-
-import           System.Directory (doesFileExist)
+import           System.Directory (copyFile, doesFileExist, listDirectory)
 import           System.FilePath ((</>))
+import           System.IO.Temp (withSystemTempDirectory)
 
 import           Test.Tasty
 import           Test.Tasty.HUnit
@@ -121,6 +123,10 @@ tests = testGroup "cardano-config configuration dialects"
       , testCase "cardano-config resolves an envelope to the same configuration"
           testEnvelopeResolvesToSameConfiguration
       ]
+  , testCase "legacy config reload scales endorsements, rejects invalid input, and restores defaults"
+      (testEbCapacityScaleReload "config.json" False)
+  , testCase "envelope config reload scales endorsements, rejects invalid input, and restores defaults"
+      (testEbCapacityScaleReload "config-envelope.json" True)
   ]
 
 testDeprecatedAliases :: Assertion
@@ -260,3 +266,47 @@ resolveWithPom fp = do
   assertBool ("the node's CLI layer could not be built: " <> show cliReport) (null cliReport)
   either (assertFailure . ("POM makeNodeConfiguration failed: " <>)) pure
     (makeNodeConfiguration (maybe fileLayer (fileLayer <>) mCliLayer))
+
+-- | Resolve the capacity factor through the configuration loader used by the
+-- forging-credential reloader, in both dialects. Invalid edits are rejected.
+testEbCapacityScaleReload :: FilePath -> Bool -> Assertion
+testEbCapacityScaleReload name envelope =
+  withSystemTempDirectory "leios-capacity-reload" $ \dir -> do
+    source <- fixtureDir
+    files <- listDirectory source
+    forM_ files $ \file -> copyFile (source </> file) (dir </> file)
+    let path = dir </> name
+    decoded <- eitherDecodeFileStrict' path
+    original <- either assertFailure pure decoded
+    let (mCli, cliReport) = nodeCliLayer path []
+    assertBool ("the node's CLI layer could not be built: " <> show cliReport) (null cliReport)
+    cli <- maybe (assertFailure "the node's CLI layer is missing") pure mCli
+    let reload =
+          unboundRational . ncLeiosEbCapacityScale . rncConfiguration
+            <$> buildNodeConfiguration SkipCrossCheck cli
+        configure value = do
+          LBS.writeFile path (encode (setScale value original))
+          reload
+        expectFailure action = do
+          result <- try action
+          case result of
+            Left (_ :: SomeException) -> pure ()
+            Right _ -> assertFailure "accepted an invalid capacity scale configuration"
+    configure (Just (Number 0.5)) >>= (@?= 1 / 2)
+    forM_ [Number (-0.1), Number 1.1, String "half"] $ \bad ->
+      expectFailure (configure (Just bad))
+    LBS.writeFile path "{"
+    expectFailure reload
+    configure (Just (Number 0)) >>= (@?= 0)
+    configure Nothing >>= (@?= 1)
+
+ where
+  setScale value (Object top)
+    | envelope = Object (KM.mapWithKey (\key v -> if key == "Configuration" then section value v else v) top)
+    | otherwise = Object (field "LeiosEndorserBlockCapacityScale" value top)
+  setScale _ _ = error "fixture is not an object"
+  section value (Object config) =
+    Object (KM.insert "Leios" (Object (field "EndorserBlockCapacityScale" value KM.empty)) config)
+  section _ _ = error "Configuration is not an object"
+  field key Nothing = KM.delete key
+  field key (Just value) = KM.insert key value
