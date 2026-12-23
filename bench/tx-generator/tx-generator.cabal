@@ -145,7 +145,7 @@ library
                       , network-mux
                       , network-uri
                       , optparse-applicative
-                      , ouroboros-consensus:{ouroboros-consensus, cardano, diffusion} ^>= 6.0
+                      , ouroboros-consensus:{ouroboros-consensus, cardano, diffusion} ^>= 6.1
                       , ouroboros-network:{api, framework, ouroboros-network, protocols, tracing} >= 2.1
                       , plutus-core
                       , plutus-ledger-api
