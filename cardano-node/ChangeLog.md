@@ -8,6 +8,14 @@
   `cardano-config` 5, the key and `DijkstraGenesisHash` move from `Testing` to
   `Protocol` (format version 5), and older documents are migrated in memory.
 
+- Block headers carry the self-reported software tag of
+  [CIP-0203](https://cips.cardano.org/cip/CIP-0203) as the minor protocol
+  version, instead of a release counter: the `cardano-node` implementation
+  identifier, and the node version as `cip-0203-payload-definition.json`
+  defines.
+- `cardano-node --version` prints the software tag in hex and decimal on a new
+  third line. For 12.0.0 it is `software tag 0x000c0010 - 786448`.
+
 ## 11.3.0 -- 2026-12-20
 
 ### Changes

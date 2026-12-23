@@ -27,6 +27,7 @@ import           Cardano.Node.Protocol.Checkpoints
 import qualified Cardano.Node.Protocol.Conway as Conway
 import qualified Cardano.Node.Protocol.Dijkstra as Dijkstra
 import qualified Cardano.Node.Protocol.Shelley as Shelley
+import           Cardano.Node.Protocol.SoftwareTag (softwareTag)
 import           Cardano.Node.Protocol.Types
 import           Cardano.Node.Types
 import           Ouroboros.Consensus.Cardano
@@ -189,8 +190,8 @@ mkSomeConsensusProtocolCardano NodeByronProtocolConfiguration {
           shelleyBasedLeaderCredentials = shelleyLeaderCredentials
         }
       , Consensus.cardanoProtocolVersion = if npcExperimentalHardForksEnabled
-                                           then ProtVer (natVersion @12) 0
-                                           else ProtVer (natVersion @11) 7
+                                           then ProtVer (natVersion @12) softwareTag
+                                           else ProtVer (natVersion @11) softwareTag
         -- The remaining arguments specify the parameters needed to transition between two eras
       , Consensus.cardanoLedgerTransitionConfig =
           Ledger.mkLatestTransitionConfig

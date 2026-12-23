@@ -91,6 +91,7 @@ library
                         Cardano.Node.Protocol.Conway
                         Cardano.Node.Protocol.Dijkstra
                         Cardano.Node.Protocol.Shelley
+                        Cardano.Node.Protocol.SoftwareTag
                         Cardano.Node.Protocol.Types
                         Cardano.Node.Queries
                         Cardano.Node.Run
@@ -265,14 +266,17 @@ test-suite cardano-node-test
                       , with-utf8
                       , yaml
 
-  other-modules:        Test.Cardano.Config.Mainnet
+  other-modules:        Paths_cardano_node
+                        Test.Cardano.Config.Mainnet
                         Test.Cardano.Node.FilePermissions
                         Test.Cardano.Node.Gen
                         Test.Cardano.Node.Json
                         Test.Cardano.Node.LeaderCredentials
                         Test.Cardano.Node.POM
+                        Test.Cardano.Node.SoftwareTag
                         Test.Cardano.Node.TopLevel
                         Test.Cardano.Tracing.ForgingStats
                         Test.Cardano.Tracing.NewTracing.Consistency
+  autogen-modules:      Paths_cardano_node
 
   ghc-options:          -threaded -rtsopts "-with-rtsopts=-N -T"

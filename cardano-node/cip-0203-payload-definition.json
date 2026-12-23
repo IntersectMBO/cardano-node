@@ -1,0 +1,15 @@
+{
+  "definition_format": 0,
+  "layout_version": {
+    "bits": [20, 21],
+    "layouts": {
+      "0": {
+        "fields": [
+          { "name": "releaseMajor", "type": "integer", "bits": [8, 15] },
+          { "name": "releaseMinor", "type": "integer", "bits": [4, 7] },
+          { "name": "releasePatch", "type": "integer", "bits": [0, 3] }
+        ]
+      }
+    }
+  }
+}
