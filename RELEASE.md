@@ -60,10 +60,8 @@ This is the release process for node releases.
    is ready. With those dependency updates in place, prepare the
    [Herald-managed packages](#herald-managed-packages) in this repository.
    For each new release, including a pre-release, the Release Engineer bumps
-   the `cardano-node` Cabal version and, in the same change, increments the
-   minor block-header protocol version to the next unused integer for that
-   major protocol version. Coordinate across `master` and release branches
-   as described in [Block-header Protocol Version](#block-header-protocol-version).
+   the `cardano-node` Cabal version, which also sets the
+   [Block-header Software Tag](#block-header-software-tag).
 5. SRE deploys the release candidate to preview/preprod networks, validates
    its operation, and advises the Release Engineer when it is ready for
    tagging.
@@ -98,11 +96,8 @@ This is the release process for node release hot fixes:
      GitHub Actions and Hydra checks run.
 
 2. **Update the version**
-   - Bump the Node version in the `cabal` file to reflect the hotfix changes.
-   - In the same change, increment the minor block-header protocol version
-     to the next unused integer for that major protocol version, coordinating
-     across `master` and release branches as described in
-     [Block-header Protocol Version](#block-header-protocol-version).
+   - Bump the Node version in the `cabal` file to reflect the hotfix changes,
+     which also sets the [Block-header Software Tag](#block-header-software-tag).
 
 3. **Follow the standard release process**
    Resume from **Step 5** of the [normal release process](#release-process).
@@ -194,21 +189,21 @@ The node uses "pseudo semantic versioning":
   an existing release series. Patch releases may be cut from a maintenance
   branch or from `master` after reviewing the included changes.
 
-## Block-header Protocol Version
+## Block-header Software Tag
 
-Whenever the `cardano-node` Cabal version is bumped for a new release, including
-a pre-release, also update the minor block-header protocol version in
-`Consensus.cardanoProtocolVersion` in
-[`Cardano.Node.Protocol.Cardano`](cardano-node/src/Cardano/Node/Protocol/Cardano.hs).
-This is separate from the minor component of the Cabal package version.
+The minor block-header protocol version is the self-reported software tag of
+[CIP-0203](https://cips.cardano.org/cip/CIP-0203). The node derives it from the
+`cardano-node` Cabal version in
+[`Cardano.Node.Protocol.SoftwareTag`](cardano-node/src/Cardano/Node/Protocol/SoftwareTag.hs),
+as
+[`cip-0203-payload-definition.json`](cardano-node/cip-0203-payload-definition.json)
+defines, so a release needs no change to it. The major version must be below
+256, and the minor and patch versions below 16. `cardano-node --version` prints
+the tag in hex and decimal.
 
-For each major protocol version, start the minor protocol version at `0` for
-its first release and increment it by one for each subsequent release or
-pre-release. Allocate these values across both `master` and all release
-branches: check previously allocated versions before choosing the next value.
-Do not reset the counter for a new branch or Cabal release series, or reuse a
-major/minor protocol version pair for a different release. This rule applies
-to the normal protocol path; the experimental hard-fork path is exempt.
+The payload bits 20 and 21 hold the layout version, 0 for this layout. Bits 16 to
+19 are reserved and must be 0. Add fields over them as CIP-0203 allows; change or
+remove a field only under a new layout version.
 
 ## Pre-release vs Full Release
 

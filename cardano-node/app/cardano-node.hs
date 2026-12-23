@@ -22,6 +22,7 @@ import           Cardano.Node.Configuration.POM (PartialNodeConfiguration (..),
                    parseNodeConfigurationFP)
 import           Cardano.Node.Handlers.TopLevel
 import           Cardano.Node.Parsers (nodeCLIParser)
+import           Cardano.Node.Protocol.SoftwareTag (softwareTag)
 import           Cardano.Node.Run (runNode)
 import           Cardano.Node.Tracing.Documentation (TraceDocumentationCmd (..),
                    parseTraceDocumentationCmd, runTraceDocumentationCmd)
@@ -39,6 +40,7 @@ import           System.Exit (exitFailure)
 import           System.Info (arch, compilerName, compilerVersion, os)
 import           System.IO (hPutStrLn, stderr)
 import           System.IO.CodePage (withCP65001)
+import           Text.Printf (printf)
 
 import           Paths_cardano_node (version)
 
@@ -115,6 +117,7 @@ runVersionCommand =
       , " - ", Text.pack os, "-", Text.pack arch
       , " - ", Text.pack compilerName, "-", renderVersion compilerVersion
       , "\ngit rev ", $(gitRev)
+      , "\nsoftware tag ", Text.pack (printf "0x%08x - %d" softwareTag softwareTag)
       ]
   where
     renderVersion = Text.pack . showVersion
