@@ -81,6 +81,8 @@ module Cardano.Benchmarking.Profile.Primitives (
   , traceForwardingOn, traceForwardingOff
   -- Node's in-memory store of trace metrics.
   , ekgBackendOn, ekgBackendOff
+  -- Node's trace options by namespace.
+  , traceOption, traceSeverity
   -- Node's --shutdown-on-*-sync.
   , shutdownOnSlot, shutdownOnBlock, shutdownOnOff
   -- Node's RTS params.
@@ -123,6 +125,8 @@ import           Data.Maybe (isJust)
 import           GHC.Stack (HasCallStack)
 -- Package: aeson.
 import qualified Data.Aeson           as Aeson
+import qualified Data.Aeson.Key       as Key
+import qualified Data.Aeson.KeyMap    as KeyMap
 -- Package: scientific.
 import qualified Data.Scientific as Scientific
 -- Package: time.
@@ -192,6 +196,7 @@ empty = Types.Profile {
     -- to be backwards-compatible for the time being.
     , Types.tracing_backend = "trace-dispatcher"
     , Types.ekg_backend = True
+    , Types.trace_options = mempty
     , Types.rts_flags_override = []
     , Types.heap_limit = Nothing
     , Types.shutdown_on_slot_synced = Nothing
@@ -658,6 +663,36 @@ ekgBackendOn = node (\n -> n {Types.ekg_backend = True})
 -- Without the store, trace forwarding has no metrics to send.
 ekgBackendOff :: Types.Profile -> Types.Profile
 ekgBackendOff = node (\n -> n {Types.ekg_backend = False})
+
+-- Trace options.
+-----------------
+
+-- Sets one trace option of a namespace, over the workbench's own: a namespace
+-- is configured with all its children, unless a child has its own entry.
+traceOption :: HasCallStack
+            => String -> String -> Aeson.Value
+            -> Types.Profile -> Types.Profile
+traceOption ns key value = node $ \n ->
+  let nsKey   = Key.fromString ns
+      optKey  = Key.fromString key
+      options = case KeyMap.lookup nsKey (Types.trace_options n) of
+        Nothing               -> mempty
+        Just (Aeson.Object o) -> o
+        Just _                -> error $
+          "traceOption: the options of \"" ++ ns ++ "\" are not an object."
+  in if KeyMap.member optKey options
+     then error $
+       "traceOption: \"" ++ key ++ "\" of \"" ++ ns ++ "\" already set."
+     else n { Types.trace_options =
+                KeyMap.insert
+                  nsKey
+                  (Aeson.Object (KeyMap.insert optKey value options))
+                  (Types.trace_options n)
+            }
+
+-- The lowest severity a namespace still traces, or "Silence".
+traceSeverity :: HasCallStack => String -> String -> Types.Profile -> Types.Profile
+traceSeverity ns severity = traceOption ns "severity" (Aeson.toJSON severity)
 
 -- "--shutdown-on-*".
 ---------------------

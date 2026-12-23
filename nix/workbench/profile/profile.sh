@@ -95,6 +95,11 @@ case "$op" in
                      [ "  - EKG backend:        off" ]
                 else []
                 end
+              + if (.node.trace_options // {}) == {} then []
+                else [
+                     "  - trace options:      \(.node.trace_options | length) namespaces"
+                     ]
+                end
               + if .node.shutdown_on_slot_synced == null then []
                 else [
                      "  - terminate at slot:  \(.node.shutdown_on_slot_synced)"

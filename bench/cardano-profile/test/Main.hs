@@ -350,6 +350,7 @@ ciTestBage = Types.Profile {
     , Types.trace_forwarding = True
     , Types.tracing_backend = "trace-dispatcher"
     , Types.ekg_backend = True
+    , Types.trace_options = mempty
     , Types.rts_flags_override = []
     , Types.heap_limit = Nothing
     , Types.shutdown_on_slot_synced = Nothing

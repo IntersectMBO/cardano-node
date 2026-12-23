@@ -348,6 +348,7 @@ with pkgs.lib; let
           inherit nodeSpec;
           inherit (profile.node) tracing_backend tracer;
           ekg_backend = profile.node.ekg_backend or true;
+          trace_options = profile.node.trace_options or {};
         }
         baseNodeConfig);
 
