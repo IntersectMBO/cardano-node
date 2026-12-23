@@ -41,9 +41,9 @@ library
                       , annotated-exception
                       , ansi-terminal
                       , bytestring
-                      , cardano-api ^>= 11.14
+                      , cardano-api ^>= 12.0
                       , cardano-config ^>= 5.0
-                      , cardano-cli:{cardano-cli, cardano-cli-test-lib} ^>= 11.9
+                      , cardano-cli:{cardano-cli, cardano-cli-test-lib} ^>= 12.0
                       , cardano-git-rev ^>= 0.2.2
                       , cardano-ledger-alonzo
                       , cardano-ledger-binary
