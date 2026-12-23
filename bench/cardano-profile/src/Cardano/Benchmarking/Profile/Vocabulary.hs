@@ -172,8 +172,9 @@ hosts i =
 -- | A profile turned into its bean-compatible counterpart, named
 -- "<name>-beancompat": the node as close to the bean node as its config gets,
 -- with trace forwarding, ledger snapshots and the EKG backend off, as bean has
--- none of them. Everything else is the profile's own, so NODE=bean runs bean
--- producers on the same profile. Applies to a named profile.
+-- none of them, and the busiest traces bean doesn't emit down to warnings.
+-- Everything else is the profile's own, so NODE=bean runs bean producers on the
+-- same profile. Applies to a named profile.
 beanCompat :: HasCallStack => Types.Profile -> Types.Profile
 beanCompat p
   | null (Types.name p) = error "beanCompat: the profile has no name yet."
@@ -181,7 +182,33 @@ beanCompat p
       ( P.traceForwardingOff
       . P.ledgerSnapshotsOff
       . P.ekgBackendOff
+      . beanCompatTraces
       ) p {Types.name = Types.name p ++ "-beancompat"}
+
+-- The node's busiest traces that bean doesn't emit, kept to warnings and above
+-- so the two write about the same number of trace lines. locli reads none.
+beanCompatTraces :: HasCallStack => Types.Profile -> Types.Profile
+beanCompatTraces p =
+  -- Its "TraceEmitDeltaQ" ignores a severity threshold, as the remote one does
+  -- (see "tracing.nix").
+    P.traceSeverity "Net.Mux.Local.Bearer" "Silence"
+  $ foldr (`P.traceSeverity` "Warning") p
+  [ -- Every local (node-to-client) connection, as the generator opens one
+    -- per transaction it submits that way.
+    "Net.ConnectionManager.Local"
+  , "Net.Handshake.Local"
+  , "Net.InboundGovernor.Local"
+    -- "tracing.nix" configures this one apart from its parent.
+  , "Net.InboundGovernor.Local.RemoteState"
+  , "Net.Mux.Local"
+  , "Net.Server.Local"
+    -- Transaction intake besides "Collected" and "Processed".
+  , "TxSubmission.TxInbound.AddedToMempool"
+  , "TxSubmission.TxInbound.CanRequestMoreTxs"
+  , "TxSubmission.TxInbound.CannotRequestMoreTxs"
+    -- Every slot.
+  , "Forge.StateInfo"
+  ]
 
 -- Definition vocabulary: workload (value / full blocks).
 ---------------------------------------------------------
