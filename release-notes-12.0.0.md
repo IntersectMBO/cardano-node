@@ -51,7 +51,7 @@ In progress
   <summary>Minimum System Requirements</summary>
 
 - CPU (x86_64 or AArch64) with two or more cores, at 2GHz or faster
-- 24GB of RAM when running with the `InMemory` backend, 8GB when running with the `OnDisk` backend
+- 8GB of RAM when running with the `OnDisk` LedgerDB backend, 24GB with `InMemory`
 - 50GB of fast storage for volatile chain and ledger data (SSD, NVMe recommended)
 - 300GB of bulk storage for immutable chain data, depending on network
 
