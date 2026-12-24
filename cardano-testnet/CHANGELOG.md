@@ -1,6 +1,6 @@
 # Changelog for cardano-testnet
 
-## 12.0.0 -- 2026-12-23
+## 11.6.0 -- 2026-12-23
 
 - Bumped `cardano-api` to 12.0, `cardano-cli` to 12.0 and `ouroboros-consensus` to 6.1.
   (breaking)

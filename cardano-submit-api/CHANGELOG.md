@@ -2,7 +2,7 @@
 
 ## 12.0.0 -- 2026-12-23
 
-- Bumped `cardano-api` to 11.15 and `cardano-cli` to 11.10.
+- Bumped `cardano-api` and `cardano-cli` to 12.0.
   (breaking)
   [PR 6820](https://github.com/IntersectMBO/cardano-node/pull/6820)
 
