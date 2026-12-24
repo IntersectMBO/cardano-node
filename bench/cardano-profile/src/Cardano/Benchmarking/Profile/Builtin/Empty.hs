@@ -207,9 +207,13 @@ profilesEmpty = map baseNoDataset
       loop    = V.plutusLoop
       ecdsa   = V.plutusSaturation . V.plutusTypeECDSA
       schnorr = V.plutusSaturation . V.plutusTypeSchnorr
+      defaultValue =
+        value  & P.name "default"             . V.valueCloud . P.traceForwardingOn  . P.analysisUnitary
   in [
   -- TODO: TX fee went from 1025000 to 1008000 ????
-    value  & P.name "default"             . V.valueCloud . P.traceForwardingOn  . P.analysisUnitary
+    defaultValue
+  -- "default-beancompat".
+  , V.beanCompat defaultValue
   , plutus & P.name "plutus"              . loop         . P.traceForwardingOn  . P.analysisSizeSmall
   , plutus & P.name "plutus-secp-ecdsa"   . ecdsa        . P.traceForwardingOn  . P.analysisSizeSmall
   , plutus & P.name "plutus-secp-schnorr" . schnorr      . P.traceForwardingOn  . P.analysisSizeSmall
