@@ -30,6 +30,12 @@ in with final;
     , batchName          ? customConfig.localCluster.batchName
     , workbenchStartArgs ? customConfig.localCluster.workbenchStartArgs
     , cardano-node-rev   ? null
+    # Bean node override: node implementation selector ("cardano" | "bean"),
+    # extra JVM flags for bean nodes, and the bean node derivation
+    # (null = not provided).
+    , nodeImpl           ? "cardano"
+    , beanJavaOpts       ? []
+    , beanNodePackage    ? null
     }:
     workbench.runner
       { # The cluster: the profile, the backend, and what they materialise.
@@ -42,6 +48,8 @@ in with final;
                                  inherit useCabalRun profiling;
                                };
                    inherit eraName;
+                   # Bean node override passthrough.
+                   inherit nodeImpl beanJavaOpts beanNodePackage;
                  };
         # Parameters for the workbench shell `start-cluster` command.
         inherit batchName workbenchStartArgs cardano-node-rev;

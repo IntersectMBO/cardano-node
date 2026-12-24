@@ -2,6 +2,11 @@
 , nodeSpec
 , tracer
 , tracing_backend
+## Whether the node keeps its trace metrics in the in-memory store that trace
+## forwarding sends to the tracer: without it, the Forwarder has no metrics.
+, ekg_backend ? true
+## The profile's trace options by namespace, laid over the ones below.
+, trace_options ? {}
 }:
 cfg:
 
@@ -25,13 +30,14 @@ let
   ##
   ## https://github.com/intersectmbo/cardano-node/blob/master/doc/new-tracing/tracers_doc_generated.md#trace-messages
   ##
-    TraceOptions  = {
+    TraceOptions  = recursiveUpdate {
       "" =
         { severity = "Notice";
           backends = [
             "Stdout MachineFormat"
-            "EKGBackend"
-            ] ++ optional tracer
+            ] ++ optional ekg_backend
+                 "EKGBackend"
+              ++ optional tracer
                  "Forwarder";
         };
 
@@ -111,7 +117,7 @@ let
       ## enable this to investigate tx validation errors, e.g. fee to small for Plutus script txns
       ## comes with too much overhead to be the default for benchmarks
       # "Mempool.RejectedTx".detail = "DDetailed";
-      };
+      } trace_options;
   };
 
 in

@@ -349,12 +349,13 @@ ciTestBage = Types.Profile {
     , Types.verbatim = mempty
     , Types.trace_forwarding = True
     , Types.tracing_backend = "trace-dispatcher"
+    , Types.ekg_backend = True
+    , Types.trace_options = mempty
     , Types.rts_flags_override = []
     , Types.heap_limit = Nothing
     , Types.shutdown_on_slot_synced = Nothing
     , Types.shutdown_on_block_synced = Just 8
-    , Types.snapshot_interval_override = Nothing
-    , Types.slot_offset_override = Nothing
+    , Types.ledger_snapshots = True
   }
   , Types.generator = Types.Generator {
       Types.tps = 15
