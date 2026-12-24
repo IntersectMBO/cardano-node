@@ -1,5 +1,30 @@
 # Changelog for cardano-node
 
+## 12.0.0 -- 2026-12-24
+
+### Changes
+
+- Requires `ouroboros-consensus` 6.1, `cardano-ledger-core` 1.25,
+  `cardano-api` 12.0, `cardano-rpc` 12.0, `cardano-cli` 12.0 and `cardano-config` 5.0.
+- The node requires a Dijkstra genesis in every configuration and reads it
+  whether or not `ExperimentalHardForksEnabled` is set. A configuration without
+  `DijkstraGenesisFile` fails with `key "DijkstraGenesisFile" not found`. With
+  `cardano-config` 5, the key and `DijkstraGenesisHash` move from `Testing` to
+  `Protocol` (format version 5), and older documents are migrated in memory.
+- The node advertises protocol version 12 whether or not
+  `ExperimentalHardForksEnabled` is set, so it follows the hard fork to Dijkstra
+  instead of stopping with `ObsoleteNode`.
+- `TestDijkstraHardForkAtEpoch` and `TestDijkstraHardForkAtVersion` take effect
+  without `ExperimentalHardForksEnabled`, which the node no longer uses.
+
+- Block headers carry the self-reported software tag of
+  [CIP-0203](https://cips.cardano.org/cip/CIP-0203) as the minor protocol
+  version, instead of a release counter: the `cardano-node` implementation
+  identifier, and the node version as `cip-0203-payload-definition.json`
+  defines.
+- `cardano-node --version` prints the software tag in hex and decimal on a new
+  third line. For 12.0.0 it is `software tag 0x000c0010 - 786448`.
+
 ## 11.3.0 -- 2026-12-20
 
 ### Changes

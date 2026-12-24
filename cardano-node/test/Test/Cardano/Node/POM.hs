@@ -9,7 +9,7 @@ module Test.Cardano.Node.POM
   ) where
 
 
-import           Cardano.Api (File (..))
+import           Cardano.Api (EpochNo (..), File (..))
 
 import           Cardano.Crypto.ProtocolMagic (RequiresNetworkMagic (..))
 import           Cardano.Network.ConsensusMode (ConsensusMode (..))
@@ -97,6 +97,13 @@ testNodeConwayProtocolConfiguration =
     , npcConwayGenesisFileHash  = Nothing
     }
 
+testNodeDijkstraProtocolConfiguration :: NodeDijkstraProtocolConfiguration
+testNodeDijkstraProtocolConfiguration =
+  NodeDijkstraProtocolConfiguration
+    { npcDijkstraGenesisFile      = GenesisFile "dummmy-genesis-file"
+    , npcDijkstraGenesisFileHash  = Nothing
+    }
+
 testNodeHardForkProtocolConfiguration :: NodeHardForkProtocolConfiguration
 testNodeHardForkProtocolConfiguration =
   NodeHardForkProtocolConfiguration
@@ -131,7 +138,7 @@ testNodeProtocolConfiguration =
     testNodeShelleyProtocolConfiguration
     testNodeAlonzoProtocolConfiguration
     testNodeConwayProtocolConfiguration
-    Nothing -- Dijkstra configuration
+    testNodeDijkstraProtocolConfiguration
     testNodeHardForkProtocolConfiguration
     testNodeCheckpointsConfiguration
 
@@ -430,12 +437,27 @@ prop_mithrilSnapshotPolicy_POM =
     getLast (pncLedgerDbConfig config) ===
       Just (LedgerDbConfiguration mithrilSnapshotPolicyArgs DefaultQueryBatchSize V2InMemory noDeprecatedOptions)
 
+prop_testDijkstraHardForkWithoutExperimentalHardForks_POM :: Property
+prop_testDijkstraHardForkWithoutExperimentalHardForks_POM =
+  withTests 1 . Hedgehog.property $ do
+    let json = "{ " <> dummyRequiredValues <> ", "
+          <> "\"TestDijkstraHardForkAtEpoch\": 2,"
+          <> "\"TestDijkstraHardForkAtVersion\": 12"
+          <> " }"
+    config :: PartialNodeConfiguration <- evalEither $ eitherDecode json
+    case getLast (pncProtocolConfig config) of
+      Just (NodeProtocolConfigurationCardano _ _ _ _ _ hardForkConfig _) -> do
+        npcTestDijkstraHardForkAtEpoch hardForkConfig === Just (EpochNo 2)
+        npcTestDijkstraHardForkAtVersion hardForkConfig === Just 12
+      other -> failWith Nothing $ "Unexpected protocol configuration: " <> show other
+
 dummyRequiredValues :: LBS.ByteString
 dummyRequiredValues = mconcat
   [ "\"ByronGenesisFile\": \"x\""
   , ", \"ShelleyGenesisFile\": \"x\""
   , ", \"AlonzoGenesisFile\": \"x\""
   , ", \"ConwayGenesisFile\": \"x\""
+  , ", \"DijkstraGenesisFile\": \"x\""
   , ", \"LastKnownBlockVersion-Major\": 0"
   , ", \"LastKnownBlockVersion-Minor\": 0"
   , ", \"LastKnownBlockVersion-Alt\": 0"

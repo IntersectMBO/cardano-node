@@ -16,6 +16,7 @@ import qualified Test.Cardano.Node.FilePermissions
 import qualified Test.Cardano.Node.Json
 import qualified Test.Cardano.Node.LeaderCredentials
 import qualified Test.Cardano.Node.POM
+import qualified Test.Cardano.Node.SoftwareTag
 import qualified Test.Cardano.Node.TopLevel
 import qualified Test.Cardano.Tracing.ForgingStats
 import qualified Test.Cardano.Tracing.NewTracing.Consistency
@@ -38,6 +39,7 @@ main = withCP65001 $ withUtf8 $ do
       , Test.Cardano.Node.Json.tests
       , Test.Cardano.Node.LeaderCredentials.tests
       , Test.Cardano.Node.POM.tests
+      , Test.Cardano.Node.SoftwareTag.tests
       , Test.Cardano.Node.TopLevel.tests
       , Test.Cardano.Tracing.ForgingStats.tests
       , Test.Cardano.Tracing.NewTracing.Consistency.tests

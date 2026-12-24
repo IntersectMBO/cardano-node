@@ -27,6 +27,7 @@ import           Cardano.Node.Protocol.Checkpoints
 import qualified Cardano.Node.Protocol.Conway as Conway
 import qualified Cardano.Node.Protocol.Dijkstra as Dijkstra
 import qualified Cardano.Node.Protocol.Shelley as Shelley
+import           Cardano.Node.Protocol.SoftwareTag (softwareTag)
 import           Cardano.Node.Protocol.Types
 import           Cardano.Node.Types
 import           Ouroboros.Consensus.Cardano
@@ -65,7 +66,7 @@ mkSomeConsensusProtocolCardano
   -> NodeShelleyProtocolConfiguration
   -> NodeAlonzoProtocolConfiguration
   -> NodeConwayProtocolConfiguration
-  -> Maybe NodeDijkstraProtocolConfiguration
+  -> NodeDijkstraProtocolConfiguration
   -> NodeHardForkProtocolConfiguration
   -> NodeCheckpointsConfiguration
   -> Maybe ProtocolFilepaths
@@ -91,21 +92,18 @@ mkSomeConsensusProtocolCardano NodeByronProtocolConfiguration {
                              npcConwayGenesisFile,
                              npcConwayGenesisFileHash
                            }
-                           ndpc
+                           NodeDijkstraProtocolConfiguration {
+                             npcDijkstraGenesisFile,
+                             npcDijkstraGenesisFileHash
+                           }
                            NodeHardForkProtocolConfiguration {
-                            -- During testing of the Alonzo era, we conditionally declared that we
-                            -- knew about the Alonzo era. We do so only when a config option for
-                            -- testing development/unstable eras is used. This lets us include
-                            -- not-yet-ready eras in released node versions without mainnet nodes
-                            -- prematurely advertising that they could hard fork into the new era.
                              npcTestShelleyHardForkAtEpoch,
                              npcTestAllegraHardForkAtEpoch,
                              npcTestMaryHardForkAtEpoch,
                              npcTestAlonzoHardForkAtEpoch,
                              npcTestBabbageHardForkAtEpoch,
                              npcTestConwayHardForkAtEpoch,
-                             npcTestDijkstraHardForkAtEpoch,
-                             npcExperimentalHardForksEnabled
+                             npcTestDijkstraHardForkAtEpoch
                            }
                            checkpointsConfiguration
                            files = do
@@ -134,14 +132,10 @@ mkSomeConsensusProtocolCardano NodeByronProtocolConfiguration {
         Conway.readGenesis npcConwayGenesisFile
                                 npcConwayGenesisFileHash
 
-    dijkstraGenesis <-
-      case ndpc of
-        Nothing -> pure Dijkstra.emptyDijkstraGenesis
-        Just (NodeDijkstraProtocolConfiguration npcDijkstraGenesisFile npcDijkstraGenesisFileHash) -> do
-          (dijkstraGenesis, _dijkstraGenesisHash) <- firstExceptT CardanoProtocolInstantiationDijkstraGenesisReadError $
-           Dijkstra.readGenesis npcDijkstraGenesisFile
-                                 npcDijkstraGenesisFileHash
-          pure dijkstraGenesis
+    (dijkstraGenesis, _dijkstraGenesisHash) <-
+      firstExceptT CardanoProtocolInstantiationDijkstraGenesisReadError $
+        Dijkstra.readGenesis npcDijkstraGenesisFile
+                             npcDijkstraGenesisFileHash
 
     shelleyLeaderCredentials <-
       firstExceptT CardanoProtocolInstantiationPraosLeaderCredentialsError $
@@ -189,9 +183,7 @@ mkSomeConsensusProtocolCardano NodeByronProtocolConfiguration {
                                             shelleyGenesisHash,
           shelleyBasedLeaderCredentials = shelleyLeaderCredentials
         }
-      , Consensus.cardanoProtocolVersion = if npcExperimentalHardForksEnabled
-                                           then ProtVer (natVersion @12) 0
-                                           else ProtVer (natVersion @11) 7
+      , Consensus.cardanoProtocolVersion = ProtVer (natVersion @12) softwareTag
         -- The remaining arguments specify the parameters needed to transition between two eras
       , Consensus.cardanoLedgerTransitionConfig =
           Ledger.mkLatestTransitionConfig

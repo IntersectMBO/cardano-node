@@ -117,10 +117,10 @@ library
                       , attoparsec-aeson
                       , base16-bytestring
                       , bytestring
-                      , cardano-api ^>= 11.14
+                      , cardano-api ^>= 12.0
                       , cardano-binary
-                      , cardano-cli ^>= 11.9
-                      , cardano-config ^>= 4.0
+                      , cardano-cli ^>= 12.0
+                      , cardano-config ^>= 5.0
                       , cardano-crypto-class
                       , cardano-data
                       , cardano-diffusion ^>= 2.0
@@ -145,7 +145,7 @@ library
                       , network-mux
                       , network-uri
                       , optparse-applicative
-                      , ouroboros-consensus:{ouroboros-consensus, cardano, diffusion} ^>= 6.0
+                      , ouroboros-consensus:{ouroboros-consensus, cardano, diffusion} ^>= 6.1
                       , ouroboros-network:{api, framework, ouroboros-network, protocols, tracing} >= 2.1
                       , plutus-core
                       , plutus-ledger-api

@@ -271,6 +271,7 @@ let
                 "configuration/cardano/mainnet-shelley-genesis.json"
                 "configuration/cardano/mainnet-alonzo-genesis.json"
                 "configuration/cardano/mainnet-conway-genesis.json"
+                "configuration/cardano/mainnet-dijkstra-genesis.json"
               ];
               cardanoTestnetGoldenFiles = [
                 "configuration/defaults/byron-mainnet"
@@ -328,7 +329,9 @@ let
               packages.cardano-node.components.tests.cardano-node-test.preCheck =
                 let
                   # This define files included in the directory that will be passed to `H.getProjectBase` for this test:
-                  filteredProjectBase = incl ../. mainnetConfigFiles;
+                  filteredProjectBase = incl ../. (mainnetConfigFiles ++ [
+                    "cardano-node/cip-0203-payload-definition.json"
+                  ]);
                 in
                 ''
                   export CARDANO_NODE_SRC=${filteredProjectBase}
@@ -338,7 +341,6 @@ let
                   # This define files included in the directory that will be passed to `H.getProjectBase` for this test:
                   filteredProjectBase = incl ../. (mainnetConfigFiles ++ cardanoTestnetGoldenFiles ++ [
                     "configuration/cardano/mainnet-topology.json"
-                    "configuration/cardano/mainnet-conway-genesis.json"
                     "scripts/babbage/alonzo-babbage-test-genesis.json"
                     "scripts/babbage/conway-babbage-test-genesis.json"
                   ]);
