@@ -1,6 +1,6 @@
 # Changelog for cardano-node
 
-## 12.0.0 -- 2026-12-23
+## 12.0.0 -- 2026-12-24
 
 ### Changes
 

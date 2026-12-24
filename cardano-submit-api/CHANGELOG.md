@@ -1,6 +1,6 @@
 # Changelog for cardano-submit-api
 
-## 12.0.0 -- 2026-12-23
+## 12.0.0 -- 2026-12-24
 
 - Bumped `cardano-api` and `cardano-cli` to 12.0.
   (breaking)

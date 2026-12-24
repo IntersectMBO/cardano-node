@@ -1,5 +1,5 @@
 # Changelog for cardano-node-chairman
-## 12.0.0 -- 2026-12-23
+## 12.0.0 -- 2026-12-24
 
 - Bumped `cardano-node` to 12.0 and `cardano-config` to 5.0. The tests now use `cardano-cli` 12.0.
   (compatible)
