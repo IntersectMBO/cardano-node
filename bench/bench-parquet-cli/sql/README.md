@@ -70,7 +70,7 @@ in their header. They sit in the same tier directories as the rest.
   renamed namespace there.
 - **Time is `ts`** (`TIMESTAMP_NS`); durations as seconds (`DOUBLE`) via
   `epoch_ns()`. The node is `process`. Slots: `slot_no(data)`, `slot_start(s)`,
-  `slot_at(ts)`.
+  `slot_at(ts)`; the slot a leadership check happens in: `check_current_slot_no(data)`.
 - **No `ORDER BY` in views** (the consumer sorts); queries sort.
 - **Names follow the observability spec** (`v_block_forged`, not a Leios term).
 

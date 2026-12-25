@@ -4,8 +4,10 @@
 -- GENESIS ARITHMETIC, NOT A TRACE. Slot S began at system_start + S *
 -- slot_length (slot_start(S), session.sql). The traces only bound the range:
 -- from the first to the last slot any node traced
--- Forge.Loop.StartLeadershipCheck for (every node traces it every slot; older
--- nodes trace Forge.Loop.StartLeadershipCheckPlus instead, read the same).
+-- Forge.Loop.StartLeadershipCheck in (every node checks in every slot; the slot
+-- a check happens in is check_current_slot_no(), which differs from the
+-- checked slot when the node checks ahead; older nodes trace
+-- Forge.Loop.StartLeadershipCheckPlus instead, read the same).
 -- Views that need one slot's start call slot_start() directly; this view is for
 -- queries that need the whole grid, e.g. to find slots nobody entered.
 --
@@ -21,7 +23,7 @@
 --   (NOT NULL)
 CREATE OR REPLACE VIEW v_slot AS
 WITH span AS (
-  SELECT min(slot_no(data)) AS lo, max(slot_no(data)) AS hi
+  SELECT min(check_current_slot_no(data)) AS lo, max(check_current_slot_no(data)) AS hi
   FROM raw WHERE ns IN ('Forge.Loop.StartLeadershipCheck', 'Forge.Loop.StartLeadershipCheckPlus')
 )
 SELECT

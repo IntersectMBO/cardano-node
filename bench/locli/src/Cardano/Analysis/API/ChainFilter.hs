@@ -13,6 +13,7 @@ import System.FilePath.Posix                        (takeBaseName)
 
 import Cardano.Util
 import Cardano.Analysis.API.Ground
+import Cardano.Unlog.LogObject (CertOutcomeKind)
 
 
 newtype JsonFilterFile
@@ -30,14 +31,49 @@ data ChainFilter
 
 -- | Block classification -- primary for validity as subjects of analysis.
 data BlockCond
-  = BUnitaryChainDelta            -- ^ All timings account for
-                                  --    processing of a single block.
+    -- | The forger's adoption extended its chain by one block. The node doesn't trace the
+    --   chain length delta, which reads as 1, so every block passes.
+  = BUnitaryChainDelta
   | BFullnessGEq           Double -- ^ Block fullness is above fraction.
   | BFullnessLEq           Double -- ^ Block fullness is below fraction.
   | BSizeGEq               Word64
   | BSizeLEq               Word64
-  | BMinimumAdoptions      Word64 -- ^ At least this many adoptions
-  | BNonNegatives                 -- ^ Non-negative timings only
+    -- | At least this many of the block's peer observations carry an adoption; the forger's own
+    --   adoption is not one of them, so on a cluster of N nodes, N-1 means every peer. A
+    --   completeness condition on the observations: the propagation centiles reach the last node
+    --   to adopt the block, which a block only part of the cluster adopted doesn't have. It says
+    --   nothing about how long adoption took, and nothing directly about forks. It bears on
+    --   forks indirectly: a block
+    --   reached through a fork switch has no adoption on that node, so a strict value here thins
+    --   out contested blocks.
+  | BMinimumAdoptions      Word64
+    -- Leios: an endorser block lives along one chain edge. Block N announces it, the cluster
+    -- votes on it, and block N+1 may certify it, carrying its transactions instead of its own.
+    --
+    -- | The block does (True) or does not (False) certify an endorser block. Certifying blocks
+    --   carry a certificate instead of transactions, so their size says nothing about their
+    --   load: a size condition alongside drops them.
+  | BCertifies             Bool
+    -- | The block does (True) or does not (False) announce an endorser block of its own.
+  | BAnnouncesEb           Bool
+    -- | How the forger's preparation settled whether the block certifies, and for
+    --   'NotCertifiable', optionally the reason as the node names it (e.g. "TooYoung"). A block
+    --   without an outcome (nodes before 11.3) never matches.
+  | BCertOutcome           CertOutcomeKind (Maybe Text)
+    -- | The vote on the endorser block the block announced. A block announcing none never matches.
+  | BEbQuorum              EbQuorum
+    -- | The next block on the chain does (True) or does not (False) certify the endorser block
+    --   this block announced: whether that endorser block reached the chain. A block announcing
+    --   none, or without a successor, never matches.
+  | BSuccessorCertifiesEb  Bool
+  deriving (Eq, FromJSON, Generic, NFData, Ord, Show, ToJSON)
+
+-- | The vote on an endorser block, as the nodes traced it: some node traced reaching the quorum;
+--   nodes traced missing it and none reaching it; no node traced either.
+data EbQuorum
+  = QuorumReached
+  | QuorumMissed
+  | QuorumUntraced
   deriving (Eq, FromJSON, Generic, NFData, Ord, Show, ToJSON)
 
 data SlotCond

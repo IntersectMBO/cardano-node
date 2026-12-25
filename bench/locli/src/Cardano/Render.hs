@@ -310,11 +310,13 @@ aspectColHeadersAndProjections = \case
     (,)
     ["average", "CoV", "min", "max", "stddev", "range", "precision", "size"]
     \Field{..} c@CDF{cdfRange=Interval cdfMin cdfMax, ..} ->
-      let avg = cdfAverageVal c & toDouble in
+      let avg = cdfAverageVal c & toDouble
+          (lo, hi) = (fromRational . toRational $ cdfMin, fromRational . toRational $ cdfMax)
+      in
       [ avg
-      , cdfStddev / avg
-      , fromRational . toRational $ cdfMin
-      , fromRational . toRational $ cdfMax
+      , cov lo hi cdfStddev avg
+      , lo
+      , hi
       , cdfStddev
       , fromRational . toRational $ cdfMax - cdfMin
       , fromIntegral $ fromEnum fPrecision
@@ -329,7 +331,7 @@ aspectColHeadersAndProjections = \case
       (\CDF{cdfAverage=cdfAvg@CDF{cdfRange=Interval minAvg maxAvg,..}} ->
           let avg = cdfAverageVal cdfAvg & toDouble in
           [ avg
-          , cdfStddev / avg
+          , cov (toDouble minAvg) (toDouble maxAvg) cdfStddev avg
           , toDouble minAvg
           , toDouble maxAvg
           , cdfStddev
@@ -337,6 +339,13 @@ aspectColHeadersAndProjections = \case
           , fromIntegral $ fromEnum fPrecision
           , fromIntegral cdfSize
           ]))
+
+-- | The coefficient of variation, relative to the average's magnitude; not defined for values of
+--   both signs (e.g. offsets from the slot start, some before it, some after).
+cov :: Double -> Double -> Double -> Double -> Double
+cov lo hi stddev avg
+  | lo < 0 && hi > 0 = 0 / 0
+  | otherwise        = stddev / abs avg
 
 renderAnalysisCDFs :: forall a p. (CDFFields a p, KnownCDF p, ToJSON (a p)) => TextFormat -> Anchor -> (Field DSelect p a -> Bool) -> CDF2Aspect -> Maybe [Centile] -> RenderConfig -> a p -> [(Text, [Text])]
 

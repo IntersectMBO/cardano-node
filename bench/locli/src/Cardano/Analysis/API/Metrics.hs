@@ -214,9 +214,32 @@ propSubsetFn = \case
 
 bpFieldsControl, bpFieldsForger, bpFieldsPeers, bpFieldsEndToEnd, bpFieldsEndToEndBrief :: [FieldName]
 bpFieldsControl =
-  [ "cdfBlocksPerHost", "cdfBlocksFilteredRatio", "cdfBlocksChainedRatio", "cdfSlotBattle", "cdfHeightBattle", "cdfBlockSize" ]
-bpFieldsForger =
-  [ "cdfForgerStart", "cdfForgerBlkCtx", "cdfForgerLgrState", "cdfForgerLgrView", "cdfForgerLead", "cdfForgerTicked", "cdfForgerMemSnap", "cdfForgerForge", "cdfForgerAnnounce", "cdfForgerSend", "cdfForgerAdoption", "cdfForgerAnnounceCum" ]
+  [ "cdfBlocksPerHost", "cdfBlocksFilteredRatio", "cdfBlocksChainedRatio", "cdfSlotBattle", "cdfHeightBattle", "cdfBlockSize"
+  , "cdfBlockPrepared", "cdfBlockUnprepared", "cdfBlockStale", "cdfBlockTxsPartial", "cdfBlockCertifying"
+  , "cdfBlockAnnouncesEb", "cdfBlockEbQuorum", "cdfBlockEbQuorumMissed", "cdfBlockEbQuorumUntraced"
+  , "cdfPeerFetchCertifying", "cdfPeerFetchOther", "cdfPeerAdoptionCertifying", "cdfPeerAdoptionOther" ]
+bpFieldsForger = concatMap snd bpFieldsForgerGroups
+-- | The forger's rows in groups, each with its heading: the steps of the leadership check, those
+--   ahead of the slot, those in it, and what follows forging.
+bpFieldsForgerGroups :: [(Text, [FieldName])]
+bpFieldsForgerGroups =
+  [ ("Leadership check",
+     [ "cdfForgerStart", "cdfForgerBlkCtx", "cdfForgerLgrState", "cdfForgerLgrView", "cdfForgerLead" ])
+  , ("Ahead of the slot",
+     [ "cdfForgerPrepStart", "cdfForgerPrepTicked", "cdfForgerPrepCert", "cdfForgerPrepMemSnap", "cdfForgerPrepTxs"
+     , "cdfForgerPreparation", "cdfForgerPrepared" ])
+  , ("In the slot",
+     [ "cdfForgerStartForge", "cdfForgerTicked", "cdfForgerMemSnap", "cdfForgerTxsSelected", "cdfForgerEbForge"
+     , "cdfForgerForge", "cdfForgerForgedCum" ])
+  , ("Forged and after",
+     [ "cdfForgerAnnounce", "cdfForgerSend", "cdfForgerAdoption", "cdfForgerAnnounceCum" ])
+  ]
+
+-- | The rows that open a group in a table, with the group's heading.
+fieldGroupHeadings :: [(FieldName, Text)]
+fieldGroupHeadings =
+  [ (f, heading) | (heading, f:_) <- bpFieldsForgerGroups ]
+
 bpFieldsPeers =
   [ "cdfPeerNoticeFirst", "cdfPeerFetchFirst", "cdfPeerRequest", "cdfPeerFetch", "cdfPeerAnnounce", "cdfPeerSend", "cdfPeerAdoption" ]
 bpFieldsEndToEnd =
@@ -229,39 +252,83 @@ instance CDFFields BlockProp p where
       fGrp ",------------------ Forger event dt: --------------------."
             W4 Sec P3 Log Free
     [ fGrp' "cdfForgerStart"         "Loop" (DDeltaT cdfForgerStart)
-      "Started forge loop iteration"
-      "Forge loop iteration delay (TraceStartLeadershipCheck), relative to slot start"
-    , fGrp' "cdfForgerBlkCtx"        "BkCt" (DDeltaT cdfForgerBlkCtx)
+      "Slot start to check"
+      "Leadership check for the block's slot (TraceStartLeadershipCheck), relative to the slot start; negative = before it"
+    , inMs $ fGrp' "cdfForgerBlkCtx"        "BkCt" (DDeltaT cdfForgerBlkCtx)
       "Acquired block context"
       "Block context acquired (TraceBlockContext), relative to forge loop beginning"
 
-    , fGrp' "cdfForgerLgrState"      "LgSt" (DDeltaT cdfForgerLgrState)
+    , inMs $ fGrp' "cdfForgerLgrState"      "LgSt" (DDeltaT cdfForgerLgrState)
       "Acquired ledger state"
-      "Ledger state acquired (TraceLedgerState), relative to block context acquisition"
+      "Ledger state acquired (TraceLedgerState): in the slot, relative to the start of forging unprepared (TraceStartForgeUnprepared); for nodes without it, relative to block context acquisition. With prepared forging, only blocks forged unprepared (TraceStartForgeUnprepared) take this step"
 
-    , fGrp' "cdfForgerLgrView"       "LgVi" (DDeltaT cdfForgerLgrView)
+    , inMs $ fGrp' "cdfForgerLgrView"       "LgVi" (DDeltaT cdfForgerLgrView)
       "Acquired ledger view"
       "Ledger view acquired (TraceLedgerView), relative to ledger state acquisition"
 
-    , fGrp' "cdfForgerLead"          "Lead" (DDeltaT cdfForgerLead)
-      "Leadership check duration"
-      "Leadership check duration (TraceNodeIsNotLeader, TraceNodeIsLeader), relative  to ledger view acquisition"
+    , inMs $ fGrp' "cdfForgerLead"          "Lead" (DDeltaT cdfForgerLead)
+      "Leadership decision"
+      "Leadership decision (TraceNodeIsNotLeader, TraceNodeIsLeader), relative to ledger view acquisition (for nodes without it: the leadership check)"
+
+    , inMs $ fGrp' "cdfForgerPrepStart"     "PStr" (DDeltaT cdfForgerPrepStart)
+      "Leadership to prep."
+      "Start of preparing the block ahead of its slot (TraceStartPreparing), relative to the positive leadership decision"
+
+    , fGrp' "cdfForgerPrepTicked"    "PTck" (DDeltaT cdfForgerPrepTicked)
+      "Ledger ticking (ahead)"
+      "Time spent ticking the ledger state ahead of the slot (TraceForgeTickedLedgerState), relative to the start of preparation"
+
+    , inMs $ fGrp' "cdfForgerPrepCert"      "PCrt" (DDeltaT cdfForgerPrepCert)
+      "Certification (ahead)"
+      "Time until the preparation settled whether the block certifies an endorser block (certification outcome), relative to ledger ticking ahead of the slot"
+
+    , fGrp' "cdfForgerPrepMemSnap"   "PSnp" (DDeltaT cdfForgerPrepMemSnap)
+      "Mempool snapsh. (ahead)"
+      "Time spent taking a mempool snapshot ahead of the slot (TraceForgingMempoolSnapshot), relative to the certification outcome (else ledger ticking)"
+
+    , inMs $ fGrp' "cdfForgerPrepTxs"       "PTxs" (DDeltaT cdfForgerPrepTxs)
+      "Txn selection (ahead)"
+      "Time spent selecting the transactions ahead of the slot (TracePreparedTxs), relative to the mempool snapshot"
+
+    , fGrp' "cdfForgerPreparation"   "Prep" (DDeltaT cdfForgerPreparation)
+      "Preparation"
+      "Preparing the block ahead of its slot, from TraceStartPreparing to TracePreparedTxs"
+
+    , fGrp' "cdfForgerPrepared"      "PRdy" (DDeltaT cdfForgerPrepared)
+      "Slot start to prepared"
+      "End of the preparation ahead of the slot (TracePreparedTxs), relative to the slot start; negative = before it"
+
+    , fGrp' "cdfForgerStartForge"    "FStr" (DDeltaT cdfForgerStartForge)
+      "Slot start to forging"
+      "Start of forging in the slot (TraceStartForgePrepared, TraceStartForgeUnprepared), relative to the slot start; negative = before it"
 
     , fGrp' "cdfForgerTicked"        "Tick" (DDeltaT cdfForgerTicked)
       "Ledger ticking"
-      "Time spent ticking the ledger state (TraceForgeTickedLedgerState), relative to leadership check completion"
+      "Time spent ticking the ledger state in the slot (TraceForgeTickedLedgerState), relative to the step before it in the slot (for nodes without TraceStartForge*: the positive leadership decision). With prepared forging, only blocks forged unprepared (TraceStartForgeUnprepared) take this step"
 
     , fGrp' "cdfForgerMemSnap"       "Snap" (DDeltaT cdfForgerMemSnap)
       "Mempool snapshotting"
-      "Time spent taking a mempool snapshot (TraceForgingMempoolSnapshot), relative to ledger ticking conclusion"
+      "Time spent taking a mempool snapshot in the slot (TraceForgingMempoolSnapshot), relative to ledger ticking conclusion. With prepared forging, only blocks forged unprepared (TraceStartForgeUnprepared) take this step"
 
-    , fGrp' "cdfForgerForge"         "Forg" (DDeltaT cdfForgerForge)
-      "Leadership to forged"
-      "Time spent forging the block: TraceForgedBlock relative to positive leadership decision"
+    , inMs $ fGrp' "cdfForgerTxsSelected"   "TxSl" (DDeltaT cdfForgerTxsSelected)
+      "Txn selection"
+      "Time spent selecting the transactions in the slot (TracePreparedTxs), relative to the mempool snapshot. With prepared forging, only blocks forged unprepared (TraceStartForgeUnprepared) take this step"
+
+    , inMs $ fGrp' "cdfForgerEbForge"       "EbFg" (DDeltaT cdfForgerEbForge)
+      "EB forging"
+      "Forging the endorser block the block announces (TraceForgedEndorserBlock), relative to the start of forging the prepared block"
+
+    , inMs $ fGrp' "cdfForgerForge"         "Forg" (DDeltaT cdfForgerForge)
+      "Forging"
+      "Time spent forging the block (TraceForgedBlock), relative to the step before it (for nodes without TraceStartForge*: the mempool snapshot, else the positive leadership decision)"
+
+    , fGrp' "cdfForgerForgedCum"     "FgdC" (DDeltaT cdfForgerForgedCum)
+      "Slot start to forged"
+      "Block forged (TraceForgedBlock), relative to the slot start"
 
     , fGrp' "cdfForgerAnnounce"      "Anno" (DDeltaT cdfForgerAnnounce)
       "Forged to announced"
-      "Time between block forging completion and header announcement (ChainSyncServerEvent.TraceChainSyncServerRead.AddBlock)"
+      "Time between block forging completion and header announcement (ChainSync.ServerHeader.Update)"
 
     , fGrp' "cdfForgerSend"          "Send" (DDeltaT cdfForgerSend)
       "Forged to sending"
@@ -269,11 +336,11 @@ instance CDFFields BlockProp p where
 
     , fGrp' "cdfForgerAdoption"      "Adop" (DDeltaT cdfForgerAdoption)
       "Forged to self-adopted"
-      "Time between block forging completion and adoption (TraceAdoptedBlock)"
+      "Time between block forging completion and the forger's adoption of the block (AddedToCurrentChain, or TraceAdoptedBlock if traced first)"
 
     , fGrp' "cdfForgerAnnounceCum"   "AnnC" (DDeltaT cdfForgerAnnounceCum)
       "Slot start to announced"
-      "Time since slot start until header announcement (ChainSyncServerEvent.TraceChainSyncServerRead.AddBlock)"
+      "Time since slot start until header announcement (ChainSync.ServerHeader.Update)"
     ]
    <> fGrp ",------ Peer event dt: ------."
             W4 Sec P3 Log Free
@@ -295,7 +362,7 @@ instance CDFFields BlockProp p where
 
     , fGrp' "cdfPeerAnnounce"        "Anno" (DDeltaT cdfPeerAnnounce)
       "Fetched to announced"
-      "Time it took a peer to announce the block (ChainSyncServerEvent.TraceChainSyncServerUpdate), since it was fetched"
+      "Time it took a peer to announce the block (ChainSync.ServerHeader.Update), since it was fetched"
 
     , fGrp' "cdfPeerSend"            "Send" (DDeltaT cdfPeerSend)
       "Fetched to sending"
@@ -345,6 +412,58 @@ instance CDFFields BlockProp p where
    <> fBoth "cdfBlockSize"  "Size" "bytes" W9 B   P0 Lin Free (DInt cdfBlockSize)
       "Block size"
       "Block size, in bytes"
+
+   <> fBoth "cdfBlockPrepared"   "Prep" "" W4 Pct P1 Lin R01 (DInt cdfBlockPrepared)
+      "Prepared blocks"
+      "Share of the blocks forged as prepared for their slot (TraceStartForgePrepared)"
+
+   <> fBoth "cdfBlockUnprepared" "Unpr" "" W4 Pct P1 Lin R01 (DInt cdfBlockUnprepared)
+      "Unprepared blocks"
+      "Share of the blocks forged unprepared (TraceStartForgeUnprepared) without a preparation ahead of the slot"
+
+   <> fBoth "cdfBlockStale"      "Stal" "" W4 Pct P1 Lin R01 (DInt cdfBlockStale)
+      "Discarded preparations"
+      "Share of the blocks forged unprepared (TraceStartForgeUnprepared) after a preparation ahead of the slot"
+
+   <> fBoth "cdfBlockTxsPartial" "Part" "" W4 Pct P1 Lin R01 (DInt cdfBlockTxsPartial)
+      "Partial txn selections"
+      "Share of the blocks whose transaction selection the time limit cut short (TracePreparedTxs)"
+
+   <> fBoth "cdfBlockCertifying" "Cert" "" W4 Pct P1 Lin R01 (DInt cdfBlockCertifying)
+      "Certifying blocks"
+      "Share of the blocks certifying an endorser block (TraceForgedBlock)"
+
+   <> fBoth "cdfBlockAnnouncesEb" "AnnEB" "" W4 Pct P1 Lin R01 (DInt cdfBlockAnnouncesEb)
+      "EB-announcing blocks"
+      "Share of the blocks announcing an endorser block of their own (TraceForgedEndorserBlock)"
+
+   <> fBoth "cdfBlockEbQuorum" "QRch" "" W4 Pct P1 Lin R01 (DInt cdfBlockEbQuorum)
+      "EB quorum reached"
+      "Of the blocks announcing an endorser block: share whose endorser block some node traced reaching the quorum (Leios.VoteState.Certified)"
+
+   <> fBoth "cdfBlockEbQuorumMissed" "QMis" "" W4 Pct P1 Lin R01 (DInt cdfBlockEbQuorumMissed)
+      "EB quorum missed"
+      "Of the blocks announcing an endorser block: share whose endorser block nodes traced missing the quorum, and none reaching it (Leios.VoteState.QuorumMissed)"
+
+   <> fBoth "cdfBlockEbQuorumUntraced" "QNtr" "" W4 Pct P1 Lin R01 (DInt cdfBlockEbQuorumUntraced)
+      "EB quorum not traced"
+      "Of the blocks announcing an endorser block: share whose endorser block no node traced reaching or missing the quorum"
+
+   <> fBoth "cdfPeerFetchCertifying" "FetC" "s" W4 Sec P3 Log Free (DDeltaT cdfPeerFetchCertifying)
+      "Fetch duration, certifying"
+      "Fetch duration (as in the peers' table), over the blocks certifying an endorser block"
+
+   <> fBoth "cdfPeerFetchOther" "FetO" "s" W4 Sec P3 Log Free (DDeltaT cdfPeerFetchOther)
+      "Fetch duration, other"
+      "Fetch duration (as in the peers' table), over the blocks not certifying an endorser block"
+
+   <> fBoth "cdfPeerAdoptionCertifying" "AdoC" "s" W4 Sec P3 Log Free (DDeltaT cdfPeerAdoptionCertifying)
+      "Fetched to adopted, certifying"
+      "Time until the peer adopts the block, since it was fetched (as in the peers' table), over the blocks certifying an endorser block"
+
+   <> fBoth "cdfPeerAdoptionOther" "AdoO" "s" W4 Sec P3 Log Free (DDeltaT cdfPeerAdoptionOther)
+      "Fetched to adopted, other"
+      "Time until the peer adopts the block, since it was fetched (as in the peers' table), over the blocks not certifying an endorser block"
    where r = nChunksEachOf (length adoptionCentiles) 5
              ",-- Slot-rel. dt to adoption centile: -."
          checkCentile i centi (centi', d) =
@@ -375,9 +494,14 @@ instance TimelineFields BlockEvents where
     , fGrp' "bfLgrState"    "LgrSta" (IDeltaTM (bfLgrState.beForge)) "" ""
     , fGrp' "bfLgrView"     "LgrVie" (IDeltaTM (bfLgrView .beForge)) "" ""
     , fGrp' "bfLeading"     "Lead"   (IDeltaT (bfLeading  .beForge)) "" ""
+    , fGrp' "bfPreparation" "Prepar" (IDeltaTM (bfPreparation.beForge)) "" ""
+    , fGrp' "bfPrepared"    "Prepd"  (IDeltaTM (bfPrepared.beForge)) "" ""
+    , fGrp' "bfStartForge"  "FrgSta" (IDeltaTM (bfStartForge.beForge)) "" ""
     , fGrp' "bfTicked"      "LgrTck" (IDeltaTM (bfTicked  .beForge)) "" ""
     , fGrp' "bfMemSnap"     "MemSna" (IDeltaTM (bfMemSnap .beForge)) "" ""
+    , fGrp' "bfTxsSelected" "TxsSel" (IDeltaTM (bfTxsSelected.beForge)) "" ""
     , fGrp' "bfForged"      "Forge"  (IDeltaT (bfForged   .beForge)) "" ""
+    , fGrp' "bfForgedCum"   "FrgCum" (IDeltaT (bfForgedCum.beForge)) "" ""
     , fGrp' "bfAnnounced"   "Announ" (IDeltaTM (bfAnnounced.beForge)) "" ""
     , fGrp' "bfSending"     "Sendin" (IDeltaTM (bfSending  .beForge)) "" ""
     , fGrp' "bfAdopted"     "Adopt"  (IDeltaTM (bfAdopted  .beForge)) "" ""
@@ -475,8 +599,8 @@ instance CDFFields MachPerf p where
 
    <> fGrp "----------- dt -----------" W4 Sec P3 Log Free
     [ fGrp' "cdfStarted"     "Start"       (DDeltaT cdfStarted)
-      "Forge loop tardiness"
-      "Forge loop iteration start delay (TraceStartLeadershipCheck), relative to slot start"
+      "Slot entry delay"
+      "Per slot: the first leadership check in the slot (TraceStartLeadershipCheck), relative to the slot start"
 
     , fGrp' "cdfBlkCtx"      "BlkCt"       (DDeltaT cdfBlkCtx)
       "Block context acquisition delay"
@@ -741,6 +865,11 @@ fGrp hTop w u p s r fs = mconcat $
 
 -- fUni :: Text -> Text         -> Width -> Unit -> Precision -> Scale -> Range -> s p a -> Text -> Text -> [Field s p a]
 -- fUni id h1 wi u p s r sel sd d = [Field id h1 (renderUnit u) wi u p s r sel sd d]
+
+-- | A group member displayed in milliseconds instead of the group's unit.
+inMs :: (Unit -> Precision -> Scale -> Range -> Width -> Text -> [Field s p a])
+     ->  Unit -> Precision -> Scale -> Range -> Width -> Text -> [Field s p a]
+inMs f _ = f Ms
 
 fGrp' :: Text -> Text -> s p a -> Text -> Text -> Unit -> Precision -> Scale -> Range -> Width -> Text -> [Field s p a]
 fGrp' id h2 sel sd d u p s r wi h1 = [Field id h1 h2 wi u p s r sel sd d]

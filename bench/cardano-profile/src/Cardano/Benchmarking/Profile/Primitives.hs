@@ -77,6 +77,8 @@ module Cardano.Benchmarking.Profile.Primitives (
   , lsmt
   -- Override of workbench's default SnapshotInterval and SlotOffset
   , snapshotInterval
+  -- Block producers forge without preparing the block in the slot before.
+  , preparedForgingOff
   -- Node's tracer flag.
   , traceForwardingOn, traceForwardingOff
   -- Node's --shutdown-on-*-sync.
@@ -195,6 +197,7 @@ empty = Types.Profile {
     , Types.shutdown_on_block_synced = Nothing
     , Types.snapshot_interval_override = Nothing
     , Types.slot_offset_override = Nothing
+    , Types.prepared_forging = Nothing
   }
   , Types.generator = Types.Generator {
       Types.tps = 0
@@ -636,6 +639,17 @@ snapshotInterval i o = node
     else n { Types.snapshot_interval_override = Just i
            , Types.slot_offset_override       = Just o
            }
+  )
+
+-- | Block producers forge without preparing the block in the slot before the
+-- one they lead. Without it, the node's default applies, which changes with
+-- the node version (no preparation before 11.3, preparation from 11.3 on).
+preparedForgingOff :: Types.Profile -> Types.Profile
+preparedForgingOff = node
+  (\n ->
+    if isJust (Types.prepared_forging n)
+    then error "preparedForging already set (not Nothing)."
+    else n { Types.prepared_forging = Just False }
   )
 
 -- Tracer.

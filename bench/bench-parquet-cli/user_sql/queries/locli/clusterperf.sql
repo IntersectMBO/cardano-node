@@ -45,8 +45,9 @@
 --   * only traces at or after genesis system start count;
 --   * it starts at the slot of the node's first JSON line (or of the system
 --     start, if later) and runs, without gaps, to the highest slot of a
---     Resources sample (its timestamp's slot) or a StartLeadershipCheck
---     (data.slot); only these two open slots. The newest open slot is the
+--     Resources sample (its timestamp's slot) or a StartLeadershipCheck (the
+--     slot it happens in: data.currentSlot, else data.slot); only these two
+--     open slots, and a check counts in that slot. The newest open slot is the
 --     HEAD: mempool, tx, snapshot and BlockContext traces count towards the
 --     head at the time they are traced, not towards their own timestamp's slot;
 --   * a slot with a Resources sample takes its last one; a slot without takes,
@@ -62,7 +63,9 @@
 --   * mempool fill level: the last numTxs of Mempool.AddedTx / Mempool.RemoveTxs
 --     while the slot was head, else carried from the slot before (0 at the
 --     start); the block number (for epoch transitions): likewise, from
---     Forge.Loop.BlockContext's tipBlockNo minus one;
+--     Forge.Loop.BlockContext's tipBlockNo minus one, or, for a node whose log
+--     has no BlockContext at all, from ChainDB.AddBlockEvent.AddedToCurrentChain's
+--     newSuffixSelectView.blockNo;
 --   * per slot: txs collected (TxSubmission.TxInbound.Collected count), txs
 --     accepted (TxSubmission.TxInbound.Processed accepted), snapshots completed
 --     (ChainDB.LedgerEvent.Snapshot.TookSnapshot with a duration: enclosedTime
@@ -155,9 +158,10 @@ WITH
            rss // 1048576 AS rss, heap // 1048576 AS heap, live // 1048576 AS live, threads
     FROM res
     WINDOW w AS (PARTITION BY process ORDER BY ts, seq)),
-  -- Events that open slots: Resources samples (their slot) and leadership checks.
+  -- Events that open slots: Resources samples (their slot) and leadership checks
+  -- (the slot they happen in).
   starts AS MATERIALIZED (
-    SELECT process, ts, CAST(data->>'$.slot' AS BIGINT) AS slot
+    SELECT process, ts, CAST(coalesce(data->>'$.currentSlot', data->>'$.slot') AS BIGINT) AS slot
     FROM raw, sys
     WHERE ns = 'Forge.Loop.StartLeadershipCheck' AND ts >= sys.t0),
   ext AS (SELECT process, ts, slot FROM acc UNION ALL SELECT process, ts, slot FROM starts),
@@ -191,16 +195,22 @@ WITH
           FROM ext GROUP BY process, ts) e
     JOIN bounds b USING (process)
     GROUP BY e.process, e.ts, b.first_slot),
+  -- Nodes whose block numbers come from adoptions: no BlockContext in their log.
+  adoptblk AS (
+    SELECT process FROM files WHERE process LIKE 'node-%'
+    EXCEPT SELECT DISTINCT process FROM raw WHERE ns = 'Forge.Loop.BlockContext'),
   -- Traces counted towards the head slot.
   hev AS MATERIALIZED (
     SELECT process, ts, seq,
       CASE WHEN ns IN ('Mempool.AddedTx', 'Mempool.RemoveTxs')         THEN 'mempool'
-           WHEN ns = 'Forge.Loop.BlockContext'                         THEN 'blockno'
+           WHEN ns IN ('Forge.Loop.BlockContext',
+                       'ChainDB.AddBlockEvent.AddedToCurrentChain')    THEN 'blockno'
            WHEN ns = 'TxSubmission.TxInbound.Collected'                THEN 'collected'
            WHEN ns = 'TxSubmission.TxInbound.Processed'                THEN 'accepted'
            ELSE 'snapshot' END AS kind,
       CASE WHEN ns IN ('Mempool.AddedTx', 'Mempool.RemoveTxs')         THEN CAST(data->>'$.mempoolSize.numTxs' AS DOUBLE)
            WHEN ns = 'Forge.Loop.BlockContext'                         THEN CAST(data->>'$.tipBlockNo' AS DOUBLE) - 1
+           WHEN ns = 'ChainDB.AddBlockEvent.AddedToCurrentChain'       THEN CAST(data->>'$.newSuffixSelectView.blockNo' AS DOUBLE)
            WHEN ns = 'TxSubmission.TxInbound.Collected'                THEN CAST(data->>'$.count' AS DOUBLE)
            WHEN ns = 'TxSubmission.TxInbound.Processed'                THEN CAST(data->>'$.accepted' AS DOUBLE)
            ELSE CASE WHEN json_type(data, '$.enclosedTime.edge') IN ('UBIGINT', 'BIGINT', 'DOUBLE')
@@ -210,9 +220,11 @@ WITH
       END AS v
     FROM raw, sys
     WHERE ts >= sys.t0
-      AND ns IN ( 'Mempool.AddedTx', 'Mempool.RemoveTxs', 'Forge.Loop.BlockContext'
-                , 'TxSubmission.TxInbound.Collected', 'TxSubmission.TxInbound.Processed'
-                , 'ChainDB.LedgerEvent.Snapshot.TookSnapshot')),
+      AND (   ns IN ( 'Mempool.AddedTx', 'Mempool.RemoveTxs', 'Forge.Loop.BlockContext'
+                    , 'TxSubmission.TxInbound.Collected', 'TxSubmission.TxInbound.Processed'
+                    , 'ChainDB.LedgerEvent.Snapshot.TookSnapshot')
+           OR (ns = 'ChainDB.AddBlockEvent.AddedToCurrentChain'
+               AND process IN (SELECT process FROM adoptblk)))),
   hevh AS MATERIALIZED (
     SELECT e.*, coalesce(h.head, b.first_slot) AS head
     FROM hev e

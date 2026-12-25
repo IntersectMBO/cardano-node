@@ -1,8 +1,29 @@
 # Revision history for locli
 
-## Unreleased
+## 3.1 -- unreleased
 
+* Leadership checks record the slot they happen in besides the slot they check (prepared forging).
+* Machine timeline: a forge-loop iteration's events count, however late, in the slot its leadership check happened in.
+* Block propagation: a block's forger timings come from the forge-loop events about its slot.
+* Interprets and stores the block preparation events: start of preparation, certification outcome, transactions selected, start of forging (prepared or not).
+* Stores forged blocks with their transactions' measure (size, execution units, reference scripts) and the endorser block they certify, and forged endorser blocks, in a new table `forge`.
+* Block propagation: forger timings split into the steps taken ahead of the slot and in it, with preparation, endorser block forging and offsets from the slot start; shares of blocks per forging path, of partial transaction selections and of certifying blocks.
+* Block gap in the chain timeline: measured from the instant the previous block was forged.
+* Interprets and stores the Leios vote outcome on an endorser block (quorum reached or missed).
+* Block propagation: a block's certification outcome with the reason it wasn't certifiable; the vote on the endorser block it announces (reached, missed, not traced); whether the next block certifies that endorser block.
+* Chain filters: conditions on certifying, announcing an endorser block, the certification outcome (optionally with its reason), the vote, and the next block certifying; a named filter for each.
+* Machine timeline: for nodes without `Forge.Loop.BlockContext` (from 11.3), the chain's block number comes from adoptions, so CPU peaks at epoch transitions are attributed as such; adoptions store the new tip's block number.
+* `unlog-db` refuses a DB whose logs carried the forge-loop events of node 11.3 or Leios votes but that holds none of them.
+* Reports: the forging table groups its rows (leadership check, ahead of the slot, in the slot, forged and after); offsets from the slot start read "Slot start to ..."; the short forge-loop steps are in ms.
+* Reports: CoV and Δ% are relative to the magnitude, and not shown for values of both signs or across a change of sign.
+* Reports: shares of blocks announcing an endorser block, and of the votes on their endorser blocks (reached, missed, not traced).
+* Block propagation: peer fetch duration and adoption over certifying and other blocks separately, in the anomaly control table.
+* Reports: shares of blocks in percent, with average and size only (variance reports: also their spread across runs); not available for runs whose blocks state no forging path.
+* Reports: "Forge loop tardiness" is renamed "Slot entry delay"; charts for preparation and slot start to forged, none for block context acquisition.
+* Reports: a chart whose data the run's analysis lacks (e.g. one by an earlier locli) is noted instead of failing the report.
+* Removed the unused chain filter condition `BNonNegatives`.
 * New CLI command `list-interpreted-namespaces`: print the namespaces locli interprets, one per line.
+* New CLI command `list-legacy-namespaces`: print the interpreted namespaces of node builds before 11.3, one per line.
 * New CLI command `prepare-db-from-lines`: build a host's SQLite DB from log lines on stdin, usually only those of the interpreted namespaces (e.g. from Parquet via `bench-parquet lines`), with the counts per namespace and the first / last timestamp given as a host summary (`bench-parquet host-summary`). The DB equals one built by `prepare-db` from the host's stdout, except that text lines leave no error rows.
 * `prepare-db` runs in constant memory: finding a log's last timestamp kept the whole log file in memory (1.8 GiB heap for a 1.26 GB log, now under 300 MiB).
 

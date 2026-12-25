@@ -13,6 +13,7 @@ module Cardano.Unlog.BackendDB
        , getSummary
        , getLastUTxOSize
        , getTraceFreqs
+       , eventGuard
        , selectAll
        , sqlGetEvent
        , sqlGetTxns
@@ -38,7 +39,7 @@ import           Data.List (sort)
 import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as Map
 import           Data.Maybe
-import qualified Data.Text.Short as ShortText (unpack)
+import qualified Data.Text.Short as ShortText (ShortText, unpack)
 import           Data.Time.Clock (UTCTime, getCurrentTime)
 import           Data.Time.Format.ISO8601
 import           Data.Word (Word64)
@@ -62,6 +63,10 @@ class LoadFromDB l where
   loadTimingInfo  :: l -> Bool
   loadTimingInfo  = const False
 
+  -- | Refuse a DB whose logs carried events it holds none of (see 'eventGuard').
+  loadGuard       :: l -> Bool
+  loadGuard       = const False
+
 data LoadLogObjects =
     LoadLogObjectsAll
   | LoadLogObjectsWith [SQLSelect6Cols]
@@ -81,6 +86,7 @@ instance LoadFromDB LoadLogObjects where
     LoadTraceFreqsOnly         -> Nothing
   loadConvert    = const sqlToLogObject
   loadTimingInfo = (== LoadLogObjectsAll)
+  loadGuard      = (== LoadLogObjectsAll)
 
 instance LoadFromDB LoadSummaryOnly where
   type instance LoadResult LoadSummaryOnly = SummaryDB
@@ -236,8 +242,12 @@ selectAll = sqlOrdered
   , sqlGetResource
   , sqlGetSlot
   , sqlGetLMetrics
+  , sqlGetForgedBlock
+  , sqlGetForgedEndorserBlock
   ]
 
+-- The slot table keeps its column names for compatibility: its "utxo_size" holds the leadership
+-- check's lead and "chain_dens" is unused (see createSlot in LogObjectDB).
 sqlGetEvent, sqlGetTxns, sqlGetResource, sqlGetSlot, sqlGetLMetrics :: SQLSelect6Cols
 sqlGetEvent    = mkSQLSelectFrom "event"          Nothing                              (Just "slot")  (Just "block")     Nothing             (Just "hash")
 sqlGetTxns     = mkSQLSelectFrom "txns"           Nothing                              (Just "count") (Just "rejected")  Nothing             (Just "tid")
@@ -261,6 +271,51 @@ getTraceFreqs =
   ML.fromList . map fromSqlDataPair
     <$> run "SELECT * FROM tracefreq"
 
+-- | The log object constructors in a table, with their row counts.
+getConsCounts :: SQL -> SQLite TraceFreqs
+getConsCounts table =
+  ML.fromList . map fromSqlDataPair
+    <$> run ("SELECT cons, count(*) FROM " <> table <> " GROUP BY cons")
+
+-- | The events of prepared forging (nodes from 11.3 on) and of Leios voting, with the log object
+--   constructor they are stored as.
+guardedEvents :: [([ShortText.ShortText], ShortText.ShortText)]
+guardedEvents =
+  [ (["Forge.Loop.StartPreparing"],                                    "LOStartPreparing")
+  , (["Forge.Loop.StartForgePrepared", "Forge.Loop.StartForgeUnprepared"], "LOStartForge")
+  , (["Forge.Loop.PreparedTxs"],                                       "LOPreparedTxs")
+  , ( [ "Forge.Loop.NotCertifiable", "Forge.Loop.NoLeiosCert", "Forge.Loop.NoEndorserBlock"
+      , "Forge.Loop.EndorserBlockNotApplicable", "Forge.Loop.EndorserBlockCutShort", "Forge.Loop.Certifying" ]
+    , "LOCertOutcome")
+  , (["Forge.Loop.ForgedEndorserBlock"],                               "LOForgedEndorserBlock")
+  , (["Leios.VoteState.Certified", "Leios.VoteState.QuorumMissed"],     "LOEbQuorum")
+  ]
+
+-- | A DB written by a locli that didn't interpret these events (or stored forged blocks in table
+--   event) would read as blocks without a preparation, without certificates, without measure and
+--   without a quorum.
+--   The trace frequencies count every log line that decodes (with or without an interpreter), so
+--   they tell whether the logs carried the events; a line an interpreter rejects is an error row,
+--   counted nowhere. DBs of older nodes pass: their logs carry none of them.
+eventGuard :: FilePath -> TraceFreqs -> TraceFreqs -> TraceFreqs -> Either String ()
+eventGuard dbFile traceFreqs eventCons forgeCons
+  | null missing && (not carried || legacyForged == 0) = Right ()
+  | otherwise = Left $ unlines $
+      ("loadHostLogsDB: " <> dbFile <> ":")
+      : [ "  holds no " <> ShortText.unpack cons <> " rows; its logs carried " <> show n <> " of "
+          <> unwords (ShortText.unpack <$> nss)
+        | (nss, cons, n) <- missing ]
+      <> [ "  holds " <> show legacyForged <> " forged blocks in table event (expected: table forge)"
+         | carried, legacyForged > 0 ]
+      <> [ "  expected: a DB written by this locli from those logs" ]
+  where
+    inLogs nss  = sum $ mapMaybe (`ML.lookup` traceFreqs) nss
+    inDB cons   = ML.findWithDefault 0 cons eventCons + ML.findWithDefault 0 cons forgeCons
+    carried     = any ((> 0) . inLogs . fst) guardedEvents
+    missing     = [ (nss, cons, n) | (nss, cons) <- guardedEvents
+                                   , let n = inLogs nss, n > 0, inDB cons == 0 ]
+    legacyForged = ML.findWithDefault 0 "LOBlockForged" eventCons
+
 loadHostLogsDB :: LoadFromDB l => l -> HostLogs a -> IO (HostLogs [LoadResult l])
 loadHostLogsDB loadMode HostLogs{..} =
   case fst hlLogs of
@@ -269,12 +324,19 @@ loadHostLogsDB loadMode HostLogs{..} =
 
         -- mini-migration for backwards compatibility with DBs based on the old TraceStartLeadershipCheckPlus
         _ <- run createLMetricsIfNotExists
+        -- mini-migration for backwards compatibility with DBs from before table forge
+        _ <- run createForgeIfNotExists
 
         summary@SummaryDB{..} <- getSummary
         lastUTxOSize          <- getLastUTxOSize
         traceFreqs            <- if loadTraceFreqs loadMode
                                    then getTraceFreqs
                                    else pure hlRawTraceFreqs
+        when (loadGuard loadMode) $ do
+          eventCons <- getConsCounts "event"
+          forgeCons <- getConsCounts "forge"
+          either (liftIO . fail) pure $ eventGuard dbFile traceFreqs eventCons forgeCons
+
         rows                  <- maybe (pure []) run (loadQuery loadMode)
 
         -- Count while the rows are at hand; forced, so the count doesn't keep them alive.

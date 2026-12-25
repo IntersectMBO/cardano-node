@@ -358,6 +358,13 @@ data Node = Node
 
   , snapshot_interval_override :: Maybe Integer
   , slot_offset_override :: Maybe Integer
+
+  -- Whether block producers prepare a block in the slot before the one they
+  -- lead (the node's "PreparedForging"). Nothing keeps the node's default,
+  -- which changes with the node version: no preparation before 11.3,
+  -- preparation from 11.3 on. So a profile without it changes its meaning
+  -- silently with the node; only an explicit value pins the strategy.
+  , prepared_forging :: Maybe Bool
   }
   deriving (Eq, Show, Generic)
 
@@ -376,6 +383,7 @@ instance Aeson.ToJSON Node where
       , "shutdown_on_block_synced"   Aeson..= shutdown_on_block_synced n
       , "snapshot_interval_override" Aeson..= snapshot_interval_override n
       , "slot_offset_override"       Aeson..= slot_offset_override n
+      , "prepared_forging"           Aeson..= prepared_forging n
       ]
 
 instance Aeson.FromJSON Node where
@@ -394,6 +402,7 @@ instance Aeson.FromJSON Node where
         <*> o Aeson..:  "shutdown_on_block_synced"
         <*> o Aeson..:? "snapshot_interval_override"
         <*> o Aeson..:? "slot_offset_override"
+        <*> o Aeson..:? "prepared_forging"
 
 --------------------------------------------------------------------------------
 

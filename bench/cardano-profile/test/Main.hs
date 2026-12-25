@@ -355,6 +355,7 @@ ciTestBage = Types.Profile {
     , Types.shutdown_on_block_synced = Just 8
     , Types.snapshot_interval_override = Nothing
     , Types.slot_offset_override = Nothing
+    , Types.prepared_forging = Nothing
   }
   , Types.generator = Types.Generator {
       Types.tps = 15

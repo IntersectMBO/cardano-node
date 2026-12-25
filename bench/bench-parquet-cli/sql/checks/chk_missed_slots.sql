@@ -2,8 +2,8 @@
 -- own window, or 45 or more consecutive slots, one row per node. A check: no row
 -- means passed.
 --
--- A missed slot is one with no Forge.Loop.StartLeadershipCheck on the node,
--- between its first and last traced slot (v_slot_leadership_checks; a node that
+-- A missed slot is one the node traced no Forge.Loop.StartLeadershipCheck in,
+-- between its first and last entered slot (v_slot_leadership_checks; a node that
 -- started late or stopped early is not charged for the slots outside its own
 -- life, chk_node_window states those).
 -- TOLERANCE: UNDER 1 % OF THE WINDOW, AND NO RUN OF 45 SLOTS. Garbage collection

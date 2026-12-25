@@ -25,6 +25,12 @@
 #show table: set text(size: 0.96em)
 #show table.cell.where(x: 0): set text(size: 0.9em)
 
+// Group heading row: spans the table, bold, a thin rule above.
+#let group(cols, body) = (
+  table.hline(stroke: 0.3pt),
+  table.cell(colspan: cols, align: left)[*#body*],
+)
+
 
 // Table cell coloring
 // The function names have to be in sync with Cardano.Typst.colorCode in package locli

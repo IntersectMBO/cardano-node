@@ -352,7 +352,7 @@ with pkgs.lib; let
       "$schema" = envelopeSchema;
       Version   = envelopeVersion;
 
-      Configuration = recursiveUpdate {
+      Configuration = recursiveUpdate ({
 
         Protocol =
           {
@@ -413,6 +413,12 @@ with pkgs.lib; let
         ## it, materialised beside this one -- see `tracingConfigFile`.
         HermodTracing = tracingConfigFile;
       }
+      ## Whether block producers prepare a block in the slot before the one
+      ## they lead: written only when the profile states it, otherwise the
+      ## node's default applies, which depends on the node version.
+      // optionalAttrs (profile.node.prepared_forging or null != null) {
+        Consensus.PreparedForging = profile.node.prepared_forging;
+      })
       ## The profile's `.node.verbatim`, applied last: sections and keys
       ## as this format spells them.
       profile.node.verbatim;
