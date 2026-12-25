@@ -84,6 +84,61 @@ data TracerTrace
     { ttConnection           :: HowToConnect
     , ttMessage              :: String
     }
+  | TracerStartedAlarms
+    { ttAlarmsEndpoint       :: Endpoint
+    }
+  | TracerAlarmAccepted
+    { ttAlarmAcceptedSource   :: Text
+    , ttAlarmAcceptedRuleId   :: Text
+    , ttAlarmAcceptedSeverity :: SeverityS
+    }
+  | TracerAlarmDuplicate
+    { ttAlarmDuplicateSource        :: Text
+    , ttAlarmDuplicateSourceEventId :: Text
+    }
+  | TracerAlarmRejected
+    { ttAlarmRejectedReason  :: Text
+    }
+  | TracerAlarmDispatched
+    { ttAlarmDispatchedConsumer :: Text
+    , ttAlarmDispatchedSource   :: Text
+    , ttAlarmDispatchedRuleId   :: Text
+    , ttAlarmDispatchedSeverity :: SeverityS
+    , ttAlarmDispatchedSummary  :: Text
+    }
+  | TracerAlarmDelivered
+    { ttAlarmDeliveredConsumer :: Text
+    , ttAlarmDeliveredEventId  :: Text
+    }
+  | TracerAlarmRetrying
+    { ttAlarmRetryingConsumer     :: Text
+    , ttAlarmRetryingEventId      :: Text
+    , ttAlarmRetryingReason       :: Text
+    , ttAlarmRetryingBackoffSecs  :: Int
+    , ttAlarmRetryingAttemptsLeft :: Int
+    }
+  | TracerAlarmPermanentlyFailed
+    { ttAlarmPermanentlyFailedConsumer :: Text
+    , ttAlarmPermanentlyFailedEventId  :: Text
+    , ttAlarmPermanentlyFailedReason   :: Text
+    }
+  | TracerAlarmDropped
+    { ttAlarmDroppedConsumer :: Text
+    , ttAlarmDroppedEventId  :: Text
+    , ttAlarmDroppedReason   :: Text
+    }
+  | TracerAlarmCancelled
+    { ttAlarmCancelledConsumer :: Text
+    , ttAlarmCancelledEventId  :: Text
+    }
+  | TracerAlarmHistoryRead
+    { ttAlarmHistoryReader      :: Text
+    , ttAlarmHistoryResultCount :: Int
+    }
+  | TracerAlarmTimeseriesEvalFailed
+    { ttAlarmTimeseriesEvalFailedRule   :: Text
+    , ttAlarmTimeseriesEvalFailedReason :: Text
+    }
   deriving Show
 
 -- | A bundle of domain-split tracers used in the application.
@@ -184,6 +239,73 @@ instance LogFormatting TracerTrace where
       , "conn"    .= ttConnection
       , "message" .= ttMessage
       ]
+    TracerStartedAlarms{..} -> mconcat
+      [ "kind"     .= AE.String "TracerStartedAlarms"
+      , "endpoint" .= ttAlarmsEndpoint
+      ]
+    TracerAlarmAccepted{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmAccepted"
+      , "source"   .= ttAlarmAcceptedSource
+      , "ruleId"   .= ttAlarmAcceptedRuleId
+      , "severity" .= ttAlarmAcceptedSeverity
+      ]
+    TracerAlarmDuplicate{..} -> mconcat
+      [ "kind"          .= AE.String "TracerAlarmDuplicate"
+      , "source"        .= ttAlarmDuplicateSource
+      , "sourceEventId" .= ttAlarmDuplicateSourceEventId
+      ]
+    TracerAlarmRejected{..} -> mconcat
+      [ "kind"   .= AE.String "TracerAlarmRejected"
+      , "reason" .= ttAlarmRejectedReason
+      ]
+    TracerAlarmDispatched{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmDispatched"
+      , "consumer" .= ttAlarmDispatchedConsumer
+      , "source"   .= ttAlarmDispatchedSource
+      , "ruleId"   .= ttAlarmDispatchedRuleId
+      , "severity" .= ttAlarmDispatchedSeverity
+      , "summary"  .= ttAlarmDispatchedSummary
+      ]
+    TracerAlarmDelivered{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmDelivered"
+      , "consumer" .= ttAlarmDeliveredConsumer
+      , "eventId"  .= ttAlarmDeliveredEventId
+      ]
+    TracerAlarmRetrying{..} -> mconcat
+      [ "kind"         .= AE.String "TracerAlarmRetrying"
+      , "consumer"     .= ttAlarmRetryingConsumer
+      , "eventId"      .= ttAlarmRetryingEventId
+      , "reason"       .= ttAlarmRetryingReason
+      , "backoffSecs"  .= ttAlarmRetryingBackoffSecs
+      , "attemptsLeft" .= ttAlarmRetryingAttemptsLeft
+      ]
+    TracerAlarmPermanentlyFailed{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmPermanentlyFailed"
+      , "consumer" .= ttAlarmPermanentlyFailedConsumer
+      , "eventId"  .= ttAlarmPermanentlyFailedEventId
+      , "reason"   .= ttAlarmPermanentlyFailedReason
+      ]
+    TracerAlarmDropped{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmDropped"
+      , "consumer" .= ttAlarmDroppedConsumer
+      , "eventId"  .= ttAlarmDroppedEventId
+      , "reason"   .= ttAlarmDroppedReason
+      ]
+    TracerAlarmCancelled{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmCancelled"
+      , "consumer" .= ttAlarmCancelledConsumer
+      , "eventId"  .= ttAlarmCancelledEventId
+      ]
+    TracerAlarmHistoryRead{..} -> mconcat
+      [ "kind"        .= AE.String "TracerAlarmHistoryRead"
+      , "reader"      .= ttAlarmHistoryReader
+      , "resultCount" .= ttAlarmHistoryResultCount
+      ]
+    TracerAlarmTimeseriesEvalFailed{..} -> mconcat
+      [ "kind"   .= AE.String "TracerAlarmTimeseriesEvalFailed"
+      , "rule"   .= ttAlarmTimeseriesEvalFailedRule
+      , "reason" .= ttAlarmTimeseriesEvalFailedReason
+      ]
 
 instance MetaTrace TracerTrace where
     namespaceFor TracerBuildInfo {} = Namespace [] ["BuildInfo"]
@@ -208,6 +330,18 @@ instance MetaTrace TracerTrace where
     namespaceFor TracerError {} = Namespace [] ["Error"]
     namespaceFor TracerResource {} = Namespace [] ["Resources"]
     namespaceFor TracerForwardingInterrupted {} = Namespace [] ["ForwardingInterrupted"]
+    namespaceFor TracerStartedAlarms {} = Namespace [] ["StartedAlarms"]
+    namespaceFor TracerAlarmAccepted {} = Namespace [] ["AlarmAccepted"]
+    namespaceFor TracerAlarmDuplicate {} = Namespace [] ["AlarmDuplicate"]
+    namespaceFor TracerAlarmRejected {} = Namespace [] ["AlarmRejected"]
+    namespaceFor TracerAlarmDispatched {} = Namespace [] ["AlarmDispatched"]
+    namespaceFor TracerAlarmDelivered {} = Namespace [] ["AlarmDelivered"]
+    namespaceFor TracerAlarmRetrying {} = Namespace [] ["AlarmRetrying"]
+    namespaceFor TracerAlarmPermanentlyFailed {} = Namespace [] ["AlarmPermanentlyFailed"]
+    namespaceFor TracerAlarmDropped {} = Namespace [] ["AlarmDropped"]
+    namespaceFor TracerAlarmCancelled {} = Namespace [] ["AlarmCancelled"]
+    namespaceFor TracerAlarmHistoryRead {} = Namespace [] ["AlarmHistoryRead"]
+    namespaceFor TracerAlarmTimeseriesEvalFailed {} = Namespace [] ["AlarmTimeseriesEvalFailed"]
 
     severityFor (Namespace _ ["BuildInfo"]) _ = Just Info
     severityFor (Namespace _ ["ParamsAre"]) _ = Just Warning
@@ -231,6 +365,18 @@ instance MetaTrace TracerTrace where
     severityFor (Namespace _ ["Error"]) _ = Just Error
     severityFor (Namespace _ ["Resources"]) _ = Just Info
     severityFor (Namespace _ ["ForwardingInterrupted"]) _ = Just Warning
+    severityFor (Namespace _ ["StartedAlarms"]) _ = Just Info
+    severityFor (Namespace _ ["AlarmAccepted"]) _ = Just Info
+    severityFor (Namespace _ ["AlarmDuplicate"]) _ = Just Debug
+    severityFor (Namespace _ ["AlarmRejected"]) _ = Just Warning
+    severityFor (Namespace _ ["AlarmDispatched"]) _ = Just Info
+    severityFor (Namespace _ ["AlarmDelivered"]) _ = Just Info
+    severityFor (Namespace _ ["AlarmRetrying"]) _ = Just Warning
+    severityFor (Namespace _ ["AlarmPermanentlyFailed"]) _ = Just Error
+    severityFor (Namespace _ ["AlarmDropped"]) _ = Just Warning
+    severityFor (Namespace _ ["AlarmCancelled"]) _ = Just Warning
+    severityFor (Namespace _ ["AlarmHistoryRead"]) _ = Just Info
+    severityFor (Namespace _ ["AlarmTimeseriesEvalFailed"]) _ = Just Warning
     severityFor _ _ = Nothing
 
     documentFor _ = Just ""
@@ -258,6 +404,18 @@ instance MetaTrace TracerTrace where
       , Namespace [] ["Error"]
       , Namespace [] ["Resources"]
       , Namespace [] ["ForwardingInterrupted"]
+      , Namespace [] ["StartedAlarms"]
+      , Namespace [] ["AlarmAccepted"]
+      , Namespace [] ["AlarmDuplicate"]
+      , Namespace [] ["AlarmRejected"]
+      , Namespace [] ["AlarmDispatched"]
+      , Namespace [] ["AlarmDelivered"]
+      , Namespace [] ["AlarmRetrying"]
+      , Namespace [] ["AlarmPermanentlyFailed"]
+      , Namespace [] ["AlarmDropped"]
+      , Namespace [] ["AlarmCancelled"]
+      , Namespace [] ["AlarmHistoryRead"]
+      , Namespace [] ["AlarmTimeseriesEvalFailed"]
       ]
 
 stderrShowTracer :: Show a => Trace IO a

@@ -397,6 +397,15 @@ let
                   # also needs them to be quoted)
                   export WORKDIR=$TMP/testTracerExt
               '';
+              # cardano-tracer-alarms-smoke (test/alarms-smoke.hs) starts the
+              # cardano-tracer named by CARDANO_TRACER. A short TMPDIR keeps
+              # the forwarder socket path within macOS's 104-character limit.
+              packages.cardano-tracer.components.tests.cardano-tracer-alarms-smoke.preCheck = ''
+                ${exportTracerPath}
+                unset TMPDIR
+                export TMPDIR=$(mktemp -d)
+                export TMP=$TMPDIR
+              '';
           })
           ({pkgs, ...}: {
               packages.proto-lens-protobuf-types.components.library.build-tools = [ pkgs.buildPackages.protobuf ];

@@ -4,6 +4,7 @@
 {-# LANGUAGE NumericUnderscores #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 -- | This top-level module is used by 'cardano-tracer' app.
 module Cardano.Tracer.Run
@@ -16,6 +17,8 @@ import           Cardano.Tracer.Acceptors.Run
 import           Cardano.Tracer.CLI
 import           Cardano.Tracer.Configuration
 import           Cardano.Tracer.Environment
+import qualified Cardano.Tracer.Handlers.Alarms.Registry as Alarms
+import           Cardano.Tracer.Handlers.Alarms.Server (runAlarms)
 import           Cardano.Tracer.Handlers.Logs.Rotator
 import           Cardano.Tracer.Handlers.Metrics.Servers
 import           Cardano.Tracer.Handlers.ReForwarder
@@ -24,6 +27,7 @@ import           Cardano.Tracer.Types
 import           Cardano.Tracer.Utils
 import           Cardano.Timeseries.API (Tree)
 import qualified Cardano.Timeseries.Component as Timeseries
+import qualified Cardano.Timeseries.Import.PlainCBOR as PlainCBOR
 
 import           Control.Applicative
 import           Control.Concurrent (threadDelay)
@@ -36,8 +40,12 @@ import           Data.Foldable (for_)
 import           Data.Traversable (for)
 import           Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as M (Map, empty, filter, toList)
+import qualified Data.Set as Set (fromList)
 import           Data.Text as T (Text, null)
 import           Data.Text.Lazy.Builder as TB (Builder, fromText)
+import           Data.Time.Clock.POSIX (getPOSIXTime)
+import           Data.Word (Word64)
+import           System.Environment (lookupEnv)
 
 
 -- | Top-level run function, called by 'cardano-tracer' app.
@@ -93,6 +101,28 @@ doRunCardanoTracer config stateDir tr protocolsBrake dpRequestors = do
 
   !timeseriesHandle <- for (hasTimeseries config) (const $ Timeseries.create @(Tree _) tr.timeseries Nothing)
 
+  -- Optional: preload timeseries from a CBOR snapshots dump. Set
+  -- TIMESERIES_PRELOAD=/path/to/foo.cbor. Timestamps are shifted so the
+  -- latest snapshot lands at "now", keeping [now - X; now] queries valid.
+  for_ timeseriesHandle \h -> do
+    mbPath <- lookupEnv "TIMESERIES_PRELOAD"
+    for_ mbPath \path -> do
+      snaps <- PlainCBOR.readFileSnapshots path
+      nowS  <- getPOSIXTime
+      let nowMs = floor (nowS * 1000) :: Word64
+          maxT  = maximum (0 : [ floor (PlainCBOR.timeStamp s * 1000) | s <- snaps ]) :: Word64
+          delta = nowMs - maxT
+      for_ snaps \(PlainCBOR.Snapshot node t scr) ->
+        Timeseries.insert h
+          (Set.fromList [("node_name", node)])
+          (floor (t * 1000) + delta)
+          [ (k, PlainCBOR.numericValueToDouble v) | (k, v) <- M.toList scr ]
+
+  !alarmRegistry    <- for (alarms config) (Alarms.newAlarmRegistry tr.assorted)
+  case (alarmRegistry, timeseriesHandle) of
+    (Just reg, Just ts) -> Alarms.runTimeseriesEvaluator reg ts
+    _                   -> pure ()
+
   -- Environment for all following functions.
   let tracerEnv :: TracerEnv
       tracerEnv = TracerEnv
@@ -110,6 +140,7 @@ doRunCardanoTracer config stateDir tr protocolsBrake dpRequestors = do
         , teStateDir              = stateDir
         , teMetricsHelp           = mHelp
         , teTimeseriesHandle      = timeseriesHandle
+        , teAlarmRegistry         = alarmRegistry
         }
 
   -- Specify what should be done before 'cardano-tracer' stops.
@@ -123,6 +154,7 @@ doRunCardanoTracer config stateDir tr protocolsBrake dpRequestors = do
     [ runLogsRotator    tracerEnv
     , runMetricsServers tracerEnv
     , runAcceptors      tracerEnv
+    , runAlarms         tracerEnv
     ]
 
 -- NB. this fails silently if there's any read or decode error when an external JSON file is provided

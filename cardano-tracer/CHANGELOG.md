@@ -5,6 +5,18 @@
 * Updated to `ouroboros-network-3.0` and `cardano-diffusion-2.0`.
 * Standard handles now always use UTF-8 (on Windows also the console code page),
   independent of the system code page or locale.
+* Alarm service, off unless the configuration has an `alarms` section. Producers
+  post alarms over HTTP with bearer tokens read from files; submissions are
+  idempotent, and readers page through a history API. Trace rules raise alarms
+  for trace messages at or above a severity; timeseries rules evaluate queries
+  on the timeseries store (needs `hasTimeseries`), with `for`, `repeatEvery`,
+  persisted state and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`,
+  default 10 s). Consumers: `log`, `webhook` and `pagerduty` (Events API v2).
+  Unknown keys under `alarms` stop the tracer at startup. For local testing,
+  `TIMESERIES_PRELOAD` loads a recorded snapshot file into the timeseries store
+  at startup, shifted so the latest sample lands at "now". Reference in
+  `docs/cardano-tracer.md` (section Alarms), quick start in
+  `docs/alarm-system-howto.md`.
 
 ## 0.5.0 (June 2026)
 * Timeseries query endpoint: `POST /timeseries/query` now expects an
