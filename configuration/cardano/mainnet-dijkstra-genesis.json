@@ -6,7 +6,7 @@
   "refInputsCostPerMultiAssetByte": 0,
   "refInputsCostPerDatumByte": 0,
   "maxPledgeLeverage": null,
-  "minPoolMargin": 0.015,
+  "minPoolMargin": 0,
   "plutusV4CostModel": [
     100788, 420, 1, 1, 1000, 173, 0, 1, 1000, 59957, 4, 1, 11183, 32, 201305,
     8356, 4, 16000, 100, 16000, 100, 16000, 100, 16000, 100, 16000, 100, 16000,

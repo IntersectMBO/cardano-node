@@ -118,7 +118,7 @@
       "ConwayGenesisFile": "mainnet-conway-genesis.json",
       "ConwayGenesisHash": "15a199f895e461ec0ffc6dd4e4028af28a492ab4e806d39cb674c88f7643ef62",
       "DijkstraGenesisFile": "mainnet-dijkstra-genesis.json",
-      "DijkstraGenesisHash": "079b78337d60d2a6b384fda58d1a5bf30582996ffb1f40b75a9d346b6ce654b2",
+      "DijkstraGenesisHash": "f1d98b8cc0e1f7bbd628c5cb5f7accf8f3c6496027d4d71e5d85374cbdd15ee3",
       "RequiresNetworkMagic": "RequiresNoMagic",
       "ShelleyGenesisFile": "mainnet-shelley-genesis.json",
       "ShelleyGenesisHash": "1a3be38bcbb7911969283716ad7aa550250226b76a61fc51cc9a9a35d9276d81"
