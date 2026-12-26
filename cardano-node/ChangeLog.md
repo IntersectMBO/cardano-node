@@ -1,5 +1,14 @@
 # Changelog for cardano-node
 
+## 12.0.1 -- 2026-12-26
+
+### Fixes
+
+- Corrected `minPoolMargin` from `0.015` to `0` in the Dijkstra genesis for
+  mainnet, preprod, preview and the testnet template. Operators must update
+  both the Dijkstra genesis file and the corresponding `DijkstraGenesisHash`
+  in the node configuration.
+
 ## 12.0.0 -- 2026-12-24
 
 ### Changes

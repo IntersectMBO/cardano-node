@@ -14,7 +14,7 @@
   "maxRefScriptSizePerBlock": 1048576,
   "maxRefScriptSizePerEndorserBlock": 1048576,
   "maxRefScriptSizePerTx": 204800,
-  "minPoolMargin": 0.015,
+  "minPoolMargin": 0,
   "perasBootstrapRound": 0,
   "perasCertBoost": 15,
   "perasHealingFactor": 0.5,
