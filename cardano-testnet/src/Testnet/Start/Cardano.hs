@@ -72,7 +72,7 @@ import           Data.IP (IP)
 import           Data.List (sort, stripPrefix, uncons)
 import qualified Data.List.NonEmpty as NEL
 import qualified Data.Map as Map
-import           Data.Maybe (mapMaybe)
+import           Data.Maybe (catMaybes, mapMaybe)
 import           Data.MonoTraversable (Element, MonoFunctor, omap)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
@@ -400,17 +400,17 @@ cardanoTestnet
       pure . fromList $ zip [1..] ports
     _ -> pure Map.empty
 
-  eTestnetNodes <- forConcurrently (zip [1..] allNodes) $ \(i, (isSpo, nodeWithOptions)) -> do
+  (mKesAgents, eTestnetNodes) <- fmap unzip . forConcurrently (zip [1..] allNodes) $ \(i, (isSpo, nodeWithOptions)) -> do
     port <- case Map.lookup i portNumbersMap of
       Just p -> pure p
       Nothing -> throwString $ "Port not found for node " <> show i
     let nodeName = Defaults.defaultNodeName i
         nodeDataDir = tmpAbsPath </> Defaults.defaultNodeDataDir i
-    (mKeys, spoNodeCliArgs) <- if not isSpo then pure (Nothing, []) else do
+    (mKeys, spoNodeCliArgs, mKesAgent) <- if not isSpo then pure (Nothing, [], Nothing) else do
       -- depending on testnet configuration, either start a 'kes-agent' or use a key from disk
-      kesSourceCliArg <-
+      (kesSourceCliArg, mKesAgent) <-
         case cardanoKESSource of
-          UseKesKeyFile -> pure ["--shelley-kes-key", tmpAbsPath </> Defaults.defaultSpoKesSKeyFp i]
+          UseKesKeyFile -> pure (["--shelley-kes-key", tmpAbsPath </> Defaults.defaultSpoKesSKeyFp i], Nothing)
           UseKesSocket -> do
             -- wait startTimeOffsetSeconds so that the startTime from shelly-genesis.json is not in the future,
             -- as otherwise we will trigger an underflow in kes-agent with a negative time difference.
@@ -428,9 +428,9 @@ cardanoTestnet
               Left e -> do
                 -- TODO: fail if could not start KES agent
                 liftIOAnnotated . putStrLn $ "Could not start KES agent: " <> show e
-                pure ["--shelley-kes-key", tmpAbsPath </> Defaults.defaultSpoKesSKeyFp i]
-              Right (TestnetKesAgent{kesAgentServiceSprocket}) ->
-                pure ["--shelley-kes-agent-socket", sprocketSystemName kesAgentServiceSprocket]
+                pure (["--shelley-kes-key", tmpAbsPath </> Defaults.defaultSpoKesSKeyFp i], Nothing)
+              Right (TestnetKesAgent{kesAgentServiceSprocket, kesAgentProcessHandle}) ->
+                pure (["--shelley-kes-agent-socket", sprocketSystemName kesAgentServiceSprocket], Just kesAgentProcessHandle)
       let shelleyCliArgs = [ "--shelley-vrf-key", unFile $ signingKey poolNodeKeysVrf
                            , "--shelley-operational-certificate", tmpAbsPath </> Defaults.defaultSpoOpcertCertFp i
                            ]
@@ -438,7 +438,7 @@ cardanoTestnet
                          , "--byron-signing-key", tmpAbsPath </> Defaults.defaultSpoByronDelegateKeyFp i
                          ]
           keys@SpoNodeKeys{poolNodeKeysVrf} = mkTestnetNodeKeyPaths i
-      pure (Just keys, kesSourceCliArg <> shelleyCliArgs <> byronCliArgs)
+      pure (Just keys, kesSourceCliArg <> shelleyCliArgs <> byronCliArgs, mKesAgent)
 
     (mRpcHttpEndpoint, grpcArgs) <- case cardanoEnableRpc of
       RpcDisabled -> pure (Nothing, [])
@@ -478,7 +478,7 @@ cardanoTestnet
                 ])
               pure
 
-    pure $ eRuntime <&> \rt -> rt
+    pure . (mKesAgent,) $ eRuntime <&> \rt -> rt
       { poolKeys = mKeys
       , nodeRpcEndpoint = case cardanoEnableRpc of
           RpcDisabled -> Nothing
@@ -493,9 +493,9 @@ cardanoTestnet
   testnetNodes' <- maybe (throwString "cardanoTestnet: no testnet nodes were configured") pure $
     NEL.nonEmpty startedNodes
 
-  -- Interrupt cardano nodes (and the cardano-tracer, if any) when the main
-  -- process is interrupted
-  liftIOAnnotated $ interruptNodesOnSigINT (maybe [] (pure . tracerHandle) mTracer) testnetNodes'
+  -- Interrupt cardano nodes (and the cardano-tracer and kes-agents, if any)
+  -- when the main process is interrupted
+  liftIOAnnotated $ interruptNodesOnSigINT (maybe [] (pure . tracerHandle) mTracer <> catMaybes mKesAgents) testnetNodes'
 
   -- Make sure that all nodes are healthy by waiting for a chain extension.
   -- The deadline covers the worst case in which the chain can still start: genesis start

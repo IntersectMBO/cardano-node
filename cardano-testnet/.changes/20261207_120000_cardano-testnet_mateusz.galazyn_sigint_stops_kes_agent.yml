@@ -1,0 +1,7 @@
+pr: 6795
+kind:
+  - bugfix
+description: |
+  Pressing Ctrl-C on `cardano-testnet` started with `--use-kes-agent` now also stops the kes-agent processes. Before, they kept running after the testnet had exited.
+
+  `cardano-testnet --use-kes-agent` now works with the default slot length of 0.1 seconds. Before, kes-agent exited at startup unless `--slot-length 1` was passed.
