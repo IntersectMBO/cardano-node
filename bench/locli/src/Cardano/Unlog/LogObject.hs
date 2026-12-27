@@ -22,7 +22,12 @@ module Cardano.Unlog.LogObject
   , LogObject (..)
   , loPretty
   , logObjectStreamInterpreterKeys
+  , legacyInterpretedNamespaces
   , LOBody (..)
+  , CertOutcomeKind (..)
+  , PreparedTxCounts (..)
+  , PreparedPartial (..)
+  , TxMeasure (..)
   , LOAnyType (..)
   , fromTextRef
   , textRefEquals
@@ -34,11 +39,11 @@ import           Cardano.Logging.Resources.Types
 import           Cardano.Prelude hiding (Text, show, toText)
 import           Cardano.Util
 
-import           Prelude (show)
+import           Prelude (fail, show)
 
 import qualified Data.Aeson as AE
 import qualified Data.Aeson.KeyMap as KeyMap
-import           Data.Aeson.Types (Parser)
+import           Data.Aeson.Types (Parser, parseMaybe)
 import           Data.Data (Data)
 import           Data.Hashable (hash)
 import qualified Data.Map.Lazy as ML (Map)
@@ -46,6 +51,7 @@ import qualified Data.Map.Strict as Map
 import           Data.Profile
 import           Data.String (IsString (..))
 import qualified Data.Text as LText
+import qualified Data.Text.Read as LText (decimal)
 import           Data.Text.Short (ShortText, fromText)
 import qualified Data.Text.Short as Text
 import           Data.Vector (Vector)
@@ -164,10 +170,10 @@ interpreters = Map.fromList
 
   -- Leadership:
   , (,) "Forge.Loop.StartLeadershipCheck" $
-    \v -> LOTraceStartLeadershipCheck
-            <$> v .: "slot"
-            <*> (v .:? "utxoSize"     <&> fromMaybe 0)
-            <*> (v .:? "chainDensity" <&> fromMaybe 0)
+    \v -> do
+      slot <- v .: "slot"
+      -- Nodes that check each slot in itself carry no "currentSlot".
+      LOTraceStartLeadershipCheck slot <$> (v .:? "currentSlot" <&> fromMaybe slot)
 
   , (,) "Forge.Loop.BlockContext" $
     \v -> LOBlockContext
@@ -203,6 +209,68 @@ interpreters = Map.fromList
     \v -> LOMempoolSnapshot
             <$> v .: "slot"
 
+  -- Preparing a block, ahead of its slot or in it:
+  , (,) "Forge.Loop.StartPreparing" $
+    \v -> LOStartPreparing
+            <$> v .: "slot"
+            <*> (fromText <$> v .: "tip")
+
+  , (,) "Forge.Loop.NotCertifiable" $
+    \v -> LOCertOutcome NotCertifiable . SJust
+            <$> v .: "slot"
+            <*> (fromText <$> v .: "reason")
+
+  , (,) "Forge.Loop.Certifying" $
+    \v -> LOCertOutcome Certifying . SJust
+            <$> v .: "slot"
+            <*> (fromText <$> v .: "endorserBlock")
+
+  -- The announcing block as "<hash>@<slot>": the hash is the detail.
+  , (,) "Forge.Loop.NoLeiosCert" $
+    \v -> do
+      announcing :: LText.Text <- v .: "announcingBlock"
+      pure $ case LText.splitOn "@" announcing of
+        [h, s] | Right (slot, "") <- LText.decimal s
+               -> LOCertOutcome NoLeiosCert (SJust $ SlotNo slot) (fromText h)
+        _      -> LOCertOutcome NoLeiosCert SNothing (fromText announcing)
+
+  , (,) "Forge.Loop.NoEndorserBlock" $
+    \v -> LOCertOutcome NoEndorserBlock . SJust
+            <$> v .: "slot"
+            <*> (fromText <$> v .: "endorserBlock")
+
+  -- The detail is "<endorser block>|<error>".
+  , (,) "Forge.Loop.EndorserBlockNotApplicable" $
+    \v -> do
+      eb  :: LText.Text <- v .: "endorserBlock"
+      err :: LText.Text <- v .: "error"
+      LOCertOutcome EndorserBlockNotApplicable . SJust
+        <$> v .: "slot"
+        <*> pure (fromText $ eb <> "|" <> err)
+
+  , (,) "Forge.Loop.EndorserBlockCutShort" $
+    \v -> LOCertOutcome EndorserBlockCutShort . SJust
+            <$> v .: "slot"
+            <*> (fromText <$> v .: "endorserBlock")
+
+  , (,) "Forge.Loop.PreparedTxs" $
+    \v -> LOPreparedTxs
+            <$> v .: "slot"
+            <*> (PreparedTxCounts
+                 <$> (v .: "rankingBlockTxs"  >>= txCount)
+                 <*> (v .: "endorserBlockTxs" >>= txCount))
+            <*> (PreparedPartial <$> v .: "partial")
+
+  , (,) "Forge.Loop.StartForgePrepared" $
+    \v -> LOStartForge
+            <$> v .: "slot"
+            <*> pure True
+
+  , (,) "Forge.Loop.StartForgeUnprepared" $
+    \v -> LOStartForge
+            <$> v .: "slot"
+            <*> pure False
+
   -- Forging:
   , (,) "Forge.Loop.ForgedBlock" $
     \v -> LOBlockForged
@@ -210,6 +278,31 @@ interpreters = Map.fromList
             <*> v .: "blockNo"
             <*> v .: "block"
             <*> v .: "blockPrev"
+            <*> (strictMaybe <$> v .:? "certifiedEndorserBlock")
+            <*> (strictMaybe <$> v .:? "measure")
+
+  , (,) "Forge.Loop.ForgedEndorserBlock" $
+    \v -> do
+      eb :: Object <- v .: "endorserBlock"
+      LOForgedEndorserBlock
+        <$> v .: "slot"
+        <*> eb .: "hash"
+        <*> v .: "rankingBlock"
+        <*> eb .: "references"
+        <*> eb .: "size"
+        <*> v .: "txReferencesSize"
+        <*> v .: "measure"
+
+  -- The vote on the endorser block a block announced, as one node's tally settled it.
+  , (,) "Leios.VoteState.Certified" $
+    \v -> LOEbQuorum
+            <$> v .: "rbHash"
+            <*> pure True
+
+  , (,) "Leios.VoteState.QuorumMissed" $
+    \v -> LOEbQuorum
+            <$> v .: "rbHash"
+            <*> pure False
 
   -- Receipt:
   , (,) "ChainSync.Client.DownloadedHeader" $
@@ -260,15 +353,18 @@ interpreters = Map.fromList
     \v -> LOBlockAddedToCurrentChain
             <$> ((v .: "newtip")     <&> hashFromPoint)
             <*> pure SNothing
-            <*> (v .:? "chainLengthDelta"
-                -- Compat for node versions 1.27 and older:
-                 <&> fromMaybe 1)
+            <*> pure 1
+            -- The block number is optional: any other shape reads as none, keeping the adoption.
+            <*> (v .:? "newSuffixSelectView" <&> \case
+                   Just (Object o) -> maybe SNothing SJust (parseMaybe (.: "blockNo") o)
+                   _               -> SNothing)
 
   , (,) "Forge.Loop.AdoptedBlock" $
     \v -> LOBlockAddedToCurrentChain
             <$> v .: "blockHash"
             <*> ((v .: "blockSize") <&> SJust)
             <*> pure 1
+            <*> pure SNothing
 
   -- Ledger related:
   , (,) "ChainDB.LedgerEvent.Snapshot.TookSnapshot" $
@@ -339,11 +435,20 @@ interpreters = Map.fromList
 logObjectStreamInterpreterKeys :: [Text]
 logObjectStreamInterpreterKeys = Map.keys interpreters
 
+-- | Interpreted namespaces of node builds before 11.3, which no longer emit them.
+legacyInterpretedNamespaces :: [Text]
+legacyInterpretedNamespaces =
+  [ "Forge.Loop.BlockContext"
+  , "Forge.Loop.LedgerView"
+  ]
+
 data LOBody
   -- Every second:
   = LOResources !ResourceStats
   -- Leadership:
-  | LOTraceStartLeadershipCheck !SlotNo !Word64 !Double
+  | LOTraceStartLeadershipCheck
+      !SlotNo -- ^ the slot checked
+      !SlotNo -- ^ the slot the check happens in: earlier when the block is prepared ahead
   | LOBlockContext
     { loSlotNo           :: !SlotNo
     , loBlockNo          :: !BlockNo
@@ -364,12 +469,45 @@ data LOBody
   | LOMempoolSnapshot
     { loSlotNo           :: !SlotNo
     }
+  | LOStartPreparing
+    { loSlotNo           :: !SlotNo
+    , loTip              :: !ShortText -- ^ the point prepared on, as logged
+    }
+  | LOCertOutcome
+    { loCertOutcome      :: !CertOutcomeKind
+    , loCertSlot         :: !(SMaybe SlotNo) -- ^ as logged: the slot prepared for, an endorser block's, or none
+    , loCertDetail       :: !ShortText       -- ^ as logged: reason, endorser block (with the error, if any), announcing block
+    }
+  | LOPreparedTxs
+    { loSlotNo           :: !SlotNo
+    , loTxCounts         :: !PreparedTxCounts
+    , loPartial          :: !PreparedPartial
+    }
+  | LOStartForge
+    { loSlotNo           :: !SlotNo
+    , loPrepared         :: !Bool -- ^ forging the block prepared for this slot
+    }
   -- Forging:
   | LOBlockForged
     { loSlotNo           :: !SlotNo
     , loBlockNo          :: !BlockNo
     , loBlock            :: !Hash
     , loPrev             :: !Hash
+    , loCertified        :: !(SMaybe Hash)      -- ^ the endorser block this block certifies
+    , loMeasure          :: !(SMaybe TxMeasure) -- ^ the block's transactions; not traced before node 11.3
+    }
+  | LOForgedEndorserBlock
+    { loSlotNo           :: !SlotNo
+    , loEndorserBlock    :: !Hash
+    , loRankingBlock     :: !Hash      -- ^ the block announcing it
+    , loEbReferences     :: !Word32    -- ^ transactions referenced
+    , loEbSize           :: !Word32    -- ^ bytes
+    , loEbTxRefsSize     :: !Word32    -- ^ bytes of the transaction references
+    , loEbMeasure        :: !TxMeasure -- ^ the referenced transactions
+    }
+  | LOEbQuorum
+    { loRankingBlock     :: !Hash      -- ^ the block announcing the endorser block
+    , loQuorum           :: !Bool      -- ^ the votes reached the quorum (else: missed it)
     }
   -- Receipt:
   | LOChainSyncClientSeenHeader
@@ -395,7 +533,8 @@ data LOBody
   | LOBlockAddedToCurrentChain
     { loBlock            :: !Hash
     , loSize             :: !(SMaybe Int)
-    , loLength           :: !Int
+    , loLength           :: !Int           -- ^ chain length delta: not traced, always 1
+    , loTipBlockNo       :: !(SMaybe BlockNo) -- ^ the new tip's block number (ChainDB only)
     }
   -- Ledger related:
   | LOLedgerTookSnapshot
@@ -434,6 +573,66 @@ deriving instance Eq       ResourceStats
 deriving instance Data     ResourceStats
 
 instance ToJSON LOBody
+
+-- | How preparing a block settled whether it certifies an endorser block. Each preparation has
+-- exactly one. The order is part of the SQLite format (stored as its index): only append.
+data CertOutcomeKind
+  = NotCertifiable
+  | NoLeiosCert
+  | NoEndorserBlock
+  | EndorserBlockNotApplicable
+  | EndorserBlockCutShort
+  | Certifying
+  deriving (Bounded, Data, Enum, Eq, Generic, Ord, Show)
+  deriving anyclass NFData
+
+instance ToJSON CertOutcomeKind
+instance FromJSON CertOutcomeKind
+
+-- | Transactions selected for a block, and for the endorser block it announces.
+data PreparedTxCounts
+  = PreparedTxCounts
+  { ptcRankingBlock  :: !Word32
+  , ptcEndorserBlock :: !Word32
+  }
+  deriving (Data, Eq, Generic, Show)
+  deriving anyclass NFData
+
+instance ToJSON PreparedTxCounts
+instance FromJSON PreparedTxCounts
+
+-- | Whether the time limit cut the transaction selection short.
+newtype PreparedPartial = PreparedPartial Bool
+  deriving (Data, Eq, Generic, Show)
+  deriving anyclass NFData
+
+instance ToJSON PreparedPartial
+
+-- | The size and execution units of a block's transactions, as the forger traces them.
+data TxMeasure
+  = TxMeasure
+  { tmTxSizeBytes         :: !Word32
+  , tmExUnitsMemory       :: !Word64
+  , tmExUnitsSteps        :: !Word64
+  , tmRefScriptsSizeBytes :: !Word32
+  }
+  deriving (Data, Eq, Generic, Show)
+  deriving anyclass NFData
+
+instance ToJSON TxMeasure
+
+instance FromJSON TxMeasure where
+  parseJSON = AE.withObject "TxMeasure" $ \v ->
+    TxMeasure
+      <$> v .: "txSizeBytes"
+      <*> v .: "exUnitsMemory"
+      <*> v .: "exUnitsSteps"
+      <*> v .: "refScriptsSizeBytes"
+
+txCount :: Int -> Parser Word32
+txCount n
+  | n < 0 || n > fromIntegral (maxBound :: Word32) = fail $ "transaction count out of range: " <> show n
+  | otherwise = pure $ fromIntegral n
 
 instance FromJSON LogObject where
   parseJSON = AE.withObject "LogObject" $ \v -> do

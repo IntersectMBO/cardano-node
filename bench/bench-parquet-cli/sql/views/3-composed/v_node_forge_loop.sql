@@ -1,6 +1,6 @@
 -- "v_node_forge_loop": the forge loop's heartbeat, one row per node --
 -- v_slot_leadership_checks summarised. Every node enters every slot and traces
--- "Forge.Loop.StartLeadershipCheck" when it does, so this view says, per
+-- "Forge.Loop.StartLeadershipCheck" in it, so this view says, per
 -- node, how many of its slots it entered, how many it never entered at all,
 -- and how late it was on the ones it did.
 -- BUILT ON v_slot_leadership_checks, which has the row-per-(slot, node) detail
@@ -36,7 +36,7 @@
 --                  slot's, so the extremes of time and the extremes of slot
 --                  can be different events.
 --
--- * first_slot     The lowest and highest slot this node traced a check for:
+-- * first_slot     The lowest and highest slot this node traced a check in:
 -- * last_slot      the window everything below is computed over.
 --   (NOT NULL)
 --
@@ -50,11 +50,12 @@
 --   (NOT NULL)     that it never entered. 0 is a node that entered every slot
 --                  it lived through.
 --
--- * delay_min_s    The lateness of the check against its slot's genesis
--- * delay_median_s start, in SECONDS, over that node's checks. The median is
--- * delay_avg_s    the nearest-rank pick (the element at rank floor(n/2) + 1
--- * delay_max_s    of the sorted delays). Read median against avg: a long
---   (NOT NULL)     tail drags the mean well above the middle.
+-- * delay_min_s    The lateness of entering a slot (its first check in it)
+-- * delay_median_s against the slot's genesis start, in SECONDS, over the
+-- * delay_avg_s    slots the node entered. The median is the nearest-rank
+-- * delay_max_s    pick (the element at rank floor(n/2) + 1 of the sorted
+--   (NOT NULL)     delays). Read median against avg: a long tail drags the
+--                  mean well above the middle.
 --
 -- Example (in chronological order):
 ------------------------------------

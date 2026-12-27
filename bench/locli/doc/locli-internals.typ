@@ -24,7 +24,7 @@
 #align(center)[
   #text(size: 20pt, weight: "bold")[The internals of locli]
   #v(0.2em)
-  #text(size: 11pt)[locli 3.0 · Cardano Performance & Tracing]
+  #text(size: 11pt)[locli 3.1 · Cardano Performance & Tracing]
 ]
 
 #v(1em)
@@ -109,9 +109,11 @@ The `Resources` sample follows the performance observability specification: only
 
 == The database backend
 
-`prepare-db` (`Cardano.Unlog.BackendDB.prepareDB`) parses a node's log files once and stores the persistable log objects in a per-node SQLite database (`Cardano.Unlog.LogObjectDB`): tables for events, transactions, resource samples (the full sample as a JSON blob, a few fields as columns for ad-hoc queries), leadership checks and ledger metrics, plus a summary table (log line count, first and last timestamp) and the trace frequencies. `prepare-db-from-lines` (`prepareDBFromLines`) builds the same database from log lines on stdin: the workbench streams only the lines of the interpreted namespaces (`list-interpreted-namespaces`) from a run's Parquet files (`bench-parquet lines`), so what `prepare-db` counts over all lines (trace frequencies, line count, first and last timestamp) comes precomputed as a host summary (`bench-parquet host-summary`); both commands share the per-line decoding (`ingestLine`). `unlog-db` loads every node's database concurrently (`runLiftLogObjectsDB`, `loadHostLogsDB`) and converts the rows back into log objects.
+`prepare-db` (`Cardano.Unlog.BackendDB.prepareDB`) parses a node's log files once and stores the persistable log objects in a per-node SQLite database (`Cardano.Unlog.LogObjectDB`): tables for events (incl. the forge loop's leadership checks with the slot checked and the slot they run in, the preparation events and the Leios vote outcomes), forged ranking and endorser blocks (`forge`, with the transactions' measure and the endorser block a block certifies), transactions, resource samples (the full sample as a JSON blob, a few fields as columns for ad-hoc queries) and ledger metrics, plus a summary table (log line count, first and last timestamp) and the trace frequencies. `prepare-db-from-lines` (`prepareDBFromLines`) builds the same database from log lines on stdin: the workbench streams only the lines of the interpreted namespaces (`list-interpreted-namespaces`; `list-legacy-namespaces` names those of node builds before 11.3, which `wb trace check-namespaces` doesn't require of a build) from a run's Parquet files (`bench-parquet lines`), so what `prepare-db` counts over all lines (trace frequencies, line count, first and last timestamp) comes precomputed as a host summary (`bench-parquet host-summary`); both commands share the per-line decoding (`ingestLine`). `unlog-db` loads every node's database concurrently (`runLiftLogObjectsDB`, `loadHostLogsDB`) and converts the rows back into log objects.
 
-Databases written by older versions must stay readable. Rows are read through per-constructor converters (`toLOBodyConverters`); an unknown row shape is an error, while missing optional content stays lenient.
+Databases written by older versions must stay readable. Rows are read through per-constructor converters (`toLOBodyConverters`); an unknown row shape is an error, while missing optional content stays lenient. Tables added since are created empty on load (`createLMetricsIfNotExists`, `createForgeIfNotExists`), so an older database reads as one whose node emitted no such events.
+
+That is only right if the node really emitted none. A database written by an older `locli` from logs of node 11.3 or later holds forge-loop events in the wrong place (forged blocks in table `event`) or not at all (the preparation events, the Leios vote outcomes), and would yield forger timings with gaps, or endorser blocks whose vote nobody traced, instead of failing. So `loadHostLogsDB` refuses it (`eventGuard`, over `guardedEvents`): the trace frequencies, which count every namespace of the logs, show which of these events the logs carried; if the database holds none of a carried event, or keeps forged blocks in table `event`, loading fails with the facts and the expectation (a database written by this `locli` from those logs). The remedy is `wb a prep --force`. Databases of earlier node versions pass unchanged.
 
 It is the only backend: the file backend, which parsed the JSON logs on every analysis, was removed in 3.0.
 
@@ -155,7 +157,9 @@ On a 52-node cluster run, the analysis holds about 94 million log objects, more 
   edge((0, 6), (0, 7), "-|>"),
 ), [From one node's log objects to the cluster's performance (`Cardano.Analysis.MachPerf`).])
 
-*Timeline* (`collect-slots`). `timelineFromLogObjects` folds a node's log objects (`timelineStep`) into one `SlotStats` record per slot: forge loop timestamps, leadership and forge counts, the chain's block number, mempool and transaction counts, ledger snapshots, UTxO size, and the resource sample of that slot. Slots without events are patched in (`patchSlotGap`), carrying over the state that persists (e.g. the mempool fill level, the block number). Resource samples are cumulative counters; accumulators (`Data.Accum`, `Cardano.Unlog.Resources`) turn them into per-slot values: differences, CPU shares in percent of a core, or the latest value.
+*Timeline* (`collect-slots`). `timelineFromLogObjects` folds a node's log objects (`timelineStep`) into one `SlotStats` record per slot: forge loop timestamps, leadership and forge counts, the chain's block number (from `Forge.Loop.BlockContext`; for a node whose logs carry none, as from node 11.3, from its adoptions: `AddedToCurrentChain`'s new tip, stored in the adoption row's `block` column), mempool and transaction counts, ledger snapshots, UTxO size, and the resource sample of that slot. Slots without events are patched in (`patchSlotGap`), carrying over the state that persists (e.g. the mempool fill level, the block number). Resource samples are cumulative counters; accumulators (`Data.Accum`, `Cardano.Unlog.Resources`) turn them into per-slot values: differences, CPU shares in percent of a core, or the latest value.
+
+*Forge-loop events in the timeline.* A forge-loop iteration's events (block context, ledger state and view, the leadership decision, ticking, the mempool snapshot, the start of forging, the forged block) count, timings and counts alike, in the row of the slot its leadership check happened in, however late they come: a node stalled by a long GC shows the stall as a long step in that row, rather than losing the step across a slot boundary. The fold keeps a small map from each recently checked slot to the slot its check ran in (`aIterationRow`). Under prepared forging (@sec-prepared) the iteration for slot N+1 runs during slot N, so its forge lands in row N; for earlier nodes the check runs in the slot it checks, and the rows are those they always were. Of each kind of event, the first in a row counts. Forging is measured from the start of forging in the slot, or from the mempool snapshot if that comes later, so a snapshot taken ahead doesn't carry the wait for the slot into the step. Everything else (mempool, transactions, snapshots, resources) counts in the slot it happens in.
 
 *Filtering* (`filter-slots`). `runSlotFilters` keeps the slots that satisfy the slot conditions of the chain filters, e.g. `epoch3+`. Block conditions (block size, adoption) don't apply to slots; they act on the chain (@sec-blockprop). Filtering leaves gaps in a node's slot list where slots were removed. `timeline-slots` writes the filtered timeline per node as text (`logs-node-*.mach.txt`), for inspection.
 
@@ -170,6 +174,31 @@ Some CDFs are kept in the JSON on purpose without being reported (slots analysed
 *Cluster results* (`compute-clusterperf`). `summariseClusterPerf` combines the nodes' CDFs into one `ClusterPerf` (@sec-cdf).
 
 = Block propagation <sec-blockprop>
+
+== Prepared forging <sec-prepared>
+
+From node 11.3, a leader prepares its block ahead of the slot. During slot N, the forge loop checks leadership for slot N+1; if it leads, it prepares that block (ticks the ledger, settles whether the block certifies an endorser block, takes a mempool snapshot, selects the transactions) and at the start of slot N+1 forges it. If the chain's tip changed in the meantime, the preparation is discarded and the steps run again in the slot (a _stale_ preparation). A node with prepared forging off, or an earlier node, runs every step in the slot.
+
+#fig(diagram(
+  spacing: (6mm, 5mm),
+  node-inset: 4pt,
+  ext((1, 0), [slot N]),
+  ext((5.5, 0), [slot N+1]),
+  stage((0, 1), [check \ for N+1]),
+  stage((1, 1), [`StartPreparing`]),
+  stage((2, 1), [ticked, cert. outcome, \ snapshot, `PreparedTxs`]),
+  stage((5, 1), [`StartForge-` \ `Prepared`]),
+  stage((6, 1), [[EB forged,] \ `ForgedBlock`]),
+  edge((0, 1), (1, 1), "-|>"),
+  edge((1, 1), (2, 1), "-|>"),
+  edge((2, 1), (5, 1), "-|>"),
+  edge((5, 1), (6, 1), "-|>"),
+  edge((4, -0.3), (4, 1.8), stroke: (dash: "dashed"), label: [slot start], label-side: left, label-pos: 0),
+), [The forge loop of a block prepared ahead. Unprepared: `StartForgeUnprepared`, then ledger state, ticked, snapshot and `PreparedTxs` in the slot.])
+
+All forge-loop events name the slot they are about (`slot`); the leadership check also names the slot it runs in (`currentSlot`). Two analyses use them differently, and keep that apart on purpose: the machine timeline is about time, so it places an iteration in the slot its check ran in (@sec-machperf); block propagation is about the block, so it keys the forger's events by the slot the block is for.
+
+== Chain and forger records
 
 #fig(diagram(
   spacing: (9mm, 6mm),
@@ -193,7 +222,15 @@ Some CDFs are kept in the JSON on purpose without being reported (slots analysed
 
 `buildMachViews` folds each node's log objects (`blockPropMachEventsStep`) into a map from block to that node's events for it: as the forger (leadership, ticked ledger state, mempool snapshot, forged, announced, sent, adopted) or as an observer (header seen, fetch requested, fetched, announced, sent, adopted). `rebuildChain` merges these views into the chain: one `BlockEvents` per block, with the forger's events, every observer's events with their delays, and the result of each chain filter for the block. Blocks failing a filter are kept aside as rejected, and counted in the summary.
 
-`blockProp` derives the CDFs over the chain's accepted blocks: the forger's loop phases, each observer's notice, fetch and adoption delays, and the end-to-end propagation, i.e. when a given fraction of the cluster has adopted the block. A forged block that lacks one of the forger's events is an analysis error that names block, forger and the missing event.
+*The forger's record.* While folding a node's events, `blockPropMachEventsStep` keeps the forge-loop instants per slot they are about (`mvForgeLoop`, `ForgeLoopInstants`) until the block for that slot is forged, then turns them into the block's forger events (`ForgerEvents`). The start of forging (`StartForgePrepared` or `StartForgeUnprepared`) splits the steps: those before it were taken ahead of the slot (`fliAhead`), those after it in the slot (`fliSteps`). Of each step, the first event in its phase counts. The certification outcome names another block's slot for most kinds, so it attaches by position, to the preparation under way on the node (`mvPreparing`). Attributes travel along: the forging path as the node states it (`bfPath`: prepared, unprepared, or none for nodes that don't say), whether there was a preparation ahead, the certification outcome, the transaction counts and whether the selection was cut short (from the selection the block was forged from: in the slot, else ahead), whether the block certifies or announces an endorser block, and for an outcome _not certifiable_ its reason as the node names it (e.g. `TooYoung`). Each node also keeps its tally of the votes on endorser blocks, by the block announcing them (`mvEbQuorum`, from `Leios.VoteState.Certified` / `QuorumMissed`).
+
+*Chain relations.* `rebuildChain` combines the nodes' tallies: an endorser block's vote is _reached_ if some node traced reaching the quorum, _missed_ if nodes traced missing it and none reaching it, and _not traced_ otherwise (`bfEbQuorum`, only for blocks announcing one). Once the chain is rebuilt, each block learns what depends on its neighbours: the block gap, and whether the next block certifies the endorser block it announced (`bfSuccessorCertifies`; none without an endorser block or a successor). The chain filters are evaluated last, as some conditions concern the successor.
+
+*Leios conditions.* The block conditions include whether a block certifies (`BCertifies`) or announces an endorser block (`BAnnouncesEb`), its certification outcome, optionally with the reason (`BCertOutcome`), the vote (`BEbQuorum`) and whether the next block certifies (`BSuccessorCertifiesEb`), each with a named filter (`certifying`, `cert-too-young`, `eb-quorum-reached`, ...). Certifying blocks carry a certificate instead of transactions, so they are small whatever the load: analysed together with the other blocks, every CDF mixes two kinds of work, and a size condition drops them. A run has one standard analysis, so Leios runs keep both in one population (no size condition), with the shares and the per-population peer fetch and adoption in the anomaly control table stating the mix; `certifying` / `not-certifying` select one of them.
+
+`deltifyEvents` turns the instants into the record's durations (`BlockForge`): each step since the step before it in its phase, plus offsets from the slot start, which are signed (negative = before it): the leadership check, the end of the preparation, the start of forging, the forged block, its announcement. Which step a duration starts from depends on the path (e.g. forging since the start of forging, or the endorser block forged before it). The block gap in the chain timeline is measured from the instant the previous block was forged.
+
+`blockProp` derives the CDFs over the chain's accepted blocks: the forger's steps (pooled over paths, stale preparations included), the shares of blocks per forging path, of partial transaction selections, of certifying blocks and of blocks announcing an endorser block, and among the latter the shares per vote (CDFs of 0/1 values per block); peer fetch duration and adoption also separately over certifying and other blocks, whose work differs, so that a change in their mix between runs shows up as such, each observer's notice, fetch and adoption delays, and the end-to-end propagation, i.e. when a given fraction of the cluster has adopted the block. A step a node doesn't take (e.g. block context on 11.3) leaves its CDF empty. Adoption, on the forger as on every observer, is the first of the ChainDB's `AddedToCurrentChain` and the forge loop's `AdoptedBlock`; the latter, traced later, supplies the block size. A forged block that lacks one of the forger's events is an analysis error that names block, forger and the missing event.
 
 *Battles.* The chain holds only the winning blocks; `rebuildChain` finds each chain block's rivals among all blocks any node has seen or forged: blocks forged for the same slot, at any height (a slot battle: several leaders in one slot), and blocks at the same height forged for another slot (a height battle: a forger that hadn't yet seen its predecessor). Their counts are per block (`beSlotBattle`, `beHeightBattle`). Their CDFs (Anomaly control) cover the chain blocks that pass the slot conditions only: block conditions would bias them, as a contested block is often adopted later, by fewer nodes, or through a chain switch (failing `unitary`).
 
@@ -234,6 +271,10 @@ Reports read combined results in one of two aspects (`CDF2Aspect`): `--overall` 
 
 Every reported metric is a `Field` (`Cardano.Analysis.API.Field`), defined in `Cardano.Analysis.API.Metrics`: an identifier, column headers for the text tables, width, unit, precision, scale, a selector into the result record, a short description and a long one. The fields drive every renderer and the data dictionary in the reports' appendix. Which fields a report section shows is a list of identifiers per section (`sumFieldsReport`, `mtFieldsReport`, `mtFieldsSnapshots`, `bpFieldsForger`, …); a test checks that every listed identifier is defined, and that every CDF of the per-node results has a definition, apart from the deliberately unreported ones.
 
+*Display units.* A field's unit is the unit it displays in. Durations are stored in seconds (`NominalDiffTime`); a duration field with unit `Ms` displays in milliseconds. Shares (unit `Pct`, range `R01`, `isShare`) are stored as fractions and display in percent. `displayScale` gives the factor; JSON and the CDF files the charts plot from keep the stored values, and the data dictionary names their unit (`storedUnit`).
+
+*Groups.* A report table can split its rows into groups, each with a heading: `bpFieldsForgerGroups` defines the forging table's (leadership check, ahead of the slot, in the slot, forged and after), and `fieldGroupHeadings` names the row that opens each group.
+
 Two lists change how values render:
 - `fieldsWarnIfZero`: a 0 most likely means a problem (e.g. trace parsing), and is highlighted (snapshots taken).
 - `fieldsZeroIsUnreported`: a value that can't be zero throughout if measured, e.g. network and storage I/O, or the GC fields of a managed runtime. Zero throughout means the node didn't report it, and it renders as not available.
@@ -267,9 +308,12 @@ Plain-text outputs stay ASCII, since they're read over SSH on the benchmarking m
 - `render-* --typst` writes one standalone document per table (`single_table.ede`), binding the table as `locli-table`.
 - `report` writes the single-run report (`main_single.ede`), which `#import`s the table files next to it; a missing file is noted in the report instead of failing its compilation. For a variance analysis, the same command and template bundle the multi-run results; the input runs are listed in a comment of the report source.
 - `compare` writes the comparison report (`main_comparison.ede`): values of all runs side by side, with absolute and relative differences to the first run, injected through the template environment, since no table file holds runs side by side.
+- All tables go through one template, `table_generic.ede`. A row may open a group: the template then emits `..group(N)[heading]` before it, a row spanning the table, styled by the `group` helper in `preamble.ede`.
+- Columns that mean nothing for a row show `—`: the CoV and the relative difference are relative to the magnitude, and not shown for values of both signs (`cov`) or across a change of sign (`insertDeltaRows`), e.g. the leadership check's offset from the slot start, negative under prepared forging and positive without it; shares show only their average and size (in variance reports also their spread across runs), and none at all for a run whose blocks state no forging path.
+- Charts read the CDF files of each run's analysis (`analysis/cdf/`). A chart whose file a run's analysis lacks (e.g. one added after it was analysed) is noted in the report instead of failing its compilation (`chartsFor`). The data dictionary's texts are escaped like all other data (`typstDictionary`).
 - Plutus runs get a workload calibration addendum, from the generator's budget summary.
 
-*Re-render vs re-analysis.* Everything in this section works from the stored results, so a rendering change only needs a re-render (`wb analyse call RUN read-summaries read-clusterperfs read-propagations …`, seconds). Changing how a metric is computed (the per-node folds, the combination) needs a re-analysis (`wb a std`, reusing the databases).
+*Re-render vs re-analysis.* Everything in this section works from the stored results, so a rendering change only needs a re-render (`wb analyse call RUN read-summaries read-clusterperfs read-propagations …` with the `summary-*`, `clusterperf-*` and `propagation-*` table ops and `report`, seconds). Changing how a metric is computed (the per-node folds, the combination) needs a re-analysis (`wb a std`, reusing the databases).
 
 = The workbench <sec-workbench>
 
@@ -297,8 +341,8 @@ Further entry points: `wb a prep RUN` (`prepare-db` per node; `prepare-db-from-l
 `cabal test locli:test:test-locli`, run from `bench/locli`. The suite pins what's easy to break silently:
 
 - *Ingestion*: a round-trip of real log lines through the database, every interpreter backed by a real line, the optional `Resources` fields, the values loaded with the logs.
-- *Computation*: CDF combination, the per-node derivations (snapshots and write windows, transaction totals, CPU peaks by cause) on hand-made slots, combining nodes without samples.
+- *Computation*: CDF combination, the per-node derivations (snapshots and write windows, transaction totals, CPU peaks by cause) on hand-made slots, combining nodes without samples; the forger's record from real forge-loop lines of several node versions and paths (`test/data/forge-loop-fixture.jsonl`), against values computed independently of `locli`; the per-slot rows of stalled iterations and of a prepared block (`test/data/forge-loop-stall-fixture.jsonl`); the Leios conditions, votes and successor relation on a hand-built chain, and the vote tallies from real lines; the JSON forms of the Leios chain filters decode; the load guard.
 - *Compatibility*: reading and combining results as written by `locli` 2.x.
-- *Rendering*: every template through the real generators on real analysis results (a 6-node run in `test/data/analysis/`), number formatting and escaping, the plausibility rules.
+- *Rendering*: every template through the real generators on real analysis results (a 6-node run in `test/data/analysis/`, a prepared-forging run's block propagation in `test/data/analysis-prepared/`), number formatting and escaping, the plausibility rules, groups, display units, the sign rules, missing chart data.
 
 Tests of computations are checked to fail when the code they guard is broken, e.g. by reverting a fix.

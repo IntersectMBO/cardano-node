@@ -7,6 +7,8 @@ usage_trace() {
                                  shell's $(blue cardano-node), using its trace documentation
                                  for node-0's config:
                                    - each must exist in the build             (fail)
+                                     except those of builds before 11.3
+                                     (locli list-legacy-namespaces)           (info)
                                    - each must reach stdout in machine format (fail)
                                    - a limiter on one of them                 (warn)
                                  Config: node-0's in the shell profile (default), in
@@ -99,6 +101,8 @@ trace_check_namespaces() {
         fatal "trace check-namespaces: cardano-node --version failed"
     locli list-interpreted-namespaces > "$tmp"/locli.txt ||
         fatal "trace check-namespaces: locli list-interpreted-namespaces failed"
+    locli list-legacy-namespaces | sort -u > "$tmp"/legacy.txt ||
+        fatal "trace check-namespaces: locli list-legacy-namespaces failed"
     ## tx-generator namespaces: not documented by the node, no automated consumer.
     grep -v '^Benchmark\.' "$tmp"/locli.txt | sort -u > "$tmp"/locli.node.txt || true
 
@@ -124,9 +128,11 @@ trace_check_namespaces() {
       END                  { if (msgs) flush() }
     ' "$tmp"/doc.md | sort -u > "$tmp"/doc.tsv
 
-    ## Findings: STATUS CHECK NAMESPACE DETAIL (TSV), fail before warn.
+    ## Findings: STATUS CHECK NAMESPACE DETAIL (TSV): fail, warn, info.
     { comm -23 "$tmp"/locli.node.txt "$tmp"/build.txt |
-          awk '{ print "fail\tin-build\t" $0 "\tinterpreted by locli, not a namespace of this build" }'
+          awk 'FNR == NR { legacy[$1] = 1; next }
+               ($1 in legacy) { print "info\tin-build\t" $0 "\tinterpreted by locli for builds before 11.3, not a namespace of this build"; next }
+               { print "fail\tin-build\t" $0 "\tinterpreted by locli, not a namespace of this build" }' "$tmp"/legacy.txt -
       awk -F'\t' '
         FNR == NR { want[$1] = 1; next }
         ($1 in want) {
@@ -139,12 +145,14 @@ trace_check_namespaces() {
           if ($5 != "-")
             print "warn\tlimiter\t" $1 "\tlimited to " $5 " per second"
         }' "$tmp"/locli.node.txt "$tmp"/doc.tsv
-    } | sort -t$'\t' -k1,1 -k3,3 > "$tmp"/findings.tsv
+    } | awk -F'\t' '{ print ($1 == "fail" ? 1 : $1 == "warn" ? 2 : 3) "\t" $0 }' |
+        sort -t$'\t' -k1,1n -k4,4 | cut -f2- > "$tmp"/findings.tsv
 
     ## Report: header, then the findings.
-    local nfail nwarn verdict
+    local nfail nwarn ninfo verdict
     nfail=$(grep -c '^fail' "$tmp"/findings.tsv || true)
     nwarn=$(grep -c '^warn' "$tmp"/findings.tsv || true)
+    ninfo=$(grep -c '^info' "$tmp"/findings.tsv || true)
     if   test "$nfail" -gt 0; then verdict=FAIL
     elif test "$nwarn" -gt 0; then verdict=WARN
     else                           verdict=PASS; fi
@@ -152,7 +160,7 @@ trace_check_namespaces() {
       echo "  node:     $node_version ($(wc -l < "$tmp"/build.txt) namespaces)"
       echo "  locli:    $(wc -l < "$tmp"/locli.node.txt) interpreted node namespaces ($(grep -c '^Benchmark\.' "$tmp"/locli.txt || true) tx-generator ones not checked)"
       echo "  config:   $cfg_label"
-      echo "  verdict:  $verdict ($nfail fail, $nwarn warn)"
+      echo "  verdict:  $verdict ($nfail fail, $nwarn warn, $ninfo info)"
       test -z "$report" || echo "  report:   $report"
       if test -s "$tmp"/findings.tsv
       then echo; column -t -s$'\t' "$tmp"/findings.tsv; fi

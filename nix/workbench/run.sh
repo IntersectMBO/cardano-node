@@ -700,7 +700,7 @@ EOF
                    "$depl"
                    "$dir"
                    "$run"
-                   'tar c ${files[*]} --zstd;'
+                   'tar c ${files[*]} --zstd --ignore-failed-read;'
 
                    common-run-files
                    ${analysis_files[*]}
@@ -902,15 +902,17 @@ run_remote_get() {
     mkdir -p "$dir"
     jq . <<<$meta > $dir/meta.json
 
-    ## Genesis paths are listed under both layouts: the normalized one used by
-    ## current workbench runs and the old one (genesis-shelley.json).
-    ## The remote tar uses `--ignore-failed-read`, so listing both is safe.
+    ## Files a run may lack (e.g. the Plutus budget summary of a value run, a
+    ## sanity check that was never run) are skipped: the remote tar commands use
+    ## `--ignore-failed-read`.
     local common_run_files=(
         genesis/genesis.alonzo.json
         genesis/genesis.shelley.json
         profile.json
         generator/protocol-parameters-queried.json
         generator/plutus-budget-summary.json
+        trace-check.txt
+        sanity-check.txt
     )
     local xs0=(${objects[*]})
     local xs1=(${xs0[*]/#common-run-files/ ${common_run_files[*]}})

@@ -24,7 +24,7 @@
 --   (NULL: none missed).
 -- * forged              Blocks it forged (v_block_forged).
 --   (NOT NULL)
--- * adopted             Blocks it adopted (v_block_adoptions).
+-- * adopted             Blocks it adopted (v_block_adoptions), by either path.
 --   (NOT NULL)
 -- * fork_switches       Times it switched to a fork (v_fork_switches).
 --   (NOT NULL)

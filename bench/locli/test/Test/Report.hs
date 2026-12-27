@@ -8,11 +8,12 @@ module Test.Report where
 
 import           Cardano.Prelude
 
-import           Data.Aeson (FromJSON, Value (..), eitherDecodeFileStrict)
+import           Data.Aeson (FromJSON, Value (..), eitherDecodeFileStrict, parseJSON)
+import           Data.Aeson.Types (parseEither)
 import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.Text as T
 import qualified Data.Text.IO as T
-import           System.Directory (createDirectory)
+import           System.Directory (createDirectory, createDirectoryIfMissing)
 import           System.FilePath ((</>))
 import           System.IO.Temp (withSystemTempDirectory)
 
@@ -24,7 +25,7 @@ import           Cardano.Render
 import           Cardano.Report
 import           Cardano.Typst (Coloring (..), renderNumField)
 import           Cardano.Unlog.PlutusBudgetSummary (writeScalingCSV)
-import           Cardano.Util (zeroUTCTime)
+import           Cardano.Util (I, zeroUTCTime)
 
 import           Test.Analysis.Compat (addedIn3_0, clusterPerfFixture, decodeClusterPerf, withoutKeys)
 
@@ -125,15 +126,69 @@ prop_zero_storage_reads_shown = withTests 1 $ property $ do
   firstValue "Filesystem reads" table === Just "0.0"
   firstValue "Network reads"    table === Just "—"
 
--- | Template main_single.ede: the single-run report, with and without its table files.
+-- | All value cells of the table row labelled with the given metric description.
+rowValues :: Text -> Text -> [Text]
+rowValues rowLabel t =
+  concat $ take 1
+    [ [ T.takeWhile (/= ']') c | c <- drop 2 (T.splitOn "[" rest) ]
+    | l <- T.lines t
+    , let (pre, rest) = T.breakOn ("[" <> rowLabel <> ",") l
+    , not (T.null rest), T.all (== ' ') pre ]
+
+-- | The forger and control tables of a run with prepared forging
+--   (test/data/analysis-prepared/blockprop.json, from a local 6-node run of node 11.3):
+--   rows in their groups; step durations in ms; the CoV of offsets of one sign relative to the
+--   average's magnitude; shares in percent with only average and size. A run whose blocks
+--   state no forging path shows no shares.
+prop_forger_and_control_tables = withTests 1 $ property $ do
+  bp :: BlockPropOne <- evalEither =<< evalIO (eitherDecodeFileStrict "test/data/analysis-prepared/blockprop.json")
+  forger <- evalIO (generateTypstCDFs typstCfg anchor (dFields bpFieldsForger) OfOverallDataset bp)
+  assertRendered forger
+  for_ ["Leadership check", "Ahead of the slot", "In the slot", "Forged and after"] $ \g ->
+    assertContains ("..group(9)[" <> g <> "]") forger
+  -- in ms: the stored seconds, times 1000
+  take 2 (rowValues "Forging" forger)           === ["0.8957", "0.162"]
+  take 2 (rowValues "Slot start to check" forger)    === ["-0.99922", "0.000"]
+  take 2 (rowValues "Slot start to prepared" forger) === ["-0.97909", "0.010"]
+  take 2 (rowValues "Slot start to forged" forger)   === ["0.00255", "1.480"]
+  control <- evalIO (generateTypstCDFs typstCfg anchor (dFields bpFieldsControl) OfOverallDataset bp)
+  rowValues "Prepared blocks" control        === ["95.0", "—", "—", "—", "—", "—", "1", "100"]
+  rowValues "Discarded preparations" control === ["5.0", "—", "—", "—", "—", "—", "1", "100"]
+  -- shares computed, but no block states a forging path (a 3.1 analysis of an earlier node):
+  -- the path shares all zero, like the certifying blocks' share here
+  o <- evalEither =<< evalIO (eitherDecodeFileStrict "test/data/analysis-prepared/blockprop.json")
+  zeros <- maybe failure pure (KeyMap.lookup "cdfBlockCertifying" o)
+  bpNoPath :: BlockPropOne <- evalEither . parseEither parseJSON . Object $
+    foldr (`KeyMap.insert` zeros) o ["cdfBlockPrepared", "cdfBlockStale"]
+  controlNoPath <- evalIO (generateTypstCDFs typstCfg anchor (dFields bpFieldsControl) OfOverallDataset bpNoPath)
+  firstValue "Prepared blocks"   controlNoPath === Just "—"
+  firstValue "Certifying blocks" controlNoPath === Just "—"
+  -- an analysis predating the shares
+  (_, _, bp30) <- fixtureRun
+  control30 <- evalIO (generateTypstCDFs typstCfg anchor (dFields bpFieldsControl) OfOverallDataset bp30)
+  firstValue "Prepared blocks" control30 === Just "—"
+
+-- | The CoV is relative to the average's magnitude, and not defined for values of both signs.
+prop_cov_signs = withTests 1 $ property $ do
+  fld <- maybe failure pure $ find (\Field{fId} -> fId == "cdfForgerStart") (cdfFields @BlockProp @I)
+  let covOf xs = fromMaybe 0 . (`atMay` 1) $ (snd (aspectColHeadersAndProjections OfOverallDataset) fld (cdf stdCentiles xs) :: [Double])
+  assert . isNaN $ covOf [-1, 2 :: Double]
+  covOf [-1, -3 :: Double] === covOf [1, 3]
+
+-- | Template main_single.ede: the single-run report, with and without its table files and
+--   chart data files.
 prop_single_run_report_renders = withTests 1 $ property $ do
   (summ, cp, bp) <- fixtureRun
   let tableFiles = sTypstFile <$> summaryReportSection summ : analysesReportSections cp bp
 
-  evalIO (withSystemTempDirectory "locli-test-report" $ \dir -> do
-      let reportFile = dir </> "report-fixture-run.typ"
+  evalIO (withSystemTempDirectory "locli-test-report" $ \tmp -> do
+      -- the run's analysis directory, where the chart template looks for cdf/
+      let dir        = tmp </> T.unpack (tag (sumMeta summ)) </> "analysis"
+          reportFile = dir </> "report-fixture-run.typ"
+      createDirectoryIfMissing True (dir </> "cdf")
       missing <- generateTypstReport reportFile Nothing [] summ cp bp
       for_ tableFiles $ \f -> T.writeFile (dir </> f) ""
+      T.writeFile (dir </> "cdf" </> "cdfForgerPreparation.cdf") ""
       present <- generateTypstReport reportFile Nothing [] summ cp bp
       pure (missing, present))
     >>= \(missing, present) -> do
@@ -152,6 +207,13 @@ prop_single_run_report_renders = withTests 1 $ property $ do
         annotate f
         assert . not $ imported `T.isInfixOf` missing
         assert . not $ noted    `T.isInfixOf` present
+      -- a chart is plotted if its data file is present, otherwise noted as missing
+      let chartNoted = "Chart data `cdfForgerPreparation.cdf` was not found"
+          chartRead  = "cdf/cdfForgerPreparation.cdf\")"
+      assertContains chartNoted missing
+      assertContains chartRead  present
+      assert . not $ chartRead  `T.isInfixOf` missing
+      assert . not $ chartNoted `T.isInfixOf` present
 
 -- | A variance analysis (`wb a variance`): the fixture run combined with itself. Its tables
 --   (inter-run statistics) and its report, which has the single-run report's structure and
@@ -229,18 +291,20 @@ prop_comparison_report_renders = withTests 1 $ property $ do
 
 -- | The absolute delta is formatted like the values it is taken from: no spurious
 --   decimals on large counts, no "0.000" for small timings; below the noise threshold it is 0.
---   Any number of runs, also more than the table has rows.
+--   Any number of runs, also more than the table has rows. Δ% is relative to the base's
+--   magnitude, and not defined across a change of sign; a row without a relative change
+--   (shares) shows its Δ, but no Δ%.
 prop_comparison_delta_precision = withTests 1 $ property $ do
   let field v p = ((v, Just p), NoCol)
-      runs      = [ [field 409482.7   8, field 0.00147 5, field 13 5]
-                  , [field 434903.238 8, field 0.00121 5, field 13 5] ]
-      rendered  = map (map renderNumField) $ insertDeltaRows runs
-  rendered === [ ["409483", "0.00147", "13.0"]
-               , ["434903", "0.00121", "13.0"]
-               , ["25421",  "-0.00026", "0.0"]
-               , ["6",      "-18",      "0"] ]
+      runs      = [ [field 409482.7   8, field 0.00147 5, field 13 5, field (-999.2) 5, field (-979) 5, field 95 5]
+                  , [field 434903.238 8, field 0.00121 5, field 13 5, field 0.8      5, field (-950) 5, field 100 5] ]
+      rendered  = map (map renderNumField) $ insertDeltaRows [True, True, True, True, True, False] runs
+  rendered === [ ["409483", "0.00147", "13.0", "-999.2", "-979.0", "95.0"]
+               , ["434903", "0.00121", "13.0", "0.8",    "-950.0", "100.0"]
+               , ["25421",  "-0.00026", "0.0", "1000.0", "29.0",   "5.0"]
+               , ["6",      "-18",      "0",   "—",      "3",      "—"] ]
   -- more runs than the table has rows: per run its values, Δ and Δ%
-  length (insertDeltaRows (replicate 6 [field 1 5, field 2 5])) === 1 + 5 * 3
+  length (insertDeltaRows [True, True] (replicate 6 [field 1 5, field 2 5])) === 1 + 5 * 3
 
 tests :: IO Bool
 tests =

@@ -8,7 +8,7 @@
 
 ## Policy for the package checks: their violations fail, or warn. A check not
 ## named here warns.
-sanity_check_fails=(unknown_forger missing_ancestry slot_entry_before_start node_window)
+sanity_check_fails=(unknown_forger missing_ancestry slot_entry_before_start node_window invalid_block)
 
 ## One finding: status, check, process, ts, observed, expected (tab-separated;
 ## "-" for an empty field).

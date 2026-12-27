@@ -24,8 +24,12 @@
 -- extending its chain ("ChainDB.AddBlockEvent.AddedToCurrentChain") or by
 -- rolling back onto a better one ("ChainDB.AddBlockEvent.SwitchedToAFork").
 -- Both state the block the node JUST PUT ON its chain, so both are
--- adoptions, and this view unions them without marking which was which,
--- because that is not a property of the adoption.
+-- adoptions, and this view unions them, with the path each took.
+-- THE PATH MATTERS FOR TIMING. A switch's instant is when a rollback and the
+-- application of the whole new suffix landed, one or more blocks, so a delay
+-- measured to it includes the switch, which belongs to no single block.
+-- Timing views take path = 'extend'; the switches themselves, with what they
+-- gave up and why, are "v_fork_switches" and "v_fork_blocks".
 -- The two partition the adoptions cleanly: no (node, block) pair appears in
 -- both and neither trace repeats one, so the union needs no grouping to pick
 -- a winner and every row here is one event. (Contrast
@@ -50,6 +54,10 @@
 -- * hash     The block it adopted, cut from "data.newtip" ("<64-char
 --   (NOT NULL) hash>@<slot>"; a tip in any other shape has no row).
 --
+-- * path     'extend': the block extended the chain the node had
+--   (NOT NULL) (AddedToCurrentChain); 'switch': the node rolled back onto it
+--            (SwitchedToAFork).
+--
 -- Example (in chronological order):
 ------------------------------------
 --
@@ -66,7 +74,7 @@
 --         }
 --       , "newtip":"bb416f..@592"
 --       }
--- (The ordinary path: the block extended the chain this node already had.)
+-- (path 'extend': the block extended the chain this node already had.)
 --
 -- at    2026-10-18T18:50:04.800310350Z
 -- ns    ChainDB.AddBlockEvent.SwitchedToAFork
@@ -95,17 +103,19 @@
 --                  , "reason":"VRFTiebreak"
 --                  }
 --       }
--- (The rollback path, a different block: this node abandoned a suffix and
--- took another. Both traces are adoptions and both are rows here.)
+-- (path 'switch', a different block: this node abandoned a suffix and took
+-- another. Both traces are adoptions and both are rows here.)
 --
 CREATE OR REPLACE VIEW v_block_adoptions AS
 SELECT
     ts                                       AS ts
   , process                                  AS process
   , split_part(data->>'$.newtip', '@', 1)    AS hash
+  , CASE ns WHEN 'ChainDB.AddBlockEvent.AddedToCurrentChain' THEN 'extend'
+            ELSE 'switch' END                AS path
 FROM raw
 WHERE ns IN ( 'ChainDB.AddBlockEvent.AddedToCurrentChain'   -- extending the chain
             , 'ChainDB.AddBlockEvent.SwitchedToAFork')      -- rolling back onto a better one
   AND strpos(data->>'$.newtip', '@') = 65;
 
-COMMENT ON VIEW v_block_adoptions IS 'tier 1: every adoption of a block (AddedToCurrentChain or SwitchedToAFork), forger''s own included: ts, process, hash (previously: block_adoptions)';
+COMMENT ON VIEW v_block_adoptions IS 'tier 1: every adoption of a block (AddedToCurrentChain or SwitchedToAFork), forger''s own included: ts, process, hash, path (extend or switch) (previously: block_adoptions)';

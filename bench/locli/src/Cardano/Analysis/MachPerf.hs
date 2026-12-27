@@ -29,18 +29,21 @@ import Cardano.Unlog.Resources
 
 -- * 1. Collect SlotStats & RunScalars:
 --
-collectSlotStats :: Run -> [(LogObjectSource, [LogObject])]
+-- | Per log source, whether its block numbers come from adoptions: for a node whose logs carry
+--   no Forge.Loop.BlockContext (nodes from 11.3 on); otherwise from BlockContext.
+collectSlotStats :: Run -> (LogObjectSource -> Bool) -> [(LogObjectSource, [LogObject])]
                  -> IO (Either Text [(LogObjectSource, (RunScalars, [SlotStats UTCTime]))])
-collectSlotStats run = fmap sequence <$> mapConcurrentlyPure (timelineFromLogObjects run)
+collectSlotStats run adoptionBlockNo =
+  fmap sequence <$> mapConcurrentlyPure (\x -> timelineFromLogObjects run (adoptionBlockNo (fst x)) x)
 
 
-timelineFromLogObjects :: Run -> (LogObjectSource, [LogObject])
+timelineFromLogObjects :: Run -> Bool -> (LogObjectSource, [LogObject])
                        -> Either Text (LogObjectSource, (RunScalars, [SlotStats UTCTime]))
-timelineFromLogObjects _ (f, []) =
+timelineFromLogObjects _ _ (f, []) =
   Left $ "timelineFromLogObjects:  zero logobjects from " <> pack (logObjectSourceFile f)
-timelineFromLogObjects run@Run{genesis} (f, xs) =
+timelineFromLogObjects run@Run{genesis} adoptionBlockNo (f, xs) =
   Right . (f,)
-  $ foldl' (timelineStep run f) zeroTimelineAccum xs
+  $ foldl' (timelineStep run adoptionBlockNo) zeroTimelineAccum xs
   & (aRunScalars &&& reverse . aSlotStats)
  where
    firstRelevantLogObjectTime :: UTCTime
@@ -59,6 +62,7 @@ timelineFromLogObjects run@Run{genesis} (f, xs) =
      , aSlotStats     = [zeroSlotStats]
      , aRunScalars    = zeroRunScalars
      , aTxsCollectedAt= mempty
+     , aIterationRow  = mempty
      , aHost          = firstLogObjectHost
      , aLogObjects    = []
      }
@@ -85,6 +89,7 @@ timelineFromLogObjects run@Run{genesis} (f, xs) =
      , slLeading    = SNothing
      , slTicked     = SNothing
      , slMemSnap    = SNothing
+     , slStartForge = SNothing
      , slForged     = SNothing
      , slSpanTxsMem = SNothing
      , slMempoolTxs = 0
@@ -102,8 +107,8 @@ timelineFromLogObjects run@Run{genesis} (f, xs) =
      , slLogObjects  = []
      }
 
-timelineStep :: Run -> LogObjectSource -> TimelineAccum -> LogObject -> TimelineAccum
-timelineStep Run{genesis} f accum@TimelineAccum{aSlotStats=cur:_, ..} lo =
+timelineStep :: Run -> Bool -> TimelineAccum -> LogObject -> TimelineAccum
+timelineStep Run{genesis} adoptionBlockNo accum@TimelineAccum{aSlotStats=cur:_, ..} lo =
   -- 1. skip pre-historic events not subject to performance analysis;
   --    Potentially _collapsingly huge_, depending on what portion of logs you get.
   if loAt lo < systemStart genesis then accum else
@@ -138,18 +143,15 @@ timelineStep Run{genesis} f accum@TimelineAccum{aSlotStats=cur:_, ..} lo =
           | otherwise -> error $ mconcat
             [ "mapSinceExistingSlot called on a future slot ", show slot, ", "
             , "with the current slot being ", show $ slSlot last ]
-      forExistingSlot :: SlotNo -> TimelineAccum -> (SlotStats UTCTime -> SlotStats UTCTime) -> TimelineAccum
-      forExistingSlot slot acc fSlot = mapExistingSlot slot fSlot acc
-      forNonFutureSlot :: TimelineAccum -> SlotNo -> String -> Host -> (SlotStats UTCTime -> SlotStats UTCTime) -> TimelineAccum
-      forNonFutureSlot acc@TimelineAccum{aSlotStats=cur:_} slot desc host x =
-        if slot > slSlot cur
-        then error $ mconcat
-             [ desc, " for a future slot=", show slot
-             , " cur=", show (slSlot cur)
-             , " host=", unpack . toText $ unHost host
-             , " file=", logObjectSourceFile f
-             ]
-        else forExistingSlot slot acc x
+      -- Forge-loop events go to the row of their iteration: the slot the leadership check for the
+      -- slot they are about happened in (earlier when the block is prepared ahead), however late
+      -- they come. Without a known check, the slot the event happens in.
+      forIteration :: SlotNo -> LogObject -> TimelineAccum -> (SlotStats UTCTime -> SlotStats UTCTime) -> TimelineAccum
+      forIteration about x@LogObject{loAt=at} acc fSlot =
+        case Map.lookup about aIterationRow of
+          Just row -> mapExistingSlot row fSlot acc
+          Nothing  -> let slot = impliedSlot genesis at
+                      in continue slot x acc & mapExistingSlot slot fSlot
   in
   taRecordLO lo $
   case lo of
@@ -165,16 +167,16 @@ timelineStep Run{genesis} f accum@TimelineAccum{aSlotStats=cur:_, ..} lo =
    where
      slot = impliedSlot genesis loAt
      accs = updateResAccums loAt rs aResAccums
-  LogObject{loAt, loBody=LOTraceStartLeadershipCheck slot utxo density} ->
-    continue slot lo accum
-    & mapExistingSlot slot
+  -- A check extends the timeline by the slot it happens in, not by the slot it checks.
+  LogObject{loAt, loBody=LOTraceStartLeadershipCheck checked current} ->
+    continue current lo accum
+    & mapExistingSlot current
     (\sl@SlotStats{..} ->
         sl { slCountStarts = slCountStarts + 1
-           , slStarted = SJust loAt
-           -- these metrics have moved to LOLedgerMetrics, but we still support values from former TraceStartLeadershipCheckPlus parses
-           , slUtxoSize = if utxo > 0 then utxo else slUtxoSize
-           , slDensity = if density > 0.0 then density else slDensity
+           , slStarted = slStarted <|> SJust loAt
            })
+    & \a -> a { aIterationRow = Map.insert checked current
+                                 (Map.dropWhileAntitone (\s -> s + 100 < checked) aIterationRow) }
   -- Next, events that technically should extend the timeline,
   -- but we don't really care for their misattribution to incur the overhead:
   --  - note the mandatory use of 'forTAHead' for SlotStats-modifying messages:
@@ -228,54 +230,71 @@ timelineStep Run{genesis} f accum@TimelineAccum{aSlotStats=cur:_, ..} lo =
     { aTxsCollectedAt = loTid `Map.delete` aTxsCollectedAt
     }
   -- Next, events that rely on their slotstats to pre-exist:
-  --  - again, note the use of forNonFutureSlot
-  LogObject{loBody=LOBlockContext slot blockNo, loHost, loAt} ->
+  --  - forge-loop events go to the row of their iteration (forIteration)
+  LogObject{loBody=LOBlockContext slot blockNo, loAt} ->
     (mapTAHead
       -- NOTE: we attribute the block number change only by the slot of arrival.
       (\sl -> sl { slBlockNo     = blockNo }) $
-     forNonFutureSlot accum slot "BlockContext" loHost $
+     forIteration slot lo accum $
       -- NOTE: the rest of the properties get assigned in the past.
       \sl ->
        sl { slCountBlkCtx = slCountBlkCtx sl + 1
-          , slBlkCtx      = SJust loAt
+          , slBlkCtx      = slBlkCtx sl <|> SJust loAt
           , slBlockGap    = if blockNo /= aBlockNo then 0 else slBlockGap cur
           })
     { aBlockNo        = blockNo
     , aLastBlockSlot  = accum & lastBlockSlot blockNo
     }
-  LogObject{loBody=LOLedgerState slot, loHost, loAt} ->
-    forNonFutureSlot accum slot "LedgerState" loHost
+  -- For a node without BlockContext, the chain's block number comes from its adoptions, by the
+  -- slot of arrival.
+  LogObject{loBody=LOBlockAddedToCurrentChain{loTipBlockNo=SJust blockNo}} | adoptionBlockNo ->
+    (mapTAHead
+      (\sl -> sl { slBlockNo  = blockNo
+                 , slBlockGap = if blockNo /= aBlockNo then 0 else slBlockGap sl })
+      accum)
+    { aBlockNo        = blockNo
+    , aLastBlockSlot  = accum & lastBlockSlot blockNo
+    }
+  -- Forge-loop events, counts and instants alike, go to the row of their iteration; of each
+  -- kind, the first one counts (a discarded preparation's steps come before the slot's).
+  LogObject{loBody=LOLedgerState slot, loAt} ->
+    forIteration slot lo accum
       (\sl@SlotStats{..} ->
           sl { slCountLgrState = slCountLgrState + 1
-             , slLgrState      = SJust loAt
+             , slLgrState      = slLgrState <|> SJust loAt
              })
-  LogObject{loBody=LOLedgerView slot, loHost, loAt} ->
-    forNonFutureSlot accum slot "LedgerView" loHost
+  LogObject{loBody=LOLedgerView slot, loAt} ->
+    forIteration slot lo accum
       (\sl@SlotStats{..} ->
           sl { slCountLgrView = slCountLgrView + 1
-             , slLgrView      = SJust loAt
+             , slLgrView      = slLgrView <|> SJust loAt
              })
-  LogObject{loAt, loHost, loBody=LOTraceLeadershipDecided slot lead} ->
-    forNonFutureSlot accum slot "LeadDecided" loHost
+  LogObject{loAt, loBody=LOTraceLeadershipDecided slot lead} ->
+    forIteration slot lo accum
       (\sl@SlotStats{..} ->
           sl { slCountLeads = slCountLeads + if lead then 1 else 0
-             , slLeading    = SJust loAt
+             , slLeading    = slLeading <|> SJust loAt
              })
-  LogObject{loAt, loHost, loBody=LOTickedLedgerState slot} ->
-    forNonFutureSlot accum slot "LedgerTicked" loHost
-      (\sl@SlotStats{} ->
-          sl { slTicked     = SJust loAt
+  LogObject{loAt, loBody=LOTickedLedgerState slot} ->
+    forIteration slot lo accum
+      (\sl@SlotStats{..} ->
+          sl { slTicked     = slTicked <|> SJust loAt
              })
-  LogObject{loAt, loHost, loBody=LOMempoolSnapshot slot} ->
-    forNonFutureSlot accum slot "MempoolSnapshotted" loHost
-      (\sl@SlotStats{} ->
-          sl { slMemSnap    = SJust loAt
+  LogObject{loAt, loBody=LOMempoolSnapshot slot} ->
+    forIteration slot lo accum
+      (\sl@SlotStats{..} ->
+          sl { slMemSnap    = slMemSnap <|> SJust loAt
              })
-  LogObject{loAt, loHost, loBody=LOBlockForged{loSlotNo}} ->
-    forNonFutureSlot accum loSlotNo "MempoolSnapshotted" loHost
+  LogObject{loAt, loBody=LOStartForge slot _} ->
+    forIteration slot lo accum
+      (\sl@SlotStats{..} ->
+          sl { slStartForge = slStartForge <|> SJust loAt
+             })
+  LogObject{loAt, loBody=LOBlockForged{loSlotNo}} ->
+    forIteration loSlotNo lo accum
       (\sl@SlotStats{..} ->
           sl { slCountForges = slCountForges + 1
-             , slForged      = SJust loAt
+             , slForged      = slForged <|> SJust loAt
              })
    where
   -- Aux/one-shot things.
@@ -348,6 +367,9 @@ data TimelineAccum
   , aSlotStats     :: [SlotStats UTCTime]
   , aRunScalars    :: RunScalars
   , aTxsCollectedAt:: Map.Map TId UTCTime
+  , aIterationRow  :: Map.Map SlotNo SlotNo
+    -- ^ For each recently checked slot, the slot its leadership check happened in: the row of
+    --   that forge-loop iteration.
   , aHost          :: Host
   , aLogObjects    :: [LogObject]
   }
@@ -399,6 +421,7 @@ patchSlotGap genesis curSlot a@TimelineAccum{aSlotStats=last:_, ..} =
           , slLeading     = SNothing
           , slTicked      = SNothing
           , slMemSnap     = SNothing
+          , slStartForge  = SNothing
           , slForged      = SNothing
           , slSpanTxsMem  = SNothing
           , slTxsCollected= 0
@@ -443,6 +466,7 @@ addTimelineSlot genesis slot _time a@TimelineAccum{..} =
         , slLeading     = SNothing
         , slTicked      = SNothing
         , slMemSnap     = SNothing
+        , slStartForge  = SNothing
         , slForged      = SNothing
         , slSpanTxsMem  = SNothing
         , slTxsCollected= 0
@@ -509,7 +533,10 @@ deltifySlotStats gsis s@SlotStats{..} =
                   (diffUTCTime <$> slLeading   <*> slStarted)
   , slTicked    =  diffUTCTime <$> slTicked    <*> slLeading
   , slMemSnap   =  diffUTCTime <$> slMemSnap   <*> slTicked
-  , slForged    = (diffUTCTime <$> slForged    <*> slMemSnap)
+  , slStartForge = slStartForge <&> (`sinceSlot` slotStart gsis slSlot)
+    -- From the later of the start of forging and the mempool snapshot: a snapshot taken ahead of
+    -- the slot is followed by the wait for it.
+  , slForged    = (diffUTCTime <$> slForged    <*> ((max <$> slStartForge <*> slMemSnap) <|> slStartForge <|> slMemSnap))
                   <|>
                   (diffUTCTime <$> slForged    <*> slLeading)
   }

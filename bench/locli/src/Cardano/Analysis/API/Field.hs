@@ -180,6 +180,25 @@ data ISelect p a
   | ITime    (a -> UTCTime)
   | IText    (a -> Text)
 
+-- | A share: the average of per-item 0/1 values, displayed in percent.
+isShare :: Field s p a -> Bool
+isShare Field{fUnit, fRange} = fUnit == Pct && fRange == R01
+
+-- | The factor from a field's stored values to its displayed unit: durations are stored in
+--   seconds, shares as fractions.
+displayScale :: Field DSelect p a -> Double
+displayScale f@Field{fSelect, fUnit}
+  | DDeltaT _ <- fSelect, fUnit == Ms = 1000
+  | isShare f                         = 100
+  | otherwise                         = 1
+
+-- | The unit of a field's stored values (e.g. in the CDF files charts are plotted from).
+storedUnit :: Field DSelect p a -> Unit
+storedUnit f@Field{fUnit}
+  | DDeltaT _ <- fSelect f, fUnit == Ms = Sec
+  | isShare f                           = Rto
+  | otherwise                           = fUnit
+
 dFields :: [FieldName] -> Field DSelect p a -> Bool
 dFields fs Field{fId} = FieldName fId `elem` fs
 

@@ -1,7 +1,9 @@
 -- "v_block_adoptions_timing": the PIPELINE behind every adoption
--- v_block_adoptions_by_peer reports — one row per (block, peer), the same
--- rows as that view, with each step the peer took to get the block before it
--- could adopt it. The adoption itself, and who adopted what, is that view's
+-- v_block_adoptions_by_peer reports by extending the chain — one row per
+-- (block, peer), that view's rows with peer_path 'extend' (and the single row
+-- of a block no peer adopted), with each step the peer took to get the block
+-- before it could adopt it. An adoption through a fork switch has no row: its
+-- instant times the switch, not the block (v_block_adoptions). The adoption itself, and who adopted what, is that view's
 -- business; this one adds only the steps leading up to it, so a query that
 -- wants "who and when" never pays for the pipeline.
 -- Built on v_block_adoptions_by_peer: the (block, forger, peer) rows and
@@ -207,6 +209,7 @@ LEFT JOIN stored    fst ON fst.process = a.forger_process AND fst.hash = a.hash
 LEFT JOIN noticed   no  ON no.process  = a.peer_process   AND no.hash  = a.hash
 LEFT JOIN requested rq  ON rq.process  = a.peer_process   AND rq.hash  = a.hash
 LEFT JOIN fetched   fe  ON fe.process  = a.peer_process   AND fe.hash  = a.hash
-LEFT JOIN stored    st  ON st.process  = a.peer_process   AND st.hash  = a.hash;
+LEFT JOIN stored    st  ON st.process  = a.peer_process   AND st.hash  = a.hash
+WHERE a.peer_path = 'extend' OR a.peer_process IS NULL;
 
-COMMENT ON VIEW v_block_adoptions_timing IS 'tier 3: the pipeline behind every peer adoption (noticed, requested, fetched, stored, adopted, with connections), one row per (block, peer) of v_block_adoptions_by_peer (previously: block_adoptions_timing)';
+COMMENT ON VIEW v_block_adoptions_timing IS 'tier 3: the pipeline behind every peer adoption (noticed, requested, fetched, stored, adopted, with connections), one row per (block, peer) of v_block_adoptions_by_peer whose adoption extended the chain (previously: block_adoptions_timing)';

@@ -42,7 +42,7 @@ metricDictionary =
   , dClusterPerf = cdfFields @MachPerf  <&> extractEntry & M.fromList
   }
  where extractEntry :: Field DSelect p a -> (Text, DictEntry)
-       extractEntry Field{..} = (fId,) $
+       extractEntry f@Field{..} = (fId,) $
          DictEntry
          { deField       = fId
          , deShortDesc   = fShortDesc
@@ -55,5 +55,5 @@ metricDictionary =
                              Z0 x -> "0:" <> showText x
                              Z1 x -> "0:" <> showText x
                              R01  -> "0:1"
-         , deUnit        = renderUnit fUnit
+         , deUnit        = renderUnit (storedUnit f)
          }

@@ -13,6 +13,10 @@
 -- forged block gets a row, every node that touched it gets a row, and each
 -- event on the path is COUNTED where it happened and TIMED at its first.
 -- What those numbers mean is the reader's to decide, not this view's.
+-- The one exception is the adoption: it is timed only where the peer
+-- extended its chain with the block. An adoption through a fork switch lands
+-- after a rollback and the new suffix's application, so its instant times
+-- the switch, not the block (v_block_adoptions, v_fork_blocks).
 -- MIN AND COUNT TOGETHER, because the underlying events repeat. The time is
 -- the FIRST of its kind and the count says how many there were, so a reading
 -- can use the first moment without losing that there were others. Both are
@@ -72,9 +76,10 @@
 -- * peer_writes          how many writes it made;
 --   (NULL)
 --
--- * peer_adopted_at      when it put the block on its own chain. NULL when it
---   (NULL)               never did, which is the ordinary case for the losing
---                        side of a height battle.
+-- * peer_adopted_at      when it put the block on its own chain by extending
+--   (NULL)               it. NULL when it never did, which is the ordinary case
+--                        for the losing side of a height battle, or reached the
+--                        block only through a fork switch.
 --
 -- Example (in chronological order):
 ------------------------------------
@@ -142,7 +147,7 @@ WITH
           SELECT hash, process, ts, 1 AS k FROM v_block_announcements WHERE rising_edge
     UNION ALL SELECT hash, process, ts, 2 FROM v_block_deliveries
     UNION ALL SELECT hash, process, ts, 3 FROM v_block_writes WHERE rising_edge
-    UNION ALL SELECT hash, process, ts, 4 FROM v_block_adoptions),
+    UNION ALL SELECT hash, process, ts, 4 FROM v_block_adoptions WHERE path = 'extend'),
   agg AS (
     SELECT hash, process
          , min(ts) FILTER (WHERE k = 1) AS ann_at, count(*) FILTER (WHERE k = 1) AS ann_n
@@ -173,4 +178,4 @@ SELECT f.*, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 FROM forged f
 WHERE NOT EXISTS (SELECT 1 FROM agg p WHERE p.hash = f.hash AND p.process <> f.process);
 
-COMMENT ON VIEW v_block_timing IS 'tier 2: a block''s whole life per peer (announced, delivered, written, adopted: first time and count), one row per (block, peer); every forged block has a row (previously: block_ranking_timing)';
+COMMENT ON VIEW v_block_timing IS 'tier 2: a block''s whole life per peer (announced, delivered, written, adopted by extending the chain: first time and count), one row per (block, peer); every forged block has a row (previously: block_ranking_timing)';

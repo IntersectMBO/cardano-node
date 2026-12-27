@@ -1,3 +1,4 @@
+{% if chart.present %}
 
 {% for run in runs %}
 #let input_{{ run.index }} = read("../../{{ run.value.meta.tag }}/analysis/cdf/{{ chart.deField }}.cdf")
@@ -33,3 +34,6 @@
   caption: "{{ chart.deShortDesc }}",
   gap: 0.45em,
 )
+{% else %}
+#align(center)[#text(fill: red)[Chart data `{{ chart.deField }}.cdf` was not found when this report was generated.]]
+{% endif %}

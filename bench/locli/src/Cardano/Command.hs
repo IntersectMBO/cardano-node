@@ -55,6 +55,7 @@ data ChainCommand
   |             PrepareDB   String [TextInputFile] SqliteOutputFile
   |    PrepareDBFromLines   String (JsonInputFile HostSummary) SqliteOutputFile
   | ListInterpretedNamespaces
+  | ListLegacyNamespaces
   |               UnlogDB   (JsonInputFile (RunLogs ()))
   |          DumpTraceFreqs
 
@@ -134,6 +135,8 @@ parseChainCommand =
        <*> optSqliteOutputFile        "db"              "DB output file")
    , op "list-interpreted-namespaces" "Print the namespaces locli interprets, one per line"
      (ListInterpretedNamespaces & pure)
+   , op "list-legacy-namespaces" "Print the interpreted namespaces of node builds before 11.3, one per line"
+     (ListLegacyNamespaces & pure)
    , op "dump-logobjects" "Dump lifted log object streams, alongside input files"
      (DumpLogObjects & pure)
    , op "dump-tracefreqs" "Dump host trace frequencies to JSON"
@@ -469,6 +472,11 @@ runChainCommand s
     liftIO $ mapM_ (putStrLn . ShortText.toText) logObjectStreamInterpreterKeys
     pure s
 
+runChainCommand s
+  ListLegacyNamespaces = do
+    liftIO $ mapM_ (putStrLn . ShortText.toText) legacyInterpretedNamespaces
+    pure s
+
 runChainCommand s@State{sRun=Just run, sRunLogs=Just (rlLogs -> objs)}
   BuildMachViews = do
   progress "machviews" (Q $ printf "building %d machviews" $ length objs)
@@ -542,15 +550,23 @@ runChainCommand s@State{sRun=Just _run, sChain=Just Chain{..}}
 runChainCommand _ c@TimelineChain{} = missingCommandData c
   ["run metadata & genesis", "chain"]
 
-runChainCommand s@State{sRun=Just run, sRunLogs=Just (rlLogs -> objs)}
+runChainCommand s@State{sRun=Just run, sRunLogs=Just runLogs}
   c@(CollectSlots ignores) = do
-  let nonIgnored = flip filter objs $ (`notElem` ignores) . fst
+  let objs = rlLogs runLogs
+      nonIgnored = flip filter objs $ (`notElem` ignores) . fst
+      -- Block numbers from adoptions for the nodes whose logs carry no BlockContext; unknown
+      -- trace frequencies keep BlockContext.
+      adoptionSources =
+        [ fst (hlLogs hl) | hl <- Map.elems (rlHostLogs runLogs)
+                          , let tf = hlRawTraceFreqs hl
+                          , not (Map.null tf)
+                          , Map.findWithDefault 0 "Forge.Loop.BlockContext" tf == 0 ]
   forM_ ignores $
     progress "perf-ignored-log" . R . logObjectSourceFile
   progress "slots" (Q $ printf "building %d slot timelines" $ length objs)
   performGC
   (scalars, slotsRaw) <-
-    fmap (mapAndUnzip redistribute) <$> collectSlotStats run nonIgnored
+    fmap (mapAndUnzip redistribute) <$> collectSlotStats run (`elem` adoptionSources) nonIgnored
     & newExceptT
     & firstExceptT (CommandError c)
   pure s { sScalars  = Just scalars
@@ -824,7 +840,7 @@ runChainCommand s c@(Compare outf@(TextOutputFile outfp) runs) = do
     [ takeDirectory sumf | (unJsonInputFile -> sumf, _, _) <- runs ]
   typstReport <- case xs of
     baseline:deltas@(_:_) -> liftIO $ do
-      Cardano.Report.generateTypst (takeFileName outfp) mScalingCSV baseline deltas
+      Cardano.Report.generateTypst outfp mScalingCSV baseline deltas
     _ -> throwE $ CommandError c $ mconcat
          [ "At least two runs required for comparison." ]
   dumpText "report" [typstReport] outf

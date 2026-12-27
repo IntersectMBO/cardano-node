@@ -52,6 +52,11 @@ CREATE OR REPLACE MACRO sev_level(s) AS CAST(s AS severity);
 -- Fields that are stable in practice. Strict casts: a type change is an error,
 -- never a NULL.
 CREATE OR REPLACE MACRO slot_no(d)       AS CAST(d->>'$.slot'               AS UBIGINT);
+-- The slot a Forge.Loop.StartLeadershipCheck happens in. A node that checks
+-- slots ahead (prepared forging) states it as currentSlot, next to the checked
+-- slot; a node that checks each slot in that slot states only slot.
+CREATE OR REPLACE MACRO check_current_slot_no(d) AS
+  CAST(coalesce(d->>'$.currentSlot', d->>'$.slot') AS UBIGINT);
 CREATE OR REPLACE MACRO mempool_txs(d)   AS CAST(d->>'$.mempoolSize.numTxs' AS UBIGINT);
 CREATE OR REPLACE MACRO mempool_bytes(d) AS CAST(d->>'$.mempoolSize.bytes'  AS UBIGINT);
 -- Resources record fields:

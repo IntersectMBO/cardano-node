@@ -12,6 +12,14 @@
 --                           other blocks forged for the same slot
 --   cdfHeightBattle         the same blocks: other blocks at the same height,
 --                           forged for another slot
+--   cdfBlockPrepared        accepted main-chain blocks, 0 or 1 each (the average
+--                           is the share): forged from the prepared block
+--                           (StartForgePrepared)
+--   cdfBlockUnprepared      forged unprepared, with no preparation ahead
+--   cdfBlockStale           forged unprepared although a preparation was started
+--                           ahead (StartPreparing): it was discarded
+--   cdfBlockTxsPartial      the transactions that went into the block (PreparedTxs
+--                           in the slot, else ahead) were a partial selection
 --   cdfBlocksPerHost        per node: blocks it forged
 --   cdfBlocksFilteredRatio  per node: its accepted / its main-chain blocks
 --                           (nodes without main-chain blocks left out)
@@ -42,7 +50,11 @@ FROM (
     SELECT unnest([
         {'metric': 'cdfBlockSize', 'cdf': locli_cdf(list(size) FILTER (WHERE accepted))},
         {'metric': 'cdfSlotBattle', 'cdf': locli_cdf(list(slot_battle::DOUBLE) FILTER (WHERE slot_accepted))},
-        {'metric': 'cdfHeightBattle', 'cdf': locli_cdf(list(height_battle::DOUBLE) FILTER (WHERE slot_accepted))}
+        {'metric': 'cdfHeightBattle', 'cdf': locli_cdf(list(height_battle::DOUBLE) FILTER (WHERE slot_accepted))},
+        {'metric': 'cdfBlockPrepared', 'cdf': locli_cdf(list((path IS NOT DISTINCT FROM 'prepared')::INT::DOUBLE) FILTER (WHERE accepted))},
+        {'metric': 'cdfBlockUnprepared', 'cdf': locli_cdf(list((path IS NOT DISTINCT FROM 'unprepared' AND NOT prep_ahead)::INT::DOUBLE) FILTER (WHERE accepted))},
+        {'metric': 'cdfBlockStale', 'cdf': locli_cdf(list((path IS NOT DISTINCT FROM 'unprepared' AND prep_ahead)::INT::DOUBLE) FILTER (WHERE accepted))},
+        {'metric': 'cdfBlockTxsPartial', 'cdf': locli_cdf(list(coalesce(txs_partial, false)::INT::DOUBLE) FILTER (WHERE accepted))}
       ]) AS r
     FROM ch
   UNION ALL

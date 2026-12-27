@@ -63,10 +63,6 @@ _NB:_ LO stands for log object, i.e. a trace message emitted by a node.
 = Analysis
 
 {% for section in analyses %}
-{% if section.value.title == "Ledger Snapshots" %}
-// Derived / complementary metrics go on a page of their own.
-#pagebreak()
-{% endif %}
 == {{ section.value.title }}
 
 {% include "table_generic.ede" with table = section.value %}
@@ -84,6 +80,10 @@ _NB:_ LO stands for log object, i.e. a trace message emitted by a node.
 = Observations
 
 == Resources
+
++ ...
+
+== Anomaly control
 
 + ...
 

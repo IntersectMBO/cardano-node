@@ -250,6 +250,14 @@ profilesCloud =
                , Types.explorer = Nothing
                })
              . P.workloadAppend C.cgroupMemoryWorkload
+
+      -- The "vNNstub" profiles: Shelley genesis protocolParams set to only the
+      -- given major protocol version.
+      stubPV majorVer = P.shelley (KeyMap.insert "protocolParams"
+                            (Aeson.Object $ KeyMap.singleton "protocolVersion"
+                              (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number majorVer))
+                            )
+                          )
   in [
   -- Value (pre-Voltaire profiles)
     value     & P.name "value-nomadperf"                                   . P.dreps      0
@@ -259,17 +267,11 @@ profilesCloud =
   -- Value (post-Voltaire profiles)
   , valueVolt & P.name "value-volt-nomadperf"                              . P.dreps  10000
   , valueVolt & P.name "value-v11stub-nomadperf"                           . P.dreps  10000
-              . P.shelley (KeyMap.insert "protocolParams"
-                            (Aeson.Object $ KeyMap.singleton "protocolVersion"
-                              (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number 11))
-                            )
-                          )
+              . stubPV 11
+  , valueVolt & P.name "value-nopf-v11stub-nomadperf"                      . P.dreps  10000
+              . stubPV 11 . P.preparedForgingOff
   , valueVolt & P.name "value-v12stub-nomadperf"                           . P.dreps  10000
-              . P.shelley (KeyMap.insert "protocolParams"
-                            (Aeson.Object $ KeyMap.singleton "protocolVersion"
-                              (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number 12))
-                            )
-                          )
+              . stubPV 12
   , valueVolt & P.name "value-volt-lsmt-nomadperf"                         . P.dreps  10000 . ephemeral . P.lsmt
   , valueVolt & P.name "value-volt-cgmem-nomadperf"                        . P.dreps  10000                      . cgmem
   -- Value (Dijkstra profiles, v12 preview)
@@ -287,17 +289,11 @@ profilesCloud =
   -- Plutus (post-Voltaire profiles)
   , loopVolt    & P.name "plutus-volt-nomadperf"                           . P.dreps  10000
   , loopVolt    & P.name "plutus-v11stub-nomadperf"                        . P.dreps  10000
-                . P.shelley (KeyMap.insert "protocolParams"
-                              (Aeson.Object $ KeyMap.singleton "protocolVersion"
-                                (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number 11))
-                              )
-                            )
+                . stubPV 11
+  , loopVolt    & P.name "plutus-nopf-v11stub-nomadperf"                   . P.dreps  10000
+                . stubPV 11 . P.preparedForgingOff
   , loopVolt    & P.name "plutus-v12stub-nomadperf"                        . P.dreps  10000
-                . P.shelley (KeyMap.insert "protocolParams"
-                              (Aeson.Object $ KeyMap.singleton "protocolVersion"
-                                (Aeson.Object $ KeyMap.singleton "major" (Aeson.Number 12))
-                              )
-                            )
+                . stubPV 12
   , loopV3Volt  & P.name "plutusv3-volt-nomadperf"                         . P.dreps  10000
   , loopV3Volt  & P.name "plutusv3-voltv11-nomadperf"                      . P.dreps  10000 . P.v11Preview
   , loopV3Script15k Types.ScriptInWitness   & P.name "plutusv3-volt-script15k-nomadperf"    . P.dreps 10000
