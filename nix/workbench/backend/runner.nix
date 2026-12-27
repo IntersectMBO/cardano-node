@@ -306,6 +306,10 @@ in
   # Don't expose the backend. Just what the shell could need. 
   inherit (backend) useCabalRun profiling extraShellPkgs;
 
+  # Bean node override: surfaced so `nix/workbench/shell.nix` can
+  # display the active node implementation on shell entry.
+  nodeImpl = data.nodeImpl or "cardano";
+
   inherit workbench-envars;
   inherit workbench-interactive-start;
   inherit workbench-interactive-stop;

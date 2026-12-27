@@ -347,6 +347,12 @@ data Node = Node
   -- TODO: "tracing_backend" is null or has a backend name!
   , trace_forwarding :: Bool -- TODO: Rename in workbench/bash from "tracer"
   , tracing_backend :: String
+  -- Whether the node(s) keep their trace metrics in an in-memory store, the
+  -- trace backend `EKGBackend`, which trace forwarding sends to the tracer.
+  , ekg_backend :: Bool
+  -- Trace options by namespace, e.g. {"Forge.StateInfo": {"severity": "Warning"}},
+  -- laid over the workbench's own in "tracing.nix".
+  , trace_options :: Aeson.Object
 
   -- TODO: Create an RTS property.
   , rts_flags_override :: [String]
@@ -356,8 +362,9 @@ data Node = Node
   , shutdown_on_slot_synced :: Maybe Integer
   , shutdown_on_block_synced :: Maybe Integer
 
-  , snapshot_interval_override :: Maybe Integer
-  , slot_offset_override :: Maybe Integer
+  -- Whether the node(s) write ledger snapshots on the workbench's schedule.
+  -- When off, the workbench moves the schedule out of reach instead.
+  , ledger_snapshots :: Bool
   }
   deriving (Eq, Show, Generic)
 
@@ -370,12 +377,13 @@ instance Aeson.ToJSON Node where
       -- TODO: Rename in workbench/bash to "trace_forwarding".
       , "tracer"                     Aeson..= trace_forwarding n
       , "tracing_backend"            Aeson..= tracing_backend n
+      , "ekg_backend"                Aeson..= ekg_backend n
+      , "trace_options"              Aeson..= trace_options n
       , "rts_flags_override"         Aeson..= rts_flags_override n
       , "heap_limit"                 Aeson..= heap_limit n
       , "shutdown_on_slot_synced"    Aeson..= shutdown_on_slot_synced n
       , "shutdown_on_block_synced"   Aeson..= shutdown_on_block_synced n
-      , "snapshot_interval_override" Aeson..= snapshot_interval_override n
-      , "slot_offset_override"       Aeson..= slot_offset_override n
+      , "ledger_snapshots"           Aeson..= ledger_snapshots n
       ]
 
 instance Aeson.FromJSON Node where
@@ -388,12 +396,13 @@ instance Aeson.FromJSON Node where
         -- TODO: Rename in workbench/bash to "trace_forwarding".
         <*> o Aeson..:  "tracer"
         <*> o Aeson..:  "tracing_backend"
+        <*> o Aeson..:? "ekg_backend" Aeson..!= True
+        <*> o Aeson..:? "trace_options" Aeson..!= mempty
         <*> o Aeson..:  "rts_flags_override"
         <*> o Aeson..:  "heap_limit"
         <*> o Aeson..:  "shutdown_on_slot_synced"
         <*> o Aeson..:  "shutdown_on_block_synced"
-        <*> o Aeson..:? "snapshot_interval_override"
-        <*> o Aeson..:? "slot_offset_override"
+        <*> o Aeson..:? "ledger_snapshots" Aeson..!= True
 
 --------------------------------------------------------------------------------
 

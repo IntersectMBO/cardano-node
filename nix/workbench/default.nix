@@ -184,6 +184,10 @@ in {
     { profile
     , backend
     , eraName
+    # Bean node override: implementation selector plus JVM flags and package.
+    , nodeImpl        ? "cardano"
+    , beanJavaOpts    ? []
+    , beanNodePackage ? null
     }:
     import ./data.nix
       { inherit pkgs workbench haskellProject;
@@ -221,6 +225,7 @@ in {
         # dependency, `baseNodeConfig`'s logging defaults, and goes the moment
         # ./service/tracing.nix owns the whole logging config.
         inherit profile backend eraName;
+        inherit nodeImpl beanJavaOpts beanNodePackage;
       }
   ;
 

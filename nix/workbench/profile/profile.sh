@@ -87,6 +87,19 @@ case "$op" in
               , "    - full blocks:        \(.derived.generator_blocks_lower_bound  | tostring)"
               , ""
               ]
+              + if .node.ledger_snapshots == false then
+                     [ "  - ledger snapshots:   off" ]
+                else []
+                end
+              + if .node.ekg_backend == false then
+                     [ "  - EKG backend:        off" ]
+                else []
+                end
+              + if (.node.trace_options // {}) == {} then []
+                else [
+                     "  - trace options:      \(.node.trace_options | length) namespaces"
+                     ]
+                end
               + if .node.shutdown_on_slot_synced == null then []
                 else [
                      "  - terminate at slot:  \(.node.shutdown_on_slot_synced)"

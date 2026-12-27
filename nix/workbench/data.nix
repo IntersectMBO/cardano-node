@@ -32,6 +32,12 @@
 , profile
 , backend
 , eraName
+## Bean node override: `nodeImpl` selects the node binary for producers,
+## `beanNodePackage` is the bean node derivation (null unless bean mode),
+## `beanJavaOpts` extra JVM flags.
+, nodeImpl        ? "cardano"
+, beanJavaOpts    ? []
+, beanNodePackage ? null
 }:
 
 let
@@ -57,6 +63,7 @@ let
             workbenchDependencies = dependencies;
             inherit workbench;
             inherit backend eraName nodeSpecs; profile = profileValue;
+            inherit nodeImpl beanJavaOpts beanNodePackage;
             inherit (backend) profiling;
             inherit profileJsonPath topologyJsonPath;
             ## This ports the (very minimal) config of the deprecated iohk-nix
@@ -109,6 +116,7 @@ let
           { inherit pkgs;
             workbenchDependencies = dependencies;
             profile = profileValue;
+            inherit nodeImpl;
           }
       ;
     in {
@@ -216,4 +224,7 @@ in
 ## from as well.
 { inherit profile backend profileBundle;
   inherit profileDataDir backendDataDir;
+  ## Bean node override: surfaced so the shell can display the active node
+  ## implementation on entry.
+  inherit nodeImpl;
 }

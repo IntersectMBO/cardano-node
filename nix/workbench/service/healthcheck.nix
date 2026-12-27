@@ -4,6 +4,8 @@
   # path is ever spelled out here, so the list stays the single place to look.
 , workbenchDependencies
 , profile
+# Bean node override: implementation selector.
+, nodeImpl ? "cardano"
 }:
 
 with pkgs.lib;
@@ -30,6 +32,17 @@ let
   cardano-node    = runtimeDeps.cardano.cardano-node.exe;
   cardano-cli     = runtimeDeps.cardano.cardano-cli.exe;
   #########################################
+  # Bean node override: with NODE=bean the producers are bean nodes,
+  # which have no GHC RTS, so the per-node `+RTS --info` dump below is
+  # skipped in bean mode. cardano-cli stays on the reference build in both
+  # modes; the sync gate reads every node over its local socket with
+  # `cardano-cli query tip`, which bean serves. `node` here is the bash loop
+  # variable, hence the `''${node}` escaping.
+  isBean = nodeImpl == "bean";
+  rtsInfoDump =
+    if isBean
+    then ''${coreutils}/bin/echo "bean mode: skipping +RTS --info"''
+    else ''${cardano-node} +RTS --info > "../''${node}/healthcheck/rts.info"'';
 in {
 
   inherit runtimeDeps;
@@ -140,8 +153,8 @@ in {
         # Cardano cluster connectivity (cardano-ping)
         connectivity_topology_producers "''${node}"
 
-        # Store the `+RTS --info`
-        ${cardano-node} +RTS --info > "../''${node}/healthcheck/rts.info"
+        # Store the `+RTS --info` (cardano-only: bean nodes are JVM, no GHC RTS)
+        ${rtsInfoDump}
 
       done
 
