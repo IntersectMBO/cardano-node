@@ -10,12 +10,15 @@ module Cardano.Tracer.Test.Alarms.EscalationTests
   ) where
 
 import           Cardano.Logging (SeverityS (..), Trace, contramapM')
+import           Cardano.Tracer.Configuration (AlarmsConsumerConfig (..))
+import           Cardano.Tracer.Handlers.Alarms.Consumers (AlarmConsumer (..), consumerFromConfig)
 import           Cardano.Tracer.Handlers.Alarms.Escalation
 import           Cardano.Tracer.Handlers.Alarms.Types
 import           Cardano.Tracer.MetaTrace (TracerTrace (..))
 
 import           Control.Concurrent (threadDelay)
 import           Control.Exception (bracket, throwIO)
+import qualified Data.Aeson as Aeson
 import           Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import           Data.List (sort)
 import qualified Data.Map.Strict as Map
@@ -47,6 +50,11 @@ tests = testGroup "Test.Alarms.Escalation"
       , testProperty "a path only gets matching alarms"     (once propFilter)
       , testProperty "shutdown cancels with a trace"        (once propCancelled)
       , testProperty "finished escalations are dropped"     (once propKeepFinished)
+      ]
+  , testGroup "stdout path"
+      [ testProperty "failPermanent: failed after one attempt"           (once propStdoutPermanent)
+      , testProperty "failTransient: retried, exhausted after maxAttempts" (once propStdoutTransient)
+      , testProperty "config: minimal entry and round trip"             (once propStdoutConfig)
       ]
   ]
 
@@ -288,6 +296,70 @@ propKeepFinished = ioProperty do
     _ <- awaitFinal mgr
     left <- awaitStates mgr null
     pure (left === [])
+
+--------------------------------------------------------------------------------
+-- The stdout path, built from its configuration. Only failing attempts here:
+-- a delivered one prints, and the smoke test checks that.
+--------------------------------------------------------------------------------
+
+propStdoutPermanent :: Property
+propStdoutPermanent = ioProperty do
+  path <- stdoutPath Nothing (Just True)
+  withManager 3600 [path] \mgr traces -> do
+    escalate mgr (event "1")
+    final <- awaitFinal mgr
+    threadDelay 100_000
+    seen  <- traces
+    pure $ conjoin
+      [ counterexample (show final) case map thd3 final of
+          [PermanentlyFailed 1 _ why] -> "failPermanent" `Text.isInfixOf` why
+          _                           -> False
+      , kinds seen === ["escalating", "failed"]
+      ]
+
+-- | Five failures asked for, three attempts allowed ('fast').
+propStdoutTransient :: Property
+propStdoutTransient = ioProperty do
+  path <- stdoutPath (Just 5) Nothing
+  withManager 3600 [path] \mgr traces -> do
+    escalate mgr (event "1")
+    final <- awaitFinal mgr
+    seen  <- traces
+    pure $ conjoin
+      [ counterexample (show final) case map thd3 final of
+          [PermanentlyFailed 3 _ why] -> "failTransient" `Text.isInfixOf` why
+          _                           -> False
+      , kinds seen === ["escalating", "retrying 1", "retrying 2", "failed"]
+      ]
+
+propStdoutConfig :: Property
+propStdoutConfig = conjoin
+  [ Aeson.decode "{\"type\":\"stdout\",\"name\":\"trial\"}" === Just (stdoutConfig Nothing Nothing)
+  , Aeson.decode (Aeson.encode full) === Just full
+  , counterexample "the keys" $
+      Aeson.decode "{\"type\":\"stdout\",\"name\":\"trial\",\"failTransient\":2,\"failPermanent\":true}"
+        === Just (stdoutConfig (Just 2) (Just True))
+  ]
+ where
+  full = stdoutConfig (Just 2) (Just False)
+
+stdoutConfig :: Maybe Int -> Maybe Bool -> AlarmsConsumerConfig
+stdoutConfig failTransient failPermanent = AlarmsConsumerStdout
+  { acsName          = "trial"
+  , acsEnabled       = Nothing
+  , acsFilter        = Nothing
+  , acsQueueCapacity = Nothing
+  , acsRetry         = Nothing
+  , acsFailTransient = failTransient
+  , acsFailPermanent = failPermanent
+  }
+
+-- | A stdout path from its configuration, with the waits of 'fast'.
+stdoutPath :: Maybe Int -> Maybe Bool -> IO DeliveryPath
+stdoutPath failTransient failPermanent =
+  consumerFromConfig (stdoutConfig failTransient failPermanent) >>= \case
+    ConsumerPath p -> pure p { dpRetry = fast }
+    ConsumerLog{}  -> fail "stdoutPath: not a delivery path"
 
 --------------------------------------------------------------------------------
 -- Helpers

@@ -684,6 +684,7 @@ The required field `alConsumers` lists the consumers; the list may be empty. Eve
 | `webhook` | `url` (required), `bearerTokenFile`, `queueCapacity` (default 1000), `retry` | POSTs the alarm's JSON to `url`, with `Authorization: Bearer` and the token from `bearerTokenFile` if given |
 | `pagerduty` | `routingKeyFile` (required), `url` (default `https://events.pagerduty.com/v2/enqueue`), `queueCapacity` (default 1000), `retry` | sends a PagerDuty Events API v2 `trigger`, as described in [alarm-pagerduty-sync.md](alarm-pagerduty-sync.md) |
 | `file` | `path` (required), `queueCapacity` (default 1000), `retry` | appends the alarm's JSON to `path`, one line per alarm; the file is opened for each alarm, so it can be rotated |
+| `stdout` | `queueCapacity` (default 1000), `retry`, `failTransient`, `failPermanent` | for tests and trials: prints the alarm's JSON on standard output, one line per alarm. With `failPermanent: true` every attempt fails and is not retried; with `failTransient: n` the consumer's first `n` attempts, counted over all alarms, fail and may be retried |
 
 Every type but `log` is a delivery path. An alarm is escalated to each path whose filter it matches, and each path handles it on its own:
 
@@ -700,6 +701,7 @@ A path makes one attempt at a time, and an alarm that waits for a retry does not
 | `webhook` | 8 | 1 | 60 |
 | `pagerduty` | 12 | 1 | 300 |
 | `file` | 3 | 1 | 10 |
+| `stdout` | 3 | 1 | 10 |
 
 Every change of an alarm's state on a path is traced: `Tracer.AlarmEscalating` when the path takes it, `Tracer.AlarmRetrying` after each failed attempt that is retried, then one of `Tracer.AlarmDelivered`, `Tracer.AlarmPermanentlyFailed` and `Tracer.AlarmCancelled`. A finished state is kept for `alEscalation.keepFinishedSecs` seconds (default 3600), and a path keeps at most `queueCapacity` of them.
 
@@ -787,7 +789,8 @@ The request must be at least as narrow as the reader's `rcFilter`: it has to rep
 - a token, `bearerTokenFile` or `routingKeyFile` that is missing or empty;
 - a webhook with a `bearerToken` field;
 - an `alcTimeseriesQueryTimeoutSecs` outside 1 to 86400;
-- a consumer's `retry` with `maxAttempts` outside 1 to 100, an `initialBackoffSecs` of 0, or a `maxBackoffSecs` below `initialBackoffSecs`.
+- a consumer's `retry` with `maxAttempts` outside 1 to 100, an `initialBackoffSecs` of 0, or a `maxBackoffSecs` below `initialBackoffSecs`;
+- a negative `failTransient`.
 
 ### Traces
 

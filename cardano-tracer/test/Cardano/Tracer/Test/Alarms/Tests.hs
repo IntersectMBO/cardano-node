@@ -124,6 +124,8 @@ tests = testGroup "Test.Alarms"
       [ testProperty "every alarm config object rejects an unknown key" propUnknownKeysRejected
       , testProperty "an unknown key in alEndpoint is rejected"         propUnknownEndpointKeyRejected
       , testProperty "configuration/alarms-example.json is valid"      propExampleConfigValid
+      , testProperty "wellFormed bounds a consumer's retry policy"       propRetryBounds
+      , testProperty "wellFormed rejects a negative failTransient"       propNegativeFailTransient
       ]
   , testGroup "limits"
       [ testProperty "alLimits without the query timeout still decodes"  propLimitsWithoutTimeout
@@ -983,6 +985,10 @@ propUnknownKeysRejected = once $ conjoin
   , strictRoundTrip "log consumer"        sampleLogConsumer
   , strictRoundTrip "webhook consumer"    sampleWebhookConsumer
   , strictRoundTrip "pagerduty consumer"  samplePagerDutyConsumer
+  , strictRoundTrip "file consumer"       sampleFileConsumer
+  , strictRoundTrip "stdout consumer"     sampleStdoutConsumer
+  , strictRoundTrip "retry"               (AlarmsRetryConfig (Just 5) (Just 2) (Just 30))
+  , strictRoundTrip "escalation"          (AlarmsEscalationConfig (Just 600))
   , strictRoundTrip "trace rule"          sampleTraceRule
   , strictRoundTrip "timeseries rule"     sampleTimeseriesRule
   , strictRoundTrip "alarms"              sampleAlarmsConfig
@@ -1000,6 +1006,31 @@ propUnknownEndpointKeyRejected = once $
   in case parseEither (Aeson.parseJSON @AlarmsConfig) json of
        Left err -> counterexample err (property ("epFroceSSL" `List.isInfixOf` err))
        Right _  -> counterexample "an unknown endpoint key was accepted" False
+
+-- | A retry policy must allow at least one attempt and wait at least 1 s.
+propRetryBounds :: Property
+propRetryBounds = once $ conjoin
+  [ counterexample (show r) $
+      expectRejectedContaining "retry needs" (withRetry r)
+  | r <- [ AlarmsRetryConfig (Just 0) Nothing Nothing
+         , AlarmsRetryConfig (Just 101) Nothing Nothing
+         , AlarmsRetryConfig Nothing (Just 0) Nothing
+         , AlarmsRetryConfig Nothing (Just 10) (Just 5)
+         ]
+  ] .&&. wellFormed (withRetry (AlarmsRetryConfig (Just 100) (Just 5) (Just 5))) === Right ()
+ where
+  withRetry r = tracerConfigWithAlarms testAlarmsConfig
+    { alAuthentication = AlarmsAuthConfig [openProducerConfig "p"] []
+    , alConsumers = [ AlarmsConsumerStdout "out" Nothing Nothing Nothing (Just r) Nothing Nothing ]
+    }
+
+propNegativeFailTransient :: Property
+propNegativeFailTransient = once $
+  expectRejectedContaining "failTransient must not be negative" $
+    tracerConfigWithAlarms testAlarmsConfig
+      { alAuthentication = AlarmsAuthConfig [openProducerConfig "p"] []
+      , alConsumers = [ AlarmsConsumerStdout "out" Nothing Nothing Nothing Nothing (Just (-1)) Nothing ]
+      }
 
 -- | The example configuration shipped with the package parses and passes
 --   'wellFormed'.
@@ -1099,6 +1130,27 @@ samplePagerDutyConsumer = AlarmsConsumerPagerDuty
   , acpRetry          = Just (AlarmsRetryConfig Nothing Nothing (Just 300))
   }
 
+sampleFileConsumer :: AlarmsConsumerConfig
+sampleFileConsumer = AlarmsConsumerFile
+  { acfName          = "jsonl"
+  , acfEnabled       = Just True
+  , acfFilter        = Just sampleFilter
+  , acfPath          = "/var/log/cardano-tracer/alarms.jsonl"
+  , acfQueueCapacity = Just 50
+  , acfRetry         = Nothing
+  }
+
+sampleStdoutConsumer :: AlarmsConsumerConfig
+sampleStdoutConsumer = AlarmsConsumerStdout
+  { acsName          = "trial"
+  , acsEnabled       = Just True
+  , acsFilter        = Nothing
+  , acsQueueCapacity = Nothing
+  , acsRetry         = Just (AlarmsRetryConfig (Just 3) (Just 1) (Just 1))
+  , acsFailTransient = Just 2
+  , acsFailPermanent = Just False
+  }
+
 sampleTraceRule :: AlarmsTraceRuleConfig
 sampleTraceRule = AlarmsTraceRuleConfig
   { atrRuleId          = "error-traces"
@@ -1129,7 +1181,8 @@ sampleAlarmsConfig = AlarmsConfig
   , alLimits              = Just (AlarmsLimitsConfig (Just 4096) (Just 10))
   , alEscalation          = Just (AlarmsEscalationConfig (Just 600))
   , alAuthentication      = sampleAuth
-  , alConsumers           = [sampleLogConsumer, sampleWebhookConsumer, samplePagerDutyConsumer]
+  , alConsumers           = [ sampleLogConsumer, sampleWebhookConsumer, samplePagerDutyConsumer
+                            , sampleFileConsumer, sampleStdoutConsumer ]
   , alTraceRules          = Just [sampleTraceRule]
   , alTimeseriesRules     = Just [sampleTimeseriesRule]
   , alTimeseriesStatePath = Just "/var/lib/cardano-tracer/alarm-state.json"

@@ -1,10 +1,14 @@
 -- | Level-2 smoke test for the alarm HTTP surface. Spawns @cardano-tracer@
 -- with a scratch config on a free port, polls the alarm endpoint until it
--- responds, then walks the auth/idempotency matrix. Self-contained: no
--- shell, no curl. On any failure the tracer's log is printed. The binary
--- is taken from @CARDANO_TRACER@, falling back to @cardano-tracer@ on the
--- PATH. Level 1 (property tests in test/Cardano/Tracer/Test/Alarms/) is run
--- separately with @cabal test cardano-tracer@.
+-- responds, then walks the auth/idempotency matrix. The alarm it posts is
+-- escalated to three @stdout@ consumers that reach every outcome: one fails
+-- once and is then delivered (printed), one fails permanently, and one waits
+-- for a retry when the smoke test stops the tracer, so it must be traced as
+-- cancelled. Self-contained: no shell, no curl. On any failure the tracer's
+-- log is printed. The binary is taken from @CARDANO_TRACER@, falling back to
+-- @cardano-tracer@ on the PATH. Level 1 (property tests in
+-- test/Cardano/Tracer/Test/Alarms/) is run separately with @cabal test
+-- cardano-tracer@.
 {-# LANGUAGE OverloadedStrings #-}
 module Main where
 
@@ -52,10 +56,13 @@ main = withSystemTempDirectory "alarms-smoke" $ \work -> do
   writeFile rTok rdr
   writeFile cfg (tracerYaml alarmPort sock logs pTok rTok)
 
-  result <- try . timeout (120 * 1_000_000) $
+  result <- try . timeout (120 * 1_000_000) $ do
     withTracer exe cfg logp $ \ph -> do
       waitReady ph url
       runChecks url (BS8.pack prod) (BS8.pack rdr)
+      awaitLogLine logp delivered 15
+    -- The tracer has stopped (SIGTERM) by now.
+    checkEscalations logp
   case result of
     Right (Just ()) -> putStrLn "OK"
     Right Nothing   -> failWithLog logp "the smoke test did not finish within 120 s"
@@ -78,7 +85,13 @@ tracerYaml alarmPort sock logs pTok rTok = unlines
   , "  alAuthentication:"
   , "    aacProducers: [{pcName: p, pcTokenFile: " ++ show pTok ++ ", pcSource: hermod-recon}]"
   , "    aacReaders:   [{rcName: r, rcTokenFile: " ++ show rTok ++ ", rcAllowHistory: true}]"
-  , "  alConsumers: [{type: log, name: audit-log, enabled: true}]"
+  , "  alConsumers:"
+  , "    - {type: log, name: audit-log, enabled: true}"
+  , "    - {type: stdout, name: smoke-ok, failTransient: 1,"
+  , "       retry: {maxAttempts: 3, initialBackoffSecs: 1, maxBackoffSecs: 1}}"
+  , "    - {type: stdout, name: smoke-fail, failPermanent: true}"
+  , "    - {type: stdout, name: smoke-pending, failTransient: 100,"
+  , "       retry: {maxAttempts: 5, initialBackoffSecs: 60, maxBackoffSecs: 60}}"
   , "  alTraceRules: [{ruleId: error-traces, threshold: error, suppressForSecs: 60}]"
   ]
 
@@ -144,6 +157,49 @@ runChecks url prod rdr = do
   _  <- check mgr 401 (post [ar, ct] body)
   _  <- check mgr 400 (post [ap, ct] "{no")
   return ()
+
+--------------------------------------------------------------------------------
+-- Escalation outcomes, read from the tracer's log
+--------------------------------------------------------------------------------
+
+-- | The trace of the alarm's delivery on @smoke-ok@: its second attempt.
+delivered :: [ByteString]
+delivered = ["\"kind\":\"TracerAlarmDelivered\"", "\"consumer\":\"smoke-ok\"", "\"attempts\":2"]
+
+-- | After the tracer stopped: every outcome was traced, and the alarm was
+--   printed once (the resubmission in 'runChecks' is a duplicate, not a new
+--   alarm).
+checkEscalations :: FilePath -> IO ()
+checkEscalations logp = do
+  ls <- BS8.lines <$> BS8.readFile logp
+  let expect what needles =
+        unless (any (\l -> all (`BS8.isInfixOf` l) needles) ls) $
+          fail ("no trace of " ++ what ++ " in the tracer's log")
+  expect "the retry on smoke-ok"
+    ["\"kind\":\"TracerAlarmRetrying\"", "\"consumer\":\"smoke-ok\"", "\"attempt\":1"]
+  expect "the delivery on smoke-ok" delivered
+  expect "the permanent failure on smoke-fail"
+    ["\"kind\":\"TracerAlarmPermanentlyFailed\"", "\"consumer\":\"smoke-fail\"", "\"attempts\":1"]
+  expect "the cancellation on smoke-pending at shutdown"
+    ["\"kind\":\"TracerAlarmCancelled\"", "\"consumer\":\"smoke-pending\"", "\"attempts\":1"]
+  let printed = filter ("\"schemaVersion\":1" `BS8.isInfixOf`) ls
+  unless (length printed == 1 && any ("\"sourceEventId\":\"s1\"" `BS8.isInfixOf`) printed) $
+    fail ("expected the alarm printed once by smoke-ok, got " ++ show (length printed) ++ " lines")
+
+-- | Poll the tracer's log until a line contains every needle.
+awaitLogLine :: FilePath -> [ByteString] -> Double -> IO ()
+awaitLogLine logp needles secs = do
+  start <- getMonotonicTime
+  let loop = do
+        ls <- BS8.lines <$> BS8.readFile logp
+        elapsed <- subtract start <$> getMonotonicTime
+        if any (\l -> all (`BS8.isInfixOf` l) needles) ls
+          then return ()
+          else if elapsed > secs
+            then fail ("no line with " ++ show needles ++ " in the tracer's log within "
+                       ++ show secs ++ " s")
+            else threadDelay 250_000 >> loop
+  loop
 
 check :: Manager -> Int -> Request -> IO LBS.ByteString
 check mgr want req = do

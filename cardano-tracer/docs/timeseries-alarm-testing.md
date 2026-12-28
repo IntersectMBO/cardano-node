@@ -146,8 +146,11 @@ The existing end-to-end test is `test/alarms-smoke.hs`, run by the test suite
 `cardano-tracer-alarms-smoke`. It starts a real `cardano-tracer` (the binary
 named by `CARDANO_TRACER`, or the one on the `PATH`) on a free port and checks
 the alarm endpoint with `http-client`: ingress, idempotent replay, history,
-and the `401` and `400` cases. When a check fails or the tracer exits early,
-it prints the end of the tracer's log. A live test against PagerDuty is a
+and the `401` and `400` cases. The posted alarm is escalated to three `stdout`
+consumers that reach every escalation outcome: one fails once and is then
+delivered, one fails permanently, and one still waits for a retry when the
+test stops the tracer, so it must be traced as cancelled. When a check fails
+or the tracer exits early, it prints the end of the tracer's log. A live test against PagerDuty is a
 manual step, described in `alarm-pagerduty-sync.md`.
 
 It does not cover timeseries rules yet. A timeseries smoke test would also

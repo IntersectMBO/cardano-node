@@ -52,7 +52,7 @@ covers most of it:
 | Alarm store | in memory: lost on restart; retention by age and count |
 | Trace severity rules | implemented |
 | Timeseries rules | implemented, including `forSecs`, `repeatEverySecs`, optional state persistence and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`, default 10 s); no node scope, no limits on result size or concurrency, missing data not traced |
-| Consumers | `log`, `webhook`, `pagerduty` ([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)) and `file`; every one but `log` is a delivery path, retried by the escalation manager up to a retry policy; queues and escalation states are in memory |
+| Consumers | `log`, `webhook`, `pagerduty` ([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)), `file` and `stdout` (for tests); every one but `log` is a delivery path, retried by the escalation manager up to a retry policy; queues and escalation states are in memory |
 | Security | token files, deny by default, source from the credential, body size limit; no rate limits, no limits on labels or JSON depth, no administrator role; plain HTTP unless `epForceSSL` is set |
 | Observability | traces for accepted, duplicate, rejected and dispatched alarms, for every escalation state, for history reads and evaluation failures; no metrics |
 | Live subscription (SSE) | not implemented (a possible future feature) |

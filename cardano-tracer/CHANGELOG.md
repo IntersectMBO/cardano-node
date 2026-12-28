@@ -11,8 +11,9 @@
   for trace messages at or above a severity; timeseries rules evaluate queries
   on the timeseries store (needs `hasTimeseries`), with `for`, `repeatEvery`,
   persisted state and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`,
-  default 10 s). Consumers: `log`, `webhook`, `pagerduty` (Events API v2) and
-  `file`; every one but `log` is a delivery path, retried by an escalation
+  default 10 s). Consumers: `log`, `webhook`, `pagerduty` (Events API v2),
+  `file` and `stdout` (for tests: it can be made to fail on purpose); every one
+  but `log` is a delivery path, retried by an escalation
   manager up to a per-consumer `retry` policy, with a trace for every state
   (escalating, retrying, delivered, permanently failed, cancelled at shutdown).
   Unknown keys under `alarms` stop the tracer at startup. For local testing,

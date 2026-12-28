@@ -9,7 +9,8 @@
 
 -- 'AlarmsConsumerConfig' is a sum type whose constructors define disjoint
 -- record fields (acl* for 'AlarmsConsumerLog', acw* for 'AlarmsConsumerWebhook',
--- acp* for 'AlarmsConsumerPagerDuty', acf* for 'AlarmsConsumerFile').
+-- acp* for 'AlarmsConsumerPagerDuty', acf* for 'AlarmsConsumerFile', acs* for
+-- 'AlarmsConsumerStdout').
 -- Every use in this module is via 'RecordWildCards'\/'NamedFieldPuns' pattern
 -- binding, never as a selector function, so the generated partial selectors
 -- are harmless here.
@@ -157,7 +158,7 @@ instance ToJSON AlarmFilterConfig where
   toJSON = genericToJSON (alarmOptions 3)
 
 -- | A statically configured alarm dispatch target: @log@, @webhook@,
---   @pagerduty@ or @file@ (see @Cardano.Tracer.Handlers.Alarms.Consumers@ and
+--   @pagerduty@, @file@ or @stdout@ (see @Cardano.Tracer.Handlers.Alarms.Consumers@ and
 --   @cardano-tracer/docs/alarm-pagerduty-sync.md@). All but @log@ are
 --   delivery paths: an alarm is escalated to each of them by
 --   @Cardano.Tracer.Handlers.Alarms.Escalation@, which retries a failed
@@ -193,6 +194,17 @@ data AlarmsConsumerConfig
       , acfPath          :: !FilePath                -- ^ file the consumer appends alarms to
       , acfQueueCapacity :: !(Maybe Int)             -- ^ unfinished alarms held at most (default 1000)
       , acfRetry         :: !(Maybe AlarmsRetryConfig)
+      }
+    -- For tests and trials: prints each alarm as one JSON line on standard
+    -- output, and can be made to fail on purpose.
+  | AlarmsConsumerStdout
+      { acsName          :: !Text
+      , acsEnabled       :: !(Maybe Bool)
+      , acsFilter        :: !(Maybe AlarmFilterConfig)
+      , acsQueueCapacity :: !(Maybe Int)             -- ^ unfinished alarms held at most (default 1000)
+      , acsRetry         :: !(Maybe AlarmsRetryConfig)
+      , acsFailTransient :: !(Maybe Int)             -- ^ the path's first n attempts fail, retryably
+      , acsFailPermanent :: !(Maybe Bool)            -- ^ every attempt fails, not retryably
       }
   deriving stock (Eq, Show, Generic)
 
@@ -585,6 +597,7 @@ wellFormed TracerConfig
     , check "alarms: alTimeseriesRules require hasTimeseries to be configured" $
         maybe False (timeseriesRulesWithoutTimeseries hasTimeseries) alarms
     , check "alarms: a consumer's retry needs maxAttempts 1..100, initialBackoffSecs >= 1 and maxBackoffSecs >= initialBackoffSecs" . badRetry =<< alarms
+    , check "alarms: a stdout consumer's failTransient must not be negative" . negativeFailTransient =<< alarms
     ]
 
   -- NB. every internal service's endpoint port is included here, including
@@ -654,12 +667,18 @@ wellFormed TracerConfig
   consumerRetry AlarmsConsumerWebhook{acwRetry}   = acwRetry
   consumerRetry AlarmsConsumerPagerDuty{acpRetry} = acpRetry
   consumerRetry AlarmsConsumerFile{acfRetry}      = acfRetry
+  consumerRetry AlarmsConsumerStdout{acsRetry}    = acsRetry
+
+  negativeFailTransient :: AlarmsConfig -> Bool
+  negativeFailTransient AlarmsConfig{alConsumers} =
+    or [ n < 0 | AlarmsConsumerStdout{acsFailTransient = Just n} <- alConsumers ]
 
   consumerName :: AlarmsConsumerConfig -> Text
   consumerName AlarmsConsumerLog{aclName}       = aclName
   consumerName AlarmsConsumerWebhook{acwName}   = acwName
   consumerName AlarmsConsumerPagerDuty{acpName} = acpName
   consumerName AlarmsConsumerFile{acfName}      = acfName
+  consumerName AlarmsConsumerStdout{acsName}    = acsName
 
   nullAddress :: Address -> Bool
   nullAddress (Net.LocalPipe address)       = null address

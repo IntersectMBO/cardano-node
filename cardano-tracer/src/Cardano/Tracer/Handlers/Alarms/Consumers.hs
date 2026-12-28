@@ -14,13 +14,15 @@
 --
 --   * @log@ — a synchronous meta-trace with the alarm payload. It cannot
 --     fail, so it is not escalated.
---   * @webhook@, @pagerduty@ and @file@ — delivery paths. Each makes /one/
---     attempt per call and reports a 'DeliveryResult'; retries, their limits
---     and the traces of every state are the business of
+--   * @webhook@, @pagerduty@, @file@ and @stdout@ — delivery paths. Each
+--     makes /one/ attempt per call and reports a 'DeliveryResult'; retries,
+--     their limits and the traces of every state are the business of
 --     "Cardano.Tracer.Handlers.Alarms.Escalation". @webhook@ posts the
 --     'AlarmEvent' itself, @pagerduty@ a PagerDuty Events API v2 event built
 --     by "Cardano.Tracer.Handlers.Alarms.PagerDuty", @file@ appends the
---     event as one JSON line to a file.
+--     event as one JSON line to a file, and @stdout@ prints it as one JSON
+--     line. @stdout@ is for tests and trials: it can be made to fail, so
+--     that every escalation outcome can be reached on purpose.
 module Cardano.Tracer.Handlers.Alarms.Consumers
   ( AlarmConsumer (..)
   , consumerFromConfig
@@ -42,8 +44,10 @@ import           Cardano.Tracer.MetaTrace (TracerTrace (..), Trace, traceWith)
 
 import           Control.Exception (IOException, SomeException, try)
 import           Data.Aeson (encode)
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy as LBS
+import           Data.IORef (IORef, atomicModifyIORef', newIORef)
 import           Data.Maybe (fromMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
@@ -53,7 +57,7 @@ import           Network.HTTP.Client (HttpException (..), Manager, RequestBody (
                    requestHeaders, responseStatus)
 import           Network.HTTP.Client.TLS (tlsManagerSettings)
 import           Network.HTTP.Types (Header, Status (..))
-import           System.IO (IOMode (..), withFile)
+import           System.IO (IOMode (..), hFlush, stdout, withFile)
 
 data AlarmConsumer
   = ConsumerLog
@@ -112,6 +116,17 @@ consumerFromConfig = \case
       , dpRetry    = retryPolicy fileRetry acfRetry
       , dpDeliver  = appendLine acfPath
       }
+  AlarmsConsumerStdout{..} -> do
+    attempts <- newIORef 0
+    pure $ ConsumerPath DeliveryPath
+      { dpKind     = "stdout"
+      , dpName     = acsName
+      , dpEnabled  = fromMaybe True acsEnabled
+      , dpFilter   = filterOf acsFilter
+      , dpCapacity = capacityOf acsQueueCapacity
+      , dpRetry    = retryPolicy stdoutRetry acsRetry
+      , dpDeliver  = printLine (fromMaybe False acsFailPermanent) (fromMaybe 0 acsFailTransient) attempts
+      }
  where
   jsonHeader = ("Content-Type", "application/json")
   bearerHeader = maybe [] \t -> [("Authorization", "Bearer " <> BSC.pack (Text.unpack t))]
@@ -156,6 +171,10 @@ pagerDutyRetry = RetryDefaults 12 1 300
 -- | A local file either takes the line or does not: 3 attempts.
 fileRetry :: RetryDefaults
 fileRetry = RetryDefaults 3 1 10
+
+-- | As for a file.
+stdoutRetry :: RetryDefaults
+stdoutRetry = fileRetry
 
 retryPolicy :: RetryDefaults -> Maybe AlarmsRetryConfig -> RetryPolicy
 retryPolicy (RetryDefaults attempts initial longest) cfg = RetryPolicy
@@ -239,6 +258,27 @@ appendLine path ev = do
   pure case r of
     Right () -> DeliverySucceeded
     Left e   -> DeliveryFailed ("write failed: " <> tshow e) True
+
+--------------------------------------------------------------------------------
+-- One stdout attempt
+--------------------------------------------------------------------------------
+
+-- | Print the event as one JSON line, unless told to fail: with
+--   @failPermanent@ every attempt fails and may not be retried; otherwise the
+--   path's first @failTransient@ attempts (counted over all alarms) fail and
+--   may be retried.
+printLine :: Bool -> Int -> IORef Int -> AlarmEvent -> IO DeliveryResult
+printLine failPermanent failTransient attempts ev = do
+  n <- atomicModifyIORef' attempts \k -> (k + 1, k + 1)
+  if failPermanent
+    then pure (DeliveryFailed "failing on purpose (failPermanent)" False)
+    else if n <= failTransient
+      then pure (DeliveryFailed ("failing on purpose: attempt " <> tshow n <> " of the first "
+                                   <> tshow failTransient <> " (failTransient)") True)
+      else do
+        BS.hPut stdout (LBS.toStrict (encode ev) <> "\n")  -- one write: a line of its own
+        hFlush stdout
+        pure DeliverySucceeded
 
 tshow :: Show a => a -> Text
 tshow = Text.pack . show
