@@ -8,6 +8,9 @@
 -- anywhere in this codebase).
 module Cardano.Tracer.Handlers.Alarms.Server
   ( runAlarms
+    -- * Exposed for tests
+  , alarmsApp
+  , maxHistoryLimit
   ) where
 
 import           Cardano.Tracer.Configuration
@@ -18,6 +21,7 @@ import           Cardano.Tracer.Handlers.Alarms.Types
 import           Cardano.Tracer.Handlers.Metrics.Utils (contentHdrJSON)
 import           Cardano.Tracer.MetaTrace
 
+import           Control.Exception (throwIO)
 import           Control.Monad (join)
 import           Data.Aeson (encode, object, (.=))
 import qualified Data.Aeson as Aeson
@@ -90,6 +94,11 @@ cursorToText (AlarmCursor n) = Text.pack (show n)
 historyParams :: [Text]
 historyParams = ["source", "ruleId", "minSeverity", "after", "limit"]
 
+-- | The events of one history page at most; a larger @limit@ is cut to it.
+--   A reader pages with @after@, so no request needs the whole history.
+maxHistoryLimit :: Int
+maxHistoryLimit = 1000
+
 -- | An unparsable @minSeverity@ returns 'Left' instead of silently widening the filter.
 requestedFilterFromQuery :: [(Text, Maybe Text)] -> Either Text AlarmFilter
 requestedFilterFromQuery params = do
@@ -148,7 +157,7 @@ alarmsApp cfg registry request send = case (requestMethod request, pathInfo requ
 -- * A request with no @Authorization@ header at all falls back to the
 --   configured open producer, if any (see
 --   'Cardano.Tracer.Handlers.Alarms.Auth.openProducer' and 'wellFormed'\'s
---   @allowInsecure@\/single-open-producer checks).
+--   @allowOpenProducer@\/single-open-producer checks).
 resolveProducerCredential :: AlarmRegistry -> Request -> Maybe ProducerCredential
 resolveProducerCredential registry request =
   case lookup hAuthorization (requestHeaders request) of
@@ -191,7 +200,7 @@ handleHistory registry request send =
                 requested <- requestedFilterFromQuery params
                 after     <- parseOptional "after" parseCursorText params
                 mLimit    <- parseOptional "limit" parseIntText    params
-                pure (requested, after, fromMaybe 100 mLimit)
+                pure (requested, after, min maxHistoryLimit (fromMaybe 100 mLimit))
           in case parsed of
                Left err -> send (badRequest err)
                Right (requested, after, limit)
@@ -224,24 +233,21 @@ runAlarms tracerEnv =
   for_ ((,) <$> alarms (teConfig tracerEnv) <*> teAlarmRegistry tracerEnv)
        (uncurry (runAlarmsServer tracerEnv))
 
--- | Unlike the existing Prometheus\/EKG\/Timeseries servers -- which fall
---   back to plaintext with just a warning trace if TLS was requested but no
---   certificate is configured -- the alarm server refuses to start in that
---   situation unless 'alAllowHttp' is explicitly set. Alarm requests carry
---   bearer tokens in the clear otherwise, and the design doc's Security
---   section calls for refusing an externally reachable clear-text endpoint
---   by default.
+-- | The existing Prometheus\/EKG\/Timeseries servers fall back to plain
+--   HTTP, with a warning trace, when TLS was requested but no certificate is
+--   configured. The alarm requests carry bearer tokens, so the alarm server
+--   only does so with 'alAllowHttp'; without it 'wellFormed' rejects the
+--   configuration, and the tracer does not start.
 runAlarmsServer :: TracerEnv -> AlarmsConfig -> AlarmRegistry -> IO ()
 runAlarmsServer tracerEnv cfg registry = do
   -- Pause to prevent collision between "Listening"-notifications from servers.
   sleep 0.3
   case (wantsSSL, tlsCertificate (teConfig tracerEnv)) of
     (True, Nothing) | not insecureOk ->
-      traceWith (teTracer tracerEnv) TracerAlarmRejected
-        { ttAlarmRejectedReason =
-            "alarms endpoint requested TLS but no certificate is configured; " <>
-            "refusing to start (set alAllowHttp: true to override)"
-        }
+      -- Only reached with a configuration that did not pass 'wellFormed'.
+      throwIO . userError $
+        "alarms: the endpoint asks for TLS (epForceSSL) but there is no tlsCertificate; "
+          <> "configure one, or set allowHttp: true"
     (True, Nothing) -> do
       traceWith (teTracer tracerEnv) TracerMissingCertificate { ttMissingCertificateEndpoint = endpoint }
       traceWith (teTracer tracerEnv) TracerStartedAlarms { ttAlarmsEndpoint = endpoint }

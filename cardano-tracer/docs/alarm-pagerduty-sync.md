@@ -87,11 +87,11 @@ Content-Type: application/json
 
 ## Configuration
 
-A `pagerduty` entry in `alConsumers` uses the same keys as the existing
+A `pagerduty` entry in `consumers` uses the same keys as the existing
 consumers, plus its own:
 
 ```yaml
-alConsumers:
+consumers:
   - type: pagerduty
     name: oncall
     filter:
@@ -224,7 +224,7 @@ What PagerDuty does with these keys:
 | Situation | PagerDuty result |
 | --- | --- |
 | First occurrence | new alert and incident; the on-call person is notified |
-| Repeat while the alert is triggered or acknowledged (`repeatEvery` reminder, next trace window, Hermod repeat, a timeseries rule that cleared and fired again) | merged into the open alert; no new incident |
+| Repeat while the alert is triggered or acknowledged (`repeatEverySecs` reminder, next trace window, Hermod repeat, a timeseries rule that cleared and fired again) | merged into the open alert; no new incident |
 | Repeat after the alert was resolved in PagerDuty | new alert and incident |
 | `cardano-tracer` restarts | same keys, so open alerts are reused |
 | A delivery is retried after a lost `202` | the duplicate `trigger` is merged; harmless |
@@ -324,7 +324,7 @@ This one is manual. It never runs in CI.
    `"event_action": "resolve"` with the same `dedup_key`.
 3. Start `cardano-tracer` with the configuration from step 1 of
    [alarm-system-howto.md](alarm-system-howto.md), with this consumer added
-   to `alConsumers`:
+   to `consumers`:
 
    ```yaml
    - type: pagerduty
@@ -334,8 +334,9 @@ This one is manual. It never runs in CI.
 
    Post the same alarm twice through ingress, as in step 3 of the quick
    start, with two different `sourceEventId` values. Both alarms share the
-   `dedup_key` `hermod-recon/chain-growth-42//`. Standard error must show no
-   `pagerduty [pd]` retry or drop lines.
+   `dedup_key` `hermod-recon/chain-growth-42//`. The tracer's own traces must
+   show `Tracer.AlarmDelivered` for consumer `pd` twice, and neither
+   `Tracer.AlarmRetrying` nor `Tracer.AlarmPermanentlyFailed`.
 4. In PagerDuty, expect:
    - one incident;
    - two triggers in its alert log;
@@ -354,9 +355,10 @@ This one is manual. It never runs in CI.
 
 | Module | Change |
 | --- | --- |
-| `Cardano.Tracer.Configuration` | constructor `AlarmsConsumerPagerDuty` (name, enabled, filter, `routingKeyFile`, `url`, queue capacity, backoff); a `"pagerduty"` branch in the consumer parser; a `ToJSON` case without the key; the name in `wellFormed`'s duplicate-name check |
+| `Cardano.Tracer.Configuration` | constructor `AlarmsConsumerPagerDuty` (`name`, `enabled`, `filter`, `routingKeyFile`, `url`, `queueCapacity`, `retry`), parsed by the generic consumer parser under `type: pagerduty`; the key itself is never part of the configuration, only its file; the name in `wellFormed`'s duplicate-name check |
 | `Cardano.Tracer.Handlers.Alarms.PagerDuty` (new, pure) | `pagerDutyEvent :: Text -> AlarmEvent -> Aeson.Value`, `dedupKey :: AlarmEvent -> Text`, `pagerDutySeverity :: SeverityS -> Text`, `defaultPagerDutyUrl` |
-| `Cardano.Tracer.Handlers.Alarms.Consumers` | `ConsumerWebhook` became `ConsumerHttp`, shared by `webhook` and `pagerduty`; an `HttpTarget` (URL, headers, body renderer) parameterises the worker and `attempt`; `classify` accepts any 2xx; `Outcome` and `classify` are exported for tests |
+| `Cardano.Tracer.Handlers.Alarms.Consumers` | `webhook` and `pagerduty` share one delivery path, parameterised by an `HttpTarget` (URL, headers, body renderer); one call makes one POST and reports a `DeliveryResult`; `classify` accepts any 2xx; `classify` and `retryPolicy` are exported for tests |
+| `Cardano.Tracer.Handlers.Alarms.Escalation` | retries, their limit and the trace of every state, for all delivery paths |
 | `Cardano.Tracer.Handlers.Alarms.Auth` | export `readTokenFile` |
 | `test/Cardano/Tracer/Test/Alarms/Tests.hs` | group `pagerduty`: the unit tests above |
 | `test/Cardano/Tracer/Test/Alarms/PagerDutyTests.hs` (new) | the fake Events API tests |
@@ -379,8 +381,8 @@ suite gained `http-types`, `wai` and `warp`, which the library already uses.
   and Hermod alarms have no clear signal.
 - **Two-way sync** through PagerDuty webhooks: acknowledgements and resolutions
   could be recorded next to the alarm history.
-- **Structured traces and metrics for delivery,** shared with the webhook, as
-  asked for in the alarm concept's observability section.
+- **Metrics for delivery,** shared with the webhook, as asked for in the alarm
+  concept's observability section. Every state of a delivery is traced already.
 
 ## Open questions
 

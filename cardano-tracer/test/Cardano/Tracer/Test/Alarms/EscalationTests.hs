@@ -111,8 +111,8 @@ propNotRetryableIsFinal =
 propBoundedAttempts :: Property
 propBoundedAttempts =
   forAll genPolicy \policy ->
-    forAll (infiniteListOf genResult) \results ->
-      let states   = scanl (step policy t0) Escalating (take (rpMaxAttempts policy) results)
+    forAll (vectorOf (rpMaxAttempts policy) genResult) \results ->
+      let states   = scanl (step policy t0) Escalating results
           counts   = map attemptsMade states
       in conjoin
            [ counterexample (show states) (all isTerminal (drop (length states - 1) states))
@@ -288,14 +288,37 @@ propCancelled = ioProperty do
         sort cancelled === sort [("waiting", "1", 1), ("waiting", "2", 1), ("stuck", "1", 0), ("stuck", "2", 0)]
     ]
 
+-- | A finished escalation is dropped once it is older than @keepFinished@
+--   (here 50 ms). That it was escalated and delivered first is taken from
+--   the traces: its state may be gone before a poll sees it. With an hour
+--   to keep it, the same escalation is still held.
 propKeepFinished :: Property
 propKeepFinished = ioProperty do
-  (path, _) <- scripted "p" fast [DeliverySucceeded]
-  withManager 0.05 [path] \mgr _ -> do
+  (short, _) <- scripted "p" fast [DeliverySucceeded]
+  (long, _)  <- scripted "p" fast [DeliverySucceeded]
+  dropped <- withManager 0.05 [short] \mgr traces -> do
     escalate mgr (event "1")
-    _ <- awaitFinal mgr
+    seen <- awaitTraces traces (elem "delivered" . kinds)
     left <- awaitStates mgr null
-    pure (left === [])
+    pure (kinds seen, left)
+  kept <- withManager 3600 [long] \mgr traces -> do
+    escalate mgr (event "1")
+    _ <- awaitTraces traces (elem "delivered" . kinds)
+    threadDelay 200_000  -- four times the other manager's keepFinished
+    map snd3 <$> escalationStates mgr
+  pure $ conjoin
+    [ counterexample "the alarm must have been delivered" (fst dropped === ["escalating", "delivered"])
+    , counterexample "its state must be dropped after keepFinished" (snd dropped === [])
+    , counterexample "with a long keepFinished it is still held" (kept === ["1"])
+    ]
+
+-- | Poll the traces, for at most 5 s, until they satisfy @done@.
+awaitTraces :: IO [TracerTrace] -> ([TracerTrace] -> Bool) -> IO [TracerTrace]
+awaitTraces traces done = go (500 :: Int)
+ where
+  go k = do
+    seen <- traces
+    if done seen || k <= 0 then pure seen else threadDelay 10_000 >> go (k - 1)
 
 --------------------------------------------------------------------------------
 -- The stdout path, built from its configuration. Only failing attempts here:
@@ -398,7 +421,22 @@ withManager
   -> (EscalationManager -> IO [TracerTrace] -> IO a) -> IO a
 withManager keep paths action = do
   (tracer, traces) <- capturingTracer
-  bracket (newEscalationManager tracer keep paths) cancelEscalations (`action` traces)
+  bracket (newEscalationManager tracer keep paths) cancelEscalations \mgr ->
+    action mgr (settledTraces mgr traces)
+
+-- | The traces, once every finished escalation the manager holds has its
+--   final trace. The manager commits a state before it emits the trace, so
+--   a test that has just seen the state may be ahead of the trace; this
+--   waits for it, for at most 5 s. The traces of one path are in order, so
+--   the earlier ones are there by then as well.
+settledTraces :: EscalationManager -> IO [TracerTrace] -> IO [TracerTrace]
+settledTraces mgr traces = go (500 :: Int)
+ where
+  go k = do
+    finished <- length . filter (isTerminal . thd3) <$> escalationStates mgr
+    seen     <- traces
+    let final = length (filter (`elem` ["delivered", "failed", "cancelled"]) (kinds seen))
+    if final >= finished || k <= 0 then pure seen else threadDelay 10_000 >> go (k - 1)
 
 capturingTracer :: IO (Trace IO TracerTrace, IO [TracerTrace])
 capturingTracer = do

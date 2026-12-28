@@ -146,7 +146,10 @@ The existing end-to-end test is `test/alarms-smoke.hs`, run by the test suite
 `cardano-tracer-alarms-smoke`. It starts a real `cardano-tracer` (the binary
 named by `CARDANO_TRACER`, or the one on the `PATH`) on a free port and checks
 the alarm endpoint with `http-client`: ingress, idempotent replay, history,
-and the `401` and `400` cases. The posted alarm is escalated to three `stdout`
+and the `401` and `400` cases. (Every status code of the API, paging and the
+reader's filter are covered in process, by
+`Cardano.Tracer.Test.Alarms.ServerTests`, which runs the same application on
+a free port.) The posted alarm is escalated to three `stdout`
 consumers that reach every escalation outcome: one fails once and is then
 delivered, one fails permanently, and one still waits for a retry when the
 test stops the tracer, so it must be traced as cancelled. When a check fails
@@ -170,22 +173,22 @@ hasTimeseries:
   epHost: "127.0.0.1"
   epPort: 3300
 alarms:
-  alEndpoint:                     # plain HTTP: no epForceSSL
+  endpoint:                     # plain HTTP: no epForceSSL
     epHost: "127.0.0.1"
     epPort: 3210
-  alAuthentication:
-    aacProducers: []
-    aacReaders:
-      - rcName: test-reader
-        rcTokenFile: "reader.token" # written by the test setup
-        rcAllowHistory: true
-  alTimeseriesRules:
+  authentication:
+    producers: []
+    readers:
+      - name: test-reader
+        tokenFile: "reader.token" # written by the test setup
+        allowHistory: true
+  timeseriesRules:
     - ruleId: high-latency
       summary: "latency above threshold"
       severity: warning
       query: "avg_over_time (ping_latency_ms[now - 5m; now]) > 500"
-      evaluateEvery: 1            # seconds; keep the test fast
-  alConsumers: []
+      evaluateEverySecs: 1        # keep the test fast
+  consumers: []
 ```
 
 Feeding data -- two workable options:
@@ -234,7 +237,8 @@ TIMESERIES_PRELOAD=/tmp/node-6h.cbor cardano-tracer --config tracer.yaml
   that `sanitiseMetricName` applies to live metrics.
 - All timestamps are shifted by the same amount, so that the newest snapshot
   lands at the current time and the spacing is kept. Queries over
-  `[now - X; now]` then see the recorded window.
+  `[now - X; now]` then see the recorded window. A recording dated after the
+  current time is shifted back.
 - It needs `hasTimeseries`; without it the variable is ignored. A file that
   cannot be read or decoded stops `cardano-tracer`.
 - No recording is shipped in this repository; do not commit recorded data.
@@ -253,6 +257,10 @@ and Level 2 covers wiring.
 
 Level-1 properties for timeseries rules live in
 `Cardano.Tracer.Test.Alarms.TimeseriesTests` (they need no work directory).
+The group "series state machine" there drives the rule's state machine
+directly, without a query: the bound on the state, reminders with
+`repeatEverySecs`, and a series that clears and holds again. The group "state
+file" restarts a rule with and without its saved state.
 A timeseries smoke test can extend `test/alarms-smoke.hs`, or follow
 `Test.Logs`' `propRunInLogsStructure` pattern if it drives the test forwarder
 in-process.

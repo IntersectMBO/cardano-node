@@ -1,6 +1,6 @@
 # Alarm system concept for `cardano-tracer`
 
-Status: partly implemented; see [Implementation status](#implementation-status).
+Status: implemented in large part; see [Implementation status](#implementation-status).
 How to configure and use it is described in the
 [Alarms section of cardano-tracer.md](cardano-tracer.md#alarms), which is the
 reference for configuration keys, defaults and status codes.
@@ -42,20 +42,20 @@ active/resolved lifecycle in this proposal.
 
 ## Implementation status
 
-This document describes the intended design. The current implementation
-covers most of it:
+This document describes the intended design. What is built, with every
+configuration key, default, status code and trace, is described in the
+[Alarms section of cardano-tracer.md](cardano-tracer.md#alarms), and only
+there. Of the design below, the implementation leaves out:
 
-| Area | Status |
-| --- | --- |
-| Alarm event, authenticated ingress, idempotency | implemented |
-| History API | implemented; requests can filter by `source`, `ruleId` and `minSeverity`, not by `scope` or `labels` |
-| Alarm store | in memory: lost on restart; retention by age and count |
-| Trace severity rules | implemented |
-| Timeseries rules | implemented, including `forSecs`, `repeatEverySecs`, optional state persistence and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`, default 10 s); no node scope, no limits on result size or concurrency, missing data not traced |
-| Consumers | `log`, `webhook`, `pagerduty` ([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)), `file` and `stdout` (for tests); every one but `log` is a delivery path, retried by the escalation manager up to a retry policy; queues and escalation states are in memory |
-| Security | token files, deny by default, source from the credential, body size limit; no rate limits, no limits on labels or JSON depth, no administrator role; plain HTTP unless `epForceSSL` is set |
-| Observability | traces for accepted, duplicate, rejected and dispatched alarms, for every escalation state, for history reads and evaluation failures; no metrics |
-| Live subscription (SSE) | not implemented (a possible future feature) |
+- a durable store: the history, the idempotency keys, the delivery queues and
+  the escalation states are in memory and lost at a restart;
+- history requests that select by `scope` or `labels`;
+- a node `scope` for timeseries alarms, and limits on the result size and the
+  number of concurrent evaluations of timeseries rules;
+- limits on labels and JSON depth, request rate limits, and an administrator
+  role;
+- metrics;
+- the live subscription (SSE), a possible future feature.
 
 Sections below that describe something not yet built say so.
 
@@ -146,7 +146,7 @@ choose its own source identity.
 `scope` contains well-known routing dimensions. `labels` is an extensible map for
 consumer filtering. `details` is source-specific JSON and must have configured
 size and nesting limits. (Today only the size of the whole request is limited,
-by `alcMaxEventBytes`.)
+by `maxEventBytes`.)
 
 The pair `(source, sourceEventId)` is the idempotency key. Re-submitting the same
 event returns the already assigned `eventId` and does not dispatch it twice.
@@ -187,7 +187,7 @@ A rule consists of:
   implemented yet: timeseries alarms have an empty `scope`);
 - an existing timeseries query that evaluates to a boolean vector;
 - an evaluation interval;
-- an optional `for` duration for which the expression must remain true; and
+- an optional duration (`forSecs`) for which the expression must remain true; and
 - an optional repeat interval.
 
 For every output series, the evaluator maintains a small state machine:
@@ -211,21 +211,18 @@ state.
 Each output series must generate a distinct deterministic series key from its
 labels. The series key is included in `sourceEventId` and in `details.seriesKey`;
 the series' own labels are added to the alarm labels.
-Evaluation errors and missing data are traced as health information, not silently
-interpreted as alarms. A future rule option may explicitly define missing data as
-alarming.
+Evaluation errors are traced as health information, not silently interpreted
+as alarms. Missing data counts as false. A future rule option may explicitly
+define missing data as alarming.
 
 The evaluator must put limits on query execution time, result cardinality, and
 concurrent evaluations so alarm rules cannot starve normal timeseries ingestion
 and queries.
 
-Today, evaluation errors are traced as `Tracer.AlarmTimeseriesEvalFailed`, and
-so is a query that runs longer than `alcTimeseriesQueryTimeoutSecs` (default
-10 s), which is abandoned. Missing samples of a known metric are treated as
-false without a trace; a metric name the store has never received is an
-evaluation error (`Undefined name`).
-There is no limit on result cardinality or on concurrent evaluations: each rule
-runs in its own thread.
+Of these limits, the one on execution time is implemented. There is no limit
+on result cardinality or on concurrent evaluations: each rule runs in its own
+thread. A metric name the store has never received is an evaluation error
+(`Undefined name`), not missing data.
 
 ### Trace severity rules
 
@@ -252,11 +249,14 @@ The trusted `source` is the constant `trace`: like the timeseries rules (source
 identity is fixed rather than derived from a credential.
 
 Flood prevention reuses the idempotency key instead of a separate rate limiter:
-the `sourceEventId` is `ruleId:node:namespace:windowIndex`, where the window
-index is the message timestamp divided by `suppressForSecs`. All matches from
-the same node and namespace within one window therefore share the
-`(source, sourceEventId)` key and collapse into a single alarm; a match in the
-next window raises a fresh one.
+the `sourceEventId` is `ruleId:node:namespace:severity:windowIndex`, where the
+window index is the message timestamp divided by `suppressForSecs`. All matches
+of one severity from the same node and namespace within one window therefore
+share the `(source, sourceEventId)` key and collapse into a single alarm; a
+match in the next window, or of another severity, raises a fresh one. The
+windows are aligned to the clock: they are not started by an alarm, so two
+matches on either side of a window's end raise two alarms. This needs no state
+per node and namespace, which a period that starts with an alarm would.
 
 ## Consumer model
 
@@ -285,9 +285,9 @@ The first implementation should support conjunction only. More complex boolean
 filter expressions can be added later without changing `AlarmEvent`.
 
 Consumer types are intentionally not fixed by this concept. The implemented
-types are `log`, `webhook` and `pagerduty`
-([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)); `email` is not
-implemented. A webhook is a useful generic delivery mechanism because
+types are `log`, `file`, `webhook` and `pagerduty`
+([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)), and `stdout` for tests;
+`email` is not implemented. A webhook is a useful generic delivery mechanism because
 downstream systems can adapt it to chat or incident-management products.
 
 Consumer workers use bounded, independent queues. A slow or broken destination
@@ -341,35 +341,35 @@ otherwise). Retention is configurable.
 
 ## Configuration sketch
 
-Objects that are decoded field by field use prefixed field names, in the style
-of the rest of the `cardano-tracer` configuration (`alEndpoint`, `pcTokenFile`);
-filters, consumers and rules use plain keys (`type`, `url`, `ruleId`).
+The keys of the `alarms` section are plain camelCase names, unlike the prefixed
+keys of the rest of the `cardano-tracer` configuration (`hasEKG`, `epHost`).
+Only the endpoint, a type shared with that configuration, keeps its keys.
 The [Alarms section of cardano-tracer.md](cardano-tracer.md#alarms) is the
 reference for every key and its default. An example in YAML:
 
 ```yaml
 alarms:
-  alEndpoint:
+  endpoint:
     epHost: "127.0.0.1"
     epPort: 3210
     epForceSSL: true
-  alRetention:
-    arcMaxAgeSeconds: 604800
-    arcMaxEvents: 100000
-  alLimits:
-    alcMaxEventBytes: 262144
-  alAuthentication:
-    aacProducers:
-      - pcName: hermod-mainnet
-        pcTokenFile: "/run/secrets/hermod-alarm-token"
-        pcSource: hermod-recon
-    aacReaders:
-      - rcName: operations-dashboard
-        rcTokenFile: "/run/secrets/dashboard-alarm-token"
-        rcAllowHistory: true
-        rcFilter:
+  retention:
+    maxAgeSecs: 604800
+    maxEvents: 100000
+  limits:
+    maxEventBytes: 262144
+  authentication:
+    producers:
+      - name: hermod-mainnet
+        tokenFile: "/run/secrets/hermod-alarm-token"
+        source: hermod-recon
+    readers:
+      - name: operations-dashboard
+        tokenFile: "/run/secrets/dashboard-alarm-token"
+        allowHistory: true
+        filter:
           minSeverity: warning
-  alTimeseriesRules:
+  timeseriesRules:
     - ruleId: high-ping-latency
       summary: "Average node ping latency is above 500 ms"
       severity: warning
@@ -378,14 +378,14 @@ alarms:
       forSecs: 120
       labels:
         team: node-operations
-  alTraceRules:
+  traceRules:
     - ruleId: error-traces
       summary: "A trace message with severity error or above was received"
       threshold: error
       suppressForSecs: 300
       labels:
         team: node-operations
-  alConsumers:
+  consumers:
     - name: alarm-audit-log
       type: log
       enabled: true
@@ -420,9 +420,10 @@ is durable until retention removes it. Configured consumers receive at-least-onc
 delivery when retries are enabled.
 
 The current store does not give this guarantee yet. It is in memory: a restart
-loses the history, the idempotency keys and the consumer queues, and the
-history cursors start again at 0. Retention by age and count is implemented;
-without a configured retention, nothing is pruned.
+loses the history, the idempotency keys and the consumer queues. The history
+cursors of a later run are above those of an earlier one, so a reader that
+kept a cursor misses nothing of the new run. Retention by age and count is
+implemented, with a default: every kind of state has a cutoff.
 
 ## Security
 
@@ -443,14 +444,14 @@ the credential, credentials are read from files and kept out of the traced
 configuration, and the request size is bounded. Not implemented: an
 administrator role, request and connection limits, and limits on labels, JSON
 depth and result size. The endpoint serves plain HTTP unless `epForceSSL` is
-set. `alAllowOpenProducer` permits an open producer (below). `alAllowHttp`
+set. `allowOpenProducer` permits an open producer (below). `allowHttp`
 permits plain HTTP when `epForceSSL` is set without a certificate; neither is
 needed for plain HTTP otherwise.
 
-A producer credential may omit `pcTokenFile` entirely, making it an "open
+A producer credential may omit `tokenFile` entirely, making it an "open
 producer": ingress requests that carry no `Authorization` header at all are
 attributed to it with no authentication whatsoever. This is only accepted
-when `alAllowOpenProducer: true`, and at most one such producer may be configured
+when `allowOpenProducer: true`, and at most one such producer may be configured
 (otherwise an unauthenticated request would be ambiguous as to which producer
 it belongs to); any request that does carry an `Authorization` header is
 still resolved by the usual token lookup, and an unrecognised token is still
@@ -478,10 +479,10 @@ Alarm infrastructure failures must not create alarms through the same pipeline,
 which could cause a feedback loop. They are emitted as normal internal traces and
 metrics.
 
-Implemented today are traces for accepted, duplicate and rejected ingress
-requests, dispatched alarms, history reads and timeseries evaluation failures
-(listed in the [Alarms section of cardano-tracer.md](cardano-tracer.md#alarms)).
-There are no metrics, and consumer delivery is not traced. Alarm traces go to
+Implemented today are traces, listed in the
+[Alarms section of cardano-tracer.md](cardano-tracer.md#alarms): for ingress
+requests, for every state of a delivery, for history reads and for timeseries
+evaluation failures. There are no metrics. Alarm traces go to
 `cardano-tracer`'s own output, not through the alarm pipeline.
 
 ## Failure behaviour
@@ -502,35 +503,34 @@ There are no metrics, and consumer delivery is not traced. Alarm traces go to
 Today: the store is in memory, so it cannot become unavailable, but a restart
 loses it. A failed timeseries query keeps the rule's previous state; there is
 no stale-state timeout. Rule state survives a restart when
-`alTimeseriesStatePath` is set.
+`timeseriesStatePath` is set.
 
 ## Suggested implementation phases
 
-The status of each item is given in brackets.
+The three phases are built, except for what
+[Implementation status](#implementation-status) lists as left out and the
+points marked open below.
 
 ### Phase 1: alarm core and Hermod ingress
 
-- Introduce `AlarmEvent`, validation, store, and idempotent ingress. [done;
-  the store is in memory]
-- Add the authenticated history endpoint. [done]
-- Add a `log` consumer to exercise filtering and dispatch. [done]
-- Add either the native Hermod HTTP sink or the temporary machine-trace adapter.
-  [not part of this repository]
+- Introduce `AlarmEvent`, validation, store, and idempotent ingress.
+- Add the authenticated history endpoint.
+- Add a `log` consumer to exercise filtering and dispatch.
+- Add either the native Hermod HTTP sink or the temporary machine-trace adapter
+  (not part of this repository).
 
 ### Phase 2: timeseries evaluation
 
-- Add configuration and validation for timeseries rules. [done]
-- Implement edge/`for` state and persistence. [done]
-- Add evaluator safety limits and metrics. [query timeout done; result size,
-  concurrency and metrics open]
+- Add configuration and validation for timeseries rules.
+- Implement edge/`for` state and persistence.
+- Add evaluator safety limits and metrics (open, but for the query timeout).
 
 ### Phase 3: production consumers
 
-- Select and implement the required consumer types. [`webhook` and
-  `pagerduty` done]
-- Add independent retry queues and persisted delivery attempts where required.
-  [independent in-memory queues done; persistence open]
-- Add operational dashboards and retention tooling. [open]
+- Select and implement the required consumer types.
+- Add independent retry queues and persisted delivery attempts where required
+  (persistence is open).
+- Add operational dashboards and retention tooling (open).
 
 ## Possible future features
 
@@ -591,4 +591,8 @@ The following choices do not block the architecture:
 4. Whether configuration hot reload is needed.
 5. Whether consumer retry queues must survive process restart in the first
    release. So far they do not.
+6. Whether the window of a range query should be rebuilt after a restart.
+   `timeseriesStatePath` keeps the rules' state but not the samples, so a query
+   such as `avg_over_time (m[now - 5m; now])` starts with an empty window. A
+   snapshot written at shutdown could be replayed at startup.
 

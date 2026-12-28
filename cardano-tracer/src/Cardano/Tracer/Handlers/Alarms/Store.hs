@@ -20,8 +20,7 @@ import           Cardano.Tracer.Handlers.Alarms.Types
 import           Cardano.Tracer.Time (getTimeMs)
 
 import           Control.Concurrent (threadDelay)
-import           Control.Concurrent.Async (async, link, race_)
-import           Control.Concurrent.MVar (MVar, newEmptyMVar, takeMVar)
+import           Control.Concurrent.Async (async, link)
 import           Control.Concurrent.STM (atomically)
 import           Control.Concurrent.STM.TVar (TVar, modifyTVar', newTVarIO, readTVar, readTVarIO,
                    stateTVar, writeTVar)
@@ -37,29 +36,37 @@ data AlarmStoreHandle = AlarmStoreHandle
   { ashEvents    :: !(TVar (Map AlarmCursor AlarmEvent))
   , ashIndex     :: !(TVar (Map (AlarmSource, Text) AlarmCursor)) -- ^ (source, sourceEventId) -> cursor, for idempotency
   , ashNextSeq   :: !(TVar Word64)
+    -- ^ the next cursor. It starts at 'firstCursorAt' the start time, not at
+    --   0, so that the cursors of a later run are above those of an earlier one
+  , ashFirstSeq  :: !Word64 -- ^ the first cursor of this run
   , ashStartTag  :: !Text -- ^ process-start timestamp (ms); prefixes generated eventIds
   , ashRetention :: !AlarmsRetentionConfig
-  , ashWake      :: !(MVar ()) -- ^ unused for now (no dynamic reconfiguration in this sketch); kept so the pruner loop matches Cardano.Timeseries.Component.create's shape
   }
 
--- | Prune every 60 seconds when any retention limit is configured. With no
---   retention there is nothing to prune, ever, and no pruner is started: a
---   thread parked forever on 'ashWake' would be killed by the RTS's deadlock
---   detector once the handle becomes garbage, and 'link' would then rethrow
---   into whatever the creating thread is doing by that time (observed as
---   spurious failures in unrelated tests).
+-- | Prune every 60 seconds when any retention limit is configured. A
+--   configuration read from a file always has one ('wellFormed'); only a
+--   store created without any, as some tests do, runs no pruner.
 pruneIntervalMicros :: Int
 pruneIntervalMicros = 60 * 1000 * 1000
+
+-- | The first cursor of a run that starts at the given time (milliseconds
+--   since the epoch). The history is lost at a restart, but a reader may
+--   still hold a cursor of the earlier run; were the cursors to start at 0
+--   again, that reader would miss every alarm until the new cursors had
+--   passed its old one. A run would have to store more than 1000 alarms per
+--   millisecond of its lifetime to reach the first cursor of the next run.
+firstCursorAt :: Word64 -> Word64
+firstCursorAt startMs = startMs * 1000
 
 newAlarmStore :: AlarmsRetentionConfig -> IO AlarmStoreHandle
 newAlarmStore retention = do
   events   <- newTVarIO Map.empty
   index    <- newTVarIO Map.empty
-  nextSeq  <- newTVarIO 0
-  wake     <- newEmptyMVar
-  startTag <- Text.pack . show <$> getTimeMs
-  let handle = AlarmStoreHandle events index nextSeq startTag retention wake
-  case (arcMaxAgeSeconds retention, arcMaxEvents retention) of
+  startMs  <- getTimeMs
+  let firstSeq = firstCursorAt (fromIntegral (max 0 startMs))
+  nextSeq  <- newTVarIO firstSeq
+  let handle = AlarmStoreHandle events index nextSeq firstSeq (Text.pack (show startMs)) retention
+  case (arcMaxAgeSecs retention, arcMaxEvents retention) of
     (Nothing, Nothing) -> pure ()
     _ -> async (runPruner handle) >>= link
   pure handle
@@ -68,7 +75,7 @@ newAlarmStore retention = do
   runPruner handle = forever $ do
     now <- getCurrentTime
     pruneOnce handle now
-    race_ (threadDelay pruneIntervalMicros) (takeMVar (ashWake handle))
+    threadDelay pruneIntervalMicros
 
 -- | Insert a new event, or return the already-accepted event for a replayed
 --   @(source, sourceEventId)@ pair without dispatching it again. One STM
@@ -99,7 +106,8 @@ insertOrGetExisting handle src now req =
   insertNew = do
     seqNum <- stateTVar (ashNextSeq handle) (\n -> (n, n + 1))
     let cursor = AlarmCursor seqNum
-        eid    = ashStartTag handle <> "-" <> Text.pack (show seqNum)
+        -- The event id counts from 0 within the run, as before.
+        eid    = ashStartTag handle <> "-" <> Text.pack (show (seqNum - ashFirstSeq handle))
         ev = AlarmEvent
           { schemaVersion = 1
           , eventId       = eid
@@ -123,8 +131,8 @@ insertOrGetExisting handle src now req =
 readHistory :: AlarmStoreHandle -> Maybe AlarmCursor -> Int -> AlarmFilter -> IO [(AlarmCursor, AlarmEvent)]
 readHistory handle after limit filt = do
   evs <- readTVarIO (ashEvents handle)
-  let afterOk cursor = maybe True (cursor >) after
-      candidates = [ (c, ev) | (c, ev) <- Map.toAscList evs, afterOk c, matchesFilter filt ev ]
+  let later      = maybe evs (\c -> Map.dropWhileAntitone (<= c) evs) after
+      candidates = [ (c, ev) | (c, ev) <- Map.toAscList later, matchesFilter filt ev ]
   pure (take (max 0 limit) candidates)
 
 -- | Apply the configured age\/count retention limits. Removing an event from
@@ -143,7 +151,7 @@ pruneOnce handle now = atomically do
   retention = ashRetention handle
 
   applyAge :: Map AlarmCursor AlarmEvent -> Map AlarmCursor AlarmEvent
-  applyAge evs = case arcMaxAgeSeconds retention of
+  applyAge evs = case arcMaxAgeSecs retention of
     Nothing         -> evs
     Just maxAgeSecs -> Map.filter (\ev -> diffUTCTime now (receivedAt ev) <= fromIntegral maxAgeSecs) evs
 

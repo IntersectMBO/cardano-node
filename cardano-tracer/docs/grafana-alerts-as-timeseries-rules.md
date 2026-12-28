@@ -16,19 +16,19 @@ The comparison is against the five node-related files:
 
 ## Rule anatomy: Grafana vs. alarm system
 
-| Grafana / Prometheus rule | Alarm system `alTimeseriesRules` entry |
+| Grafana / Prometheus rule | Alarm system `timeseriesRules` entry |
 | --- | --- |
 | `alert` (name) | `ruleId` |
 | `expr` (PromQL) | `query` (`cardano-timeseries-io` language) |
-| `for` | `for` |
+| `for` | `forSecs` |
 | `labels.severity = "page"` | `severity:` — richer vocabulary; use `critical` for pages, lower levels become possible |
 | `annotations.summary/description` | `summary` (static text; no `{{$labels.instance}}` templating) |
 | node identity via `instance` label | series key labels (`node_name`) carried into the alarm's labels |
-| evaluation interval (Grafana global) | `evaluateEvery` per rule |
+| evaluation interval (Grafana global) | `evaluateEverySecs` per rule |
 
 The alarm state machine matches Grafana's semantics: edge-triggered
-publication after the expression has been true for the `for` duration, no
-resolution events, optional `repeatEvery` reminders.
+publication after the expression has been true for `forSecs`, no
+resolution events, optional `repeatEverySecs` reminders.
 
 ## Query language correspondence
 
@@ -60,7 +60,7 @@ millisecond, so PromQL thresholds on rates must be divided by 1000 (`> 0.5`
 per second becomes `> 0.0005`; comparisons against `0` are unaffected), and
 `rate` over a window that holds only a single sample is an evaluation error
 (traced, never published as an alarm). Durations in the rule configuration
-(`evaluateEvery`, `for`, `repeatEvery`) are plain integer **seconds**, not
+(`evaluateEverySecs`, `forSecs`, `repeatEverySecs`) are plain integer **seconds**, not
 Prometheus duration strings.
 
 ## The catalogue, translated
@@ -69,7 +69,7 @@ Severity suggestions replace the one-size-fits-all `page`. Metric names are
 the new-tracing names as forwarded by the node — verify against a live store
 with the `metrics` query before deploying (see caveats).
 
-Durations (`evaluateEvery`, `for`) are plain integer seconds. Instant
+Durations (`evaluateEverySecs`, `forSecs`) are plain integer seconds. Instant
 selectors are applied to `now`; range windows take the metric unapplied.
 Timeseries rules only run when `hasTimeseries` is configured; the other keys
 of the `alarms` section are described in the
@@ -77,35 +77,35 @@ of the `alarms` section are described in the
 
 ```yaml
 alarms:
-  alTimeseriesRules:
+  timeseriesRules:
     # --- cardano-node.nix-import -------------------------------------------
     - ruleId: blockheight-unchanged            # cardano_node_blockheight_unchanged
       summary: "Blockheight unchanged for more than 7 minutes"
       severity: critical
       query: "rate (cardano_node_metrics_blockNum_int[now - 5m; now]) == 0"
-      evaluateEvery: 30
-      for: 120
+      evaluateEverySecs: 30
+      forSecs: 120
 
     - ruleId: mempool-high                     # cardano_node_mempool_high
       summary: "More than 200 transactions in mempool for over 10 minutes"
       severity: warning
       query: "cardano_node_metrics_txsInMempool_int now > 200"
-      evaluateEvery: 30
-      for: 600
+      evaluateEverySecs: 30
+      forSecs: 600
 
     - ruleId: mempool-soft-timeouts            # cardano_node_mempool_soft_timeouts_detected
       summary: "Mempool soft timeouts detected in the past hour"
       severity: warning
       query: "increase (cardano_node_metrics_txsMempoolTimeoutSoft_counter[now - 1h; now]) > 2"
-      evaluateEvery: 60
-      for: 60
+      evaluateEverySecs: 60
+      forSecs: 60
 
     - ruleId: mempool-hard-timeouts            # cardano_node_mempool_hard_timeouts_detected
       summary: "Mempool hard timeouts detected in the past hour"
       severity: error
       query: "increase (cardano_node_metrics_txsMempoolTimeoutHard_counter[now - 1h; now]) > 0"
-      evaluateEvery: 60
-      for: 60
+      evaluateEverySecs: 60
+      forSecs: 60
 
     # Needs prototyping before use: the bare comparison inside the subquery
     # ((m != 0)[...]) does not elaborate -- a metric must be applied to a
@@ -117,38 +117,38 @@ alarms:
       query: >-
         unless (sum_over_time ((cardano_node_metrics_blockNum_int != 0)[now - 360m; now : 1m]) < 350)
                cardano_node_metrics_blockNum_int
-      evaluateEvery: 60
-      for: 60
+      evaluateEverySecs: 60
+      forSecs: 60
 
     # --- cardano-node-forge.nix-import -------------------------------------
     - ruleId: no-blocks-forged-24h             # cardano_node_forge_blocks_missing
       summary: "No blocks forged in the past 24 hours"
       severity: critical
       query: "increase (cardano_node_metrics_blocksForged_int[now - 24h; now]) == 0"
-      evaluateEvery: 300
-      for: 60
+      evaluateEverySecs: 300
+      forSecs: 60
 
     - ruleId: forged-not-adopted               # cardano_node_forge_not_adopted_error
       summary: "Failed to adopt one or more forged blocks in the past hour"
       severity: error
       query: "increase (cardano_node_metrics_Forge_didnt_adopt_counter[now - 1h; now]) > 0"
-      evaluateEvery: 60
-      for: 60
+      evaluateEverySecs: 60
+      forSecs: 60
 
     - ruleId: cannot-forge                     # cardano_node_cannot_forge_new_tracing
       summary: "Failed to forge one or more blocks in the past hour"
       severity: error
       query: "increase (cardano_node_metrics_nodeCannotForge_int[now - 1h; now]) > 0"
-      evaluateEvery: 60
-      for: 60
+      evaluateEverySecs: 60
+      forSecs: 60
 
     - ruleId: slot-leadership-checks-missed    # too_many_slot_leadership_checks_missed
       summary: "Slot leadership checks missed for more than half of slots"
       severity: critical
       # rate is per millisecond: PromQL's 0.5/s threshold becomes 0.0005/ms.
       query: "rate (cardano_node_metrics_slotsMissed_int[now - 5m; now]) > 0.0005"
-      evaluateEvery: 30
-      for: 120
+      evaluateEverySecs: 30
+      forSecs: 120
 
     # KES: the richer severity vocabulary replaces three identical "page"
     # alerts with an escalation ladder.
@@ -156,20 +156,20 @@ alarms:
       summary: "Less than 10 KES periods remaining"
       severity: warning
       query: "cardano_node_metrics_remainingKESPeriods_int now <= 10"
-      evaluateEvery: 300
-      for: 300
+      evaluateEverySecs: 300
+      forSecs: 300
     - ruleId: kes-expiry-5-periods
       summary: "Less than 5 KES periods remaining"
       severity: error
       query: "cardano_node_metrics_remainingKESPeriods_int now <= 5"
-      evaluateEvery: 300
-      for: 300
+      evaluateEverySecs: 300
+      forSecs: 300
     - ruleId: kes-expiry-1-period
       summary: "KES expires within 1 period"
       severity: critical
       query: "cardano_node_metrics_remainingKESPeriods_int now <= 1"
-      evaluateEvery: 300
-      for: 300
+      evaluateEverySecs: 300
+      forSecs: 300
 
     # --- cardano-node-network.nix-import ------------------------------------
     # This one is the concept doc's own example rule.
@@ -177,43 +177,43 @@ alarms:
       summary: "Average node ping latency above 500 ms"
       severity: warning
       query: "avg_over_time (netdata_statsd_cardano_node_ping_latency_ms_gauge_value_average[now - 5m; now]) > 500"
-      evaluateEvery: 30
-      for: 3600
+      evaluateEverySecs: 30
+      forSecs: 3600
 
     - ruleId: block-adoption-delay             # blocks_adoption_delay_too_high
       summary: "95th-percentile block adoption delay above 4.5 s"
       severity: warning
       query: "avg (quantile_over_time 0.95 (cardano_node_metrics_blockfetchclient_blockdelay_real[now - 6h; now])) >= 4.5"
-      evaluateEvery: 300
-      for: 60
+      evaluateEverySecs: 300
+      forSecs: 60
 
     - ruleId: block-utilization-high           # blocks_utilization_too_high
       summary: "Average block utilization above 95%"
       severity: warning
       query: "100 * avg (avg_over_time (cardano_node_metrics_blockfetchclient_blocksize_int[now - 6h; now]) / 90112) > 95"
-      evaluateEvery: 300
-      for: 300
+      evaluateEverySecs: 300
+      forSecs: 300
 
     - ruleId: blockfetch-delay-high            # cardano_blockfetchclient_blockdelay_high
       summary: "Less than 90% of blocks arriving within 5 seconds"
       severity: warning
       query: "cardano_node_metrics_blockfetchclient_blockdelay_cdfFive_real now < 0.90"
-      evaluateEvery: 60
-      for: 600
+      evaluateEverySecs: 60
+      forSecs: 600
 
     - ruleId: blockfetch-delay-critical        # cardano_blockfetchclient_blockdelay_critical
       summary: "Less than 50% of blocks arriving within 5 seconds"
       severity: critical
       query: "cardano_node_metrics_blockfetchclient_blockdelay_cdfFive_real now < 0.50"
-      evaluateEvery: 60
-      for: 600
+      evaluateEverySecs: 60
+      forSecs: 600
 
     - ruleId: connection-count-high            # cardano_connection_count_high
       summary: "Incoming connection count above 450 (hard limit 512)"
       severity: warning
       query: "cardano_node_metrics_connectionManager_inboundConns_int now > 450"
-      evaluateEvery: 60
-      for: 600
+      evaluateEverySecs: 60
+      forSecs: 600
 
     # --- cardano-node-quality.nix-import ------------------------------------
     # Fleet-wide rule: only meaningful when the whole fleet forwards to this
@@ -223,8 +223,8 @@ alarms:
       summary: "More than 20% of nodes below 70% chain density"
       severity: warning
       query: '100 * quantile_by ("environment") 0.2 ((cardano_node_metrics_density_real now){"environment" != "preview"} * 20) < 70'
-      evaluateEvery: 60
-      for: 300
+      evaluateEverySecs: 60
+      forSecs: 300
 ```
 
 ## Alerts that do not translate one-to-one
@@ -277,12 +277,12 @@ fallback disappears.
   Before writing a rule, list what the store actually holds:
   `GET /timeseries/query?query=metrics`.
 - **Delivery.** Grafana pages via its contact points; here, delivery is the
-  consumer configuration: `log`, `webhook`, and `pagerduty` for paging
+  consumer configuration: `log`, `file`, `webhook`, and `pagerduty` for paging
   (`alarm-pagerduty-sync.md`). Porting the rules is independent of porting
   the paging integration.
 - **Testing.** Each ported rule should get a Level-1 test as described in
   `timeseries-alarm-testing.md`: insert samples that straddle the threshold
-  and the `for` window, evaluate at fixed timestamps, assert exactly one
+  and the `forSecs` window, evaluate at fixed timestamps, assert exactly one
   alarm. Three rules of this catalogue — `mempool-high`,
   `blockheight-unchanged`, and `high-ping-latency` — already have such
   tests (`Cardano.Tracer.Test.Alarms.TimeseriesTests`), with alarming and

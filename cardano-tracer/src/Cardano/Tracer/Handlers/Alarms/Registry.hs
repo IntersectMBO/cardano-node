@@ -8,8 +8,9 @@
 -- "Cardano.Tracer.Handlers.Alarms.Types"\/"...Store", this module never
 -- imports "Cardano.Tracer.Environment".
 module Cardano.Tracer.Handlers.Alarms.Registry
-  ( AlarmRegistry (arTimeseriesQueryTimeoutMicros)
+  ( AlarmRegistry
   , newAlarmRegistry
+  , timeseriesQueryTimeoutSecs
   , shutdownAlarmRegistry
   , acceptEvent
   , rejectEvent
@@ -64,8 +65,8 @@ data AlarmRegistry = AlarmRegistry
   , arTraceRules                   :: ![TraceAlarmRule]
   , arTimeseriesRules              :: ![TimeseriesAlarmRule]
   , arTimeseriesStatePath          :: !(Maybe FilePath)
-  , arTimeseriesQueryTimeoutMicros :: !Int
-    -- ^ Hard cap (microseconds) on one timeseries query, including the
+  , arTimeseriesQueryTimeoutSecs   :: !Word64
+    -- ^ Hard cap (seconds) on one timeseries query, including the
     --   evaluation of its lazy result (see 'evaluateTimeseriesRule'). A
     --   query that overruns is abandoned and traced as an evaluation
     --   failure; the rule's series state is left untouched, so the next
@@ -109,13 +110,18 @@ newAlarmRegistry tracer AlarmsConfig
     , arTraceRules                   = maybe [] (map traceRuleFromConfig) alTraceRules
     , arTimeseriesRules              = tsRules
     , arTimeseriesStatePath          = alTimeseriesStatePath
-    , arTimeseriesQueryTimeoutMicros = fromIntegral qTimeoutSecs * 1_000_000
+    , arTimeseriesQueryTimeoutSecs   = qTimeoutSecs
     , arStateLock                    = stateLock
     , arAuth                         = authT
     , arTracer                       = tracer
     }
 
--- | How long a finished escalation is kept when @alEscalation@ does not say.
+-- | The cap on one timeseries query, in seconds: @limits.timeseriesQueryTimeoutSecs@,
+--   10 by default.
+timeseriesQueryTimeoutSecs :: AlarmRegistry -> Word64
+timeseriesQueryTimeoutSecs = arTimeseriesQueryTimeoutSecs
+
+-- | How long a finished escalation is kept when @escalation@ does not say.
 defaultKeepFinishedSecs :: Word64
 defaultKeepFinishedSecs = 3600
 
@@ -200,7 +206,7 @@ evaluatorLoop registry tsHandle rule = forever $ do
 -- | Evaluate one rule at an explicit timestamp: run its query against
 --   the store, decode the samples, advance the per-series state
 --   machines, and push any resulting alarms through 'acceptEvent'.
---   A query that runs longer than 'arTimeseriesQueryTimeoutMicros', query
+--   A query that runs longer than 'timeseriesQueryTimeoutSecs', query
 --   and shape failures, exceptions, and a state file that cannot be
 --   written are traced as evaluation failures, never published as alarms
 --   and never thrown: the evaluator thread is 'link'ed to the main thread,
@@ -215,12 +221,12 @@ evaluateTimeseriesRule registry tsHandle now rule =
     -- is compiled with Strict). The result is forced fully inside the
     -- timeout as well, so no part of the query's work can run on after
     -- the timeout has returned.
-    outcome <- timeout (arTimeseriesQueryTimeoutMicros registry) $
+    outcome <- timeout (fromIntegral timeoutSecs * 1_000_000) $
       execute tsHandle (round (utcTimeToPOSIXSeconds now * 1000)) (tarQuery rule)
         >>= traverse (evaluate . force)
     case outcome of
       Nothing ->
-        failed ("query timed out after " <> timeoutSecs <> " s")
+        failed ("query timed out after " <> Text.pack (show timeoutSecs) <> " s")
       Just (Left err) ->
         failed (asText err)
       Just (Right val) -> case decodeSamples val of
@@ -240,9 +246,8 @@ evaluateTimeseriesRule registry tsHandle now rule =
       , ttAlarmTimeseriesEvalFailedReason = reason
       }
 
-  timeoutSecs :: Text
-  timeoutSecs = Text.pack . show $
-    (fromIntegral (arTimeseriesQueryTimeoutMicros registry) / 1_000_000 :: Double)
+  timeoutSecs :: Word64
+  timeoutSecs = arTimeseriesQueryTimeoutSecs registry
 
 -- | Run an action, and report a synchronous exception through the given
 --   function, prefixed with a context, instead of letting it escape.

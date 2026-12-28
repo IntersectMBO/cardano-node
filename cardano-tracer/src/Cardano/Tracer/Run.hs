@@ -109,13 +109,14 @@ doRunCardanoTracer config stateDir tr protocolsBrake dpRequestors = do
     for_ mbPath \path -> do
       snaps <- PlainCBOR.readFileSnapshots path
       nowS  <- getPOSIXTime
-      let nowMs = floor (nowS * 1000) :: Word64
-          maxT  = maximum (0 : [ floor (PlainCBOR.timeStamp s * 1000) | s <- snaps ]) :: Word64
-          delta = nowMs - maxT
+      -- The shift is signed: a recording dated after "now" moves back.
+      let millis x = floor (x * 1000) :: Integer
+          latest   = maximum (0 : map (millis . PlainCBOR.timeStamp) snaps)
+          delta    = millis nowS - latest
       for_ snaps \(PlainCBOR.Snapshot node t scr) ->
         Timeseries.insert h
-          (Set.fromList [("node_name", node)])
-          (floor (t * 1000) + delta)
+          (Set.fromList [("node_name", node)])  -- the label the acceptors use
+          (fromInteger (max 0 (millis t + delta)) :: Word64)
           [ (k, PlainCBOR.numericValueToDouble v) | (k, v) <- M.toList scr ]
 
   !alarmRegistry    <- for (alarms config) (Alarms.newAlarmRegistry tr.assorted)

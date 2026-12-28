@@ -20,6 +20,9 @@ import           Cardano.Timeseries.Component (TimeseriesConfig (..), Timeseries
 import qualified Cardano.Timeseries.Component as Timeseries
 import           Cardano.Tracer.Configuration
 import           Cardano.Tracer.Handlers.Alarms.Registry
+import           Cardano.Tracer.Handlers.Alarms.TimeseriesRules (SamplePoint (..), SeriesKey (..),
+                   TimeseriesAlarmRule, loadTimeseriesState, ruleRequests,
+                   timeseriesRuleFromConfig)
 import           Cardano.Tracer.Handlers.Alarms.Types
 import           Cardano.Tracer.MetaTrace (TraceBundle (..), TracerTrace (..), mkTraceBundle)
 
@@ -29,6 +32,7 @@ import           Control.Monad (unless, when)
 import qualified Data.Aeson as Aeson
 import           Data.Foldable (for_)
 import           Data.IORef (atomicModifyIORef', newIORef, readIORef)
+import           Data.List (foldl', nub)
 import qualified Data.Map.Strict as Map
 import           Data.Maybe (mapMaybe)
 import qualified Data.Set as Set
@@ -65,11 +69,19 @@ tests = testGroup "Test.Alarms.Timeseries"
   , testGroup "state file"
       [ testProperty "an unwritable state path is traced, not thrown"   propStateSaveFailureTraced
       , testProperty "concurrent saves of two rules do not fail"        propConcurrentStateSaves
+      , testProperty "a restart with the saved state raises no alarm again" propStateSurvivesRestart
+      , testProperty "a state file that cannot be read is no state"     propUnreadableStateIsNoState
+      ]
+  , testGroup "series state machine (ruleRequests)"
+      [ testProperty "the state holds exactly the series true at the last evaluation" propSeriesStateBound
+      , testProperty "repeatEverySecs raises a reminder at each interval" propRepeatEvery
+      , testProperty "a series that clears and holds again raises a new alarm" propFlapping
+      , testProperty "a series that flaps faster than forSecs raises none" propFlappingBelowFor
       ]
   , testGroup "query timeout"
       [ testProperty "a timed-out query is traced and raises no alarm"  propTimedOutQueryTraced
       , testProperty "a slow query is abandoned at the timeout"         propSlowQueryCut
-      , testProperty "the timeout comes from alLimits, default 10 s"    propQueryTimeoutConfigured
+      , testProperty "the timeout comes from limits, default 10 s"      propQueryTimeoutConfigured
       ]
   -- Key Evolving Signatures.
   -- remainingKESPeriods_int now <= 42
@@ -417,33 +429,175 @@ withStatePath = bracket acquire release
     exists <- doesFileExist path
     when exists (removeFile path)
 
+-- | The rule's state survives a restart: a second registry, built from
+--   the same configuration, reads the state file and does not raise the
+--   alarm of a condition that still holds. Without the file it does, once
+--   @forSecs@ has passed again.
+propStateSurvivesRestart :: Property
+propStateSurvivesRestart = once $ ioProperty $ withStatePath \path -> do
+  (tracer, evalFailures) <- capturingTracer
+  let withState = (mkAlarmsConfig mempoolRule) { alTimeseriesStatePath = Just path }
+      evaluate registry handle ks = for_ ks (evaluateTimeseriesRules registry handle . roundTime)
+      history registry = readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+  (handle, firstRun) <- setupScenario tracer withState mempoolMetric (samplesEvery30s 60 (const 250))
+  evaluate firstRun handle [1 .. 24]
+  before    <- history firstRun
+  restarted <- newAlarmRegistry tracer withState
+  evaluate restarted handle [25 .. 50]
+  later     <- history restarted
+  forgetful <- newAlarmRegistry tracer (mkAlarmsConfig mempoolRule)
+  evaluate forgetful handle [25 .. 50]
+  control   <- history forgetful
+  failures  <- evalFailures
+  pure $ conjoin
+    [ counterexample "the first run" (expectOneAlarm mempoolRule before)
+    , counterexample "after a restart with the saved state" (expectNoAlarm later)
+    , counterexample "after a restart without it, the alarm is raised again"
+        (expectOneAlarm mempoolRule control)
+    , counterexample ("unexpected failures: " <> show failures) (null failures)
+    ]
+
+-- | A state file that is not what the tracer wrote is treated as no
+--   state, as a missing one is.
+propUnreadableStateIsNoState :: Property
+propUnreadableStateIsNoState = once $ ioProperty $ withStatePath \path -> do
+  missing <- loadTimeseriesState path
+  writeFile path "{ this is not the state"
+  garbage <- loadTimeseriesState path
+  writeFile path "{\"mempool-high\": 7}"
+  otherShape <- loadTimeseriesState path
+  pure $ conjoin
+    [ missing    === Map.empty
+    , garbage    === Map.empty
+    , otherShape === Map.empty
+    ]
+
+--------------------------------------------------------------------------------
+-- The series state machine, driven directly
+--------------------------------------------------------------------------------
+
+stateRule :: Word64 -> Maybe Word64 -> AlarmsTimeseriesRuleConfig
+stateRule forSecs repeatSecs = mempoolRule
+  { atsRuleId          = "state-machine"
+  , atsForSecs         = Just forSecs
+  , atsRepeatEverySecs = repeatSecs
+  }
+
+sampleOf :: Text -> Bool -> SamplePoint
+sampleOf node = SamplePoint (Map.singleton "node_name" node)
+
+keyOf :: Text -> SeriesKey
+keyOf node = SeriesKey ("node_name=" <> node)
+
+-- | Evaluate the rounds one after the other, 30 s apart, from an empty
+--   state; return the final state's keys and the source event ids of the
+--   alarms of each round.
+runRounds :: TimeseriesAlarmRule -> [[SamplePoint]] -> (Set.Set SeriesKey, [[Text]])
+runRounds rule rounds = (Map.keysSet final, reverse raised)
+ where
+  (final, raised) = foldl' step (Map.empty, []) (zip [1 ..] rounds)
+  step (state, acc) (k, samples) =
+    let (state', reqs) = ruleRequests rule (roundTime k) samples state
+    in (state', map irSourceEventId reqs : acc)
+
+-- | The bound on the rule state: whatever was evaluated before, the state
+--   holds a series if and only if it was true at the last evaluation. A
+--   series that turned false, or that is no longer in the result, is
+--   dropped, so the state cannot grow beyond the series of one result.
+propSeriesStateBound :: Property
+propSeriesStateBound =
+  forAll (elements [0, 30, 60, 600]) \forSecs ->
+  forAll (elements [Nothing, Just 30, Just 90]) \repeatSecs ->
+  forAll (listOf1 genRound) \rounds -> ioProperty do
+    rule <- timeseriesRuleFromConfig (stateRule forSecs repeatSecs)
+    let (keys, _)  = runRounds rule (map (map (uncurry sampleOf)) rounds)
+        trueAtLast = Set.fromList [ keyOf node | (node, True) <- last rounds ]
+    pure $ counterexample (show rounds) $
+      keys === trueAtLast
+ where
+  -- Each of five series is absent, false or true in a round.
+  genRound :: Gen [(Text, Bool)]
+  genRound = concat <$> traverse
+    (\node -> frequency [ (1, pure []), (1, pure [(node, False)]), (2, pure [(node, True)]) ])
+    ["a", "b", "c", "d", "e"]
+
+-- | While the condition holds, a rule with @repeatEverySecs: 90@ raises
+--   the first alarm and a reminder every third round (the rounds are 30 s
+--   apart); without @repeatEverySecs@ it raises the first alarm only.
+propRepeatEvery :: Property
+propRepeatEvery = once $ ioProperty do
+  repeating <- timeseriesRuleFromConfig (stateRule 0 (Just 90))
+  once'     <- timeseriesRuleFromConfig (stateRule 0 Nothing)
+  let holding         = replicate 10 [sampleOf "a" True]
+      (_, reminders)  = runRounds repeating holding
+      (_, noRepeat)   = runRounds once' holding
+  pure $ conjoin
+    [ counterexample (show reminders) $
+        map length reminders === [1, 0, 0, 1, 0, 0, 1, 0, 0, 1]
+    , counterexample "each reminder is an alarm of its own"
+        (let ids = concat reminders in nub ids === ids)
+    , map length noRepeat === [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ]
+
+-- | Edge-triggered: each time the condition holds again after it cleared,
+--   or after the series was missing, a new alarm is raised.
+propFlapping :: Property
+propFlapping = once $ ioProperty do
+  rule <- timeseriesRuleFromConfig (stateRule 0 Nothing)
+  let rounds = [ [sampleOf "a" True], [sampleOf "a" False], [sampleOf "a" True]
+               , [], [sampleOf "a" True], [sampleOf "a" True] ]
+      (_, raised) = runRounds rule rounds
+  pure $ conjoin
+    [ map length raised === [1, 0, 1, 0, 1, 0]
+    , counterexample "three alarms, three source event ids"
+        (length (nub (concat raised)) === 3)
+    ]
+
+-- | With @forSecs: 60@ a series that is true in every other round (30 s
+--   apart) never holds for long enough: clearing resets the wait.
+propFlappingBelowFor :: Property
+propFlappingBelowFor = once $ ioProperty do
+  rule <- timeseriesRuleFromConfig (stateRule 60 Nothing)
+  let flapping = take 20 (cycle [[sampleOf "a" True], [sampleOf "a" False]])
+      steady   = replicate 4 [sampleOf "a" True]
+  pure $ conjoin
+    [ counterexample "flapping" (concat (snd (runRounds rule flapping)) === [])
+    , counterexample "steady: pending in rounds 1 and 2, raised in round 3"
+        (map length (snd (runRounds rule steady)) === [0, 0, 1, 0])
+    ]
+
 --------------------------------------------------------------------------------
 -- Query timeout
 --------------------------------------------------------------------------------
 
 -- | With a zero timeout the query never runs: the rule traces the timeout
---   and raises no alarm, although the same data raises one without it.
+--   and raises no alarm, although the same data raises one with the
+--   default timeout. ('wellFormed' does not accept 0; the registry is
+--   built directly here.)
 propTimedOutQueryTraced :: Property
 propTimedOutQueryTraced = once $ ioProperty do
-  (tracer, evalFailures) <- capturingTracer
-  (handle, registry) <-
-    setupScenario tracer (mkAlarmsConfig (kesRuleWith 42)) kesMetric [(1_000, 7)]
-  evaluateTimeseriesRules (registry { arTimeseriesQueryTimeoutMicros = 0 }) handle (roundTime 1)
-  timedOut <- readHistoryFiltered registry Nothing 100 emptyAlarmFilter
-  failures <- evalFailures
-  evaluateTimeseriesRules registry handle (roundTime 1)
-  control  <- readHistoryFiltered registry Nothing 100 emptyAlarmFilter
+  let run timeoutSecs = do
+        (tracer, evalFailures) <- capturingTracer
+        (handle, registry) <-
+          setupScenario tracer (withQueryTimeout timeoutSecs (mkAlarmsConfig (kesRuleWith 42)))
+            kesMetric [(1_000, 7)]
+        evaluateTimeseriesRules registry handle (roundTime 1)
+        (,) <$> readHistoryFiltered registry Nothing 100 emptyAlarmFilter <*> evalFailures
+  (timedOut, failures) <- run (Just 0)
+  (control, _)         <- run Nothing
   pure $ conjoin
     [ expectNoAlarm timedOut
-    , failures === ["query timed out after 0.0 s"]
+    , failures === ["query timed out after 0 s"]
     , counterexample "without the timeout the same data raises the alarm"
         (length control === 1)
     ]
 
+withQueryTimeout :: Maybe Word64 -> AlarmsConfig -> AlarmsConfig
+withQueryTimeout secs cfg = cfg { alLimits = Just (AlarmsLimitsConfig Nothing secs) }
+
 -- | A query that would run for minutes: a range of about 10^8
---   one-millisecond steps. With a 100 ms timeout the rule gives up at
---   once; without the timeout the query runs on and 'within' fails the
---   property.
+--   one-millisecond steps. With a timeout of 1 s the rule gives up; without
+--   the timeout the query runs on and 'within' fails the property.
 propSlowQueryCut :: Property
 propSlowQueryCut = once . within 10_000_000 $ ioProperty do
   let rule = (kesRuleWith 42)
@@ -451,14 +605,14 @@ propSlowQueryCut = once . within 10_000_000 $ ioProperty do
         , atsQuery  = "sum_over_time (\\t -> " <> kesMetric <> " t)[now - 30h; now : 1ms] > 0"
         }
   (tracer, evalFailures) <- capturingTracer
-  (handle, registry) <- setupScenario tracer (mkAlarmsConfig rule) kesMetric [(1_000, 7)]
-  evaluateTimeseriesRules
-    (registry { arTimeseriesQueryTimeoutMicros = 100_000 }) handle (roundTime 1)
+  (handle, registry) <-
+    setupScenario tracer (withQueryTimeout (Just 1) (mkAlarmsConfig rule)) kesMetric [(1_000, 7)]
+  evaluateTimeseriesRules registry handle (roundTime 1)
   failures <- evalFailures
   events   <- readHistoryFiltered registry Nothing 100 emptyAlarmFilter
   pure $ conjoin
     [ expectNoAlarm events
-    , failures === ["query timed out after 0.1 s"]
+    , failures === ["query timed out after 1 s"]
     ]
 
 propQueryTimeoutConfigured :: Property
@@ -466,11 +620,10 @@ propQueryTimeoutConfigured = once $ ioProperty do
   bundle     <- mkTraceBundle (SeverityF (Just Warning))
   byDefault  <- newAlarmRegistry (assorted bundle) (mkAlarmsConfig mempoolRule)
   configured <- newAlarmRegistry (assorted bundle)
-                  (mkAlarmsConfig mempoolRule)
-                    { alLimits = Just (AlarmsLimitsConfig Nothing (Just 3)) }
+                  (withQueryTimeout (Just 3) (mkAlarmsConfig mempoolRule))
   pure $ conjoin
-    [ arTimeseriesQueryTimeoutMicros byDefault  === 10_000_000
-    , arTimeseriesQueryTimeoutMicros configured === 3_000_000
+    [ timeseriesQueryTimeoutSecs byDefault  === 10
+    , timeseriesQueryTimeoutSecs configured === 3
     ]
 
 --------------------------------------------------------------------------------

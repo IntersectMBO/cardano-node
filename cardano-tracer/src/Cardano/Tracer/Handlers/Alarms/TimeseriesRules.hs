@@ -22,10 +22,10 @@
 -- series republishes at that interval with a fresh window-index in the
 -- key.
 --
--- Errors and missing data are traced as health information; they never
--- publish false alarms. The registry bounds each query with a timeout
--- (@alcTimeseriesQueryTimeoutSecs@), so a pathological rule cannot keep
--- its evaluator busy indefinitely.
+-- A query that fails, or that takes longer than the registry's timeout
+-- (@limits.timeseriesQueryTimeoutSecs@), is traced and never publishes an
+-- alarm. Missing data is not an error and is not traced: a series that is
+-- absent from the result counts as false.
 module Cardano.Tracer.Handlers.Alarms.TimeseriesRules
   ( TimeseriesAlarmRule
   , tarRuleId
@@ -46,7 +46,7 @@ module Cardano.Tracer.Handlers.Alarms.TimeseriesRules
   ) where
 
 import           Cardano.Logging.Types (SeverityS)
-import           Cardano.Timeseries.API (Value (..))
+import           Cardano.Timeseries.API (Value (..), checkSyntax)
 import           Cardano.Timeseries.Domain.Instant (Instant (..))
 import           Cardano.Tracer.Configuration (AlarmSeverity (..),
                    AlarmsTimeseriesRuleConfig (..))
@@ -121,8 +121,15 @@ timeseriesAlarmSource = AlarmSource "timeseries"
 -- Config → runtime
 --------------------------------------------------------------------------------
 
+-- | A query that does not parse stops startup: it could never be
+--   evaluated. Whether its names are metrics is only known once the store
+--   has received them, so that is checked at each evaluation.
 timeseriesRuleFromConfig :: AlarmsTimeseriesRuleConfig -> IO TimeseriesAlarmRule
 timeseriesRuleFromConfig AlarmsTimeseriesRuleConfig{..} = do
+  for_ (either Just (const Nothing) (checkSyntax atsQuery)) \err ->
+    ioError . userError $
+      "alarms: the query of timeseries rule " <> Text.unpack atsRuleId
+        <> " does not parse: " <> Text.unpack err
   stateRef <- newIORef Map.empty
   pure TimeseriesAlarmRule
     { tarRuleId        = RuleId atsRuleId

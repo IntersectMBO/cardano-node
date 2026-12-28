@@ -3,6 +3,7 @@
 
 import qualified Cardano.Tracer.Test.Alarms.EscalationTests as AlarmsEscalation
 import qualified Cardano.Tracer.Test.Alarms.PagerDutyTests as AlarmsPagerDuty
+import qualified Cardano.Tracer.Test.Alarms.ServerTests as AlarmsServer
 import qualified Cardano.Tracer.Test.Alarms.Tests as Alarms
 import qualified Cardano.Tracer.Test.Alarms.TimeseriesTests as AlarmsTimeseries
 import qualified Cardano.Tracer.Test.DataPoint.Tests as DataPoint
@@ -55,6 +56,7 @@ main = do
        , AlarmsTimeseries.tests
        , AlarmsPagerDuty.tests
        , AlarmsEscalation.tests
+       , AlarmsServer.tests
 --       ,   Restart.tests ts
 --       ,   Queue.tests ts
        ])

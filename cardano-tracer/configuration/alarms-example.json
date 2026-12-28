@@ -12,28 +12,27 @@
     }
   ],
   "alarms": {
-    "alEndpoint": {
+    "endpoint": {
       "epHost": "127.0.0.1",
       "epPort": 1234
     },
-    "alAllowOpenProducer": true,
-    "alAllowHttp": true,
-    "alAuthentication": {
-      "aacProducers": [
+    "allowOpenProducer": true,
+    "authentication": {
+      "producers": [
         {
-          "pcName": "hermod-bridge",
-          "pcTokenFile": null,
-          "pcSource": "hermod-recon"
+          "name": "hermod-bridge",
+          "tokenFile": null,
+          "source": "hermod-recon"
         }
       ],
-      "aacReaders": [
+      "readers": [
         {
-          "rcName": "local-reader",
-          "rcTokenFile": "/tmp/cardano-tracer-alarms-demo/reader.token",
-          "rcAllowHistory": true
+          "name": "local-reader",
+          "tokenFile": "/tmp/cardano-tracer-alarms-demo/reader.token",
+          "allowHistory": true
         }
       ]
     },
-    "alConsumers": []
+    "consumers": []
   }
 }

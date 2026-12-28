@@ -259,18 +259,18 @@ instance ToJSON AlarmsEscalationConfig where
 --   designates the "open producer": ingress requests carrying no
 --   @Authorization@ header at all are attributed to it, with no token check.
 --   This is opt-in and deliberately narrow -- see 'wellFormed', which allows
---   at most one open producer, and only when @alAllowOpenProducer@ is
---   @Just True@.
+--   at most one open producer, and only with @allowOpenProducer: true@.
 data ProducerCredentialConfig = ProducerCredentialConfig
   { pcName      :: !Text
   , pcTokenFile :: !(Maybe FilePath)
   , pcSource    :: !Text
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass ToJSON
 
 instance FromJSON ProducerCredentialConfig where
-  parseJSON = genericParseJSON strictAlarmOptions
+  parseJSON = genericParseJSON (alarmOptions 2)
+instance ToJSON ProducerCredentialConfig where
+  toJSON = genericToJSON (alarmOptions 2)
 
 -- | A reader credential: a bearer token that grants history access, capped
 --   by an allowed (ceiling) filter that a caller's requested filter may
@@ -282,30 +282,33 @@ data ReaderCredentialConfig = ReaderCredentialConfig
   , rcFilter       :: !(Maybe AlarmFilterConfig)
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass ToJSON
 
 instance FromJSON ReaderCredentialConfig where
-  parseJSON = genericParseJSON strictAlarmOptions
+  parseJSON = genericParseJSON (alarmOptions 2)
+instance ToJSON ReaderCredentialConfig where
+  toJSON = genericToJSON (alarmOptions 2)
 
 data AlarmsAuthConfig = AlarmsAuthConfig
   { aacProducers :: ![ProducerCredentialConfig]
   , aacReaders   :: ![ReaderCredentialConfig]
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass ToJSON
 
 instance FromJSON AlarmsAuthConfig where
-  parseJSON = genericParseJSON strictAlarmOptions
+  parseJSON = genericParseJSON (alarmOptions 3)
+instance ToJSON AlarmsAuthConfig where
+  toJSON = genericToJSON (alarmOptions 3)
 
 data AlarmsRetentionConfig = AlarmsRetentionConfig
-  { arcMaxAgeSeconds :: !(Maybe Word64)
+  { arcMaxAgeSecs :: !(Maybe Word64)
   , arcMaxEvents     :: !(Maybe Word64)
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass ToJSON
 
 instance FromJSON AlarmsRetentionConfig where
-  parseJSON = genericParseJSON strictAlarmOptions
+  parseJSON = genericParseJSON (alarmOptions 3)
+instance ToJSON AlarmsRetentionConfig where
+  toJSON = genericToJSON (alarmOptions 3)
 
 -- | Operator-facing limits for the alarm subsystem. 'alcMaxEventBytes' caps
 --   the body of a submitted alarm (default 256 KiB). 'alcTimeseriesQueryTimeoutSecs'
@@ -317,10 +320,11 @@ data AlarmsLimitsConfig = AlarmsLimitsConfig
   , alcTimeseriesQueryTimeoutSecs    :: Maybe Word64
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass ToJSON
 
 instance FromJSON AlarmsLimitsConfig where
-  parseJSON = genericParseJSON strictAlarmOptions
+  parseJSON = genericParseJSON (alarmOptions 3)
+instance ToJSON AlarmsLimitsConfig where
+  toJSON = genericToJSON (alarmOptions 3)
 
 -- | A rule that raises an alarm for every received trace message whose
 --   severity is at or above @threshold@. @suppressForSecs@ (default 300)
@@ -383,7 +387,6 @@ data AlarmsConfig = AlarmsConfig
     --   restarts. 'Nothing' disables persistence.
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass ToJSON
 
 instance FromJSON AlarmsConfig where
   parseJSON v = do
@@ -392,29 +395,29 @@ instance FromJSON AlarmsConfig where
     _ <- withObject "AlarmsConfig"
            (\o -> explicitParseFieldMaybe
                     (withObject "Endpoint" (onlyKeys ["epHost", "epPort", "epForceSSL"]))
-                    o "alEndpoint")
+                    o "endpoint")
            v
-    -- Inject 'defaultRetention' when the YAML omits @alRetention@.
+    -- Inject 'defaultRetention' when the YAML omits @retention@.
     let v' = case v of
           Aeson.Object o
-            | not (KeyMap.member "alRetention" o) ->
-                Aeson.Object (KeyMap.insert "alRetention"
+            | not (KeyMap.member "retention" o) ->
+                Aeson.Object (KeyMap.insert "retention"
                                 (toJSON defaultRetention) o)
           _ -> v
-    genericParseJSON strictAlarmOptions v'
+    genericParseJSON (alarmOptions 2) v'
+instance ToJSON AlarmsConfig where
+  toJSON = genericToJSON (alarmOptions 2)
 
 -- | 7 days by age, 100,000 events by count.
 defaultRetention :: AlarmsRetentionConfig
 defaultRetention = AlarmsRetentionConfig (Just 604800) (Just 100000)
 
--- | Options for the generic 'FromJSON' instances of the @alarms@ section.
---   Unknown keys are an error. aeson ignores them by default, so a
---   misspelled optional key (@alRetention@, @alTraceRules@, …) would be
---   dropped without notice.
-strictAlarmOptions :: Options
-strictAlarmOptions = defaultOptions { rejectUnknownFields = True }
-
--- | Strip field's first @N@ characters, reject unknown keys, omit @Nothing@.
+-- | Options for the generic instances of the @alarms@ section. The keys an
+--   operator writes are plain camelCase: the record field without its
+--   prefix of @N@ characters (@alRetention@ is @retention@, @pcTokenFile@
+--   is @tokenFile@). Unknown keys are an error. aeson ignores them by
+--   default, so a misspelled optional key (@retention@, @traceRules@, …)
+--   would be dropped without notice. @Nothing@ is omitted when encoding.
 alarmOptions :: Int -> Options
 alarmOptions prefixLen = defaultOptions
   { fieldLabelModifier  = lowerFirst . drop prefixLen
@@ -433,9 +436,9 @@ lowerFirst :: String -> String
 lowerFirst (c : cs) = toLower c : cs
 lowerFirst []       = []
 
--- | The same check for the hand-written parsers of the @alarms@ section:
---   fail on any key outside the given list. A misspelled filter key, for
---   one, would otherwise widen the filter to match every alarm.
+-- | The same check for an object that is not parsed by the generic
+--   instances above (the shared 'Endpoint'): fail on any key outside the
+--   given list.
 onlyKeys :: [Aeson.Key] -> Aeson.Object -> Parser ()
 onlyKeys known o = case filter (`notElem` known) (KeyMap.keys o) of
   []      -> pure ()
@@ -572,6 +575,7 @@ wellFormed TracerConfig
   , hasPrometheus
   , hasTimeseries
   , alarms
+  , tlsCertificate
   , logging
   } =
   if null problems
@@ -592,12 +596,22 @@ wellFormed TracerConfig
     , check "alarms: no producer or reader credentials configured" . noCredentials =<< alarms
     , check "alarms: duplicate consumer names" . hasDuplicateConsumerNames =<< alarms
     , check "alarms: more than one open (tokenless) producer configured" . hasMultipleOpenProducers =<< alarms
-    , check "alarms: open (tokenless) producer requires alAllowOpenProducer: true" . openProducerWithoutAllowOpenProducer =<< alarms
-    , check "alarms: alcTimeseriesQueryTimeoutSecs must be between 1 and 86400" . badQueryTimeout =<< alarms
-    , check "alarms: alTimeseriesRules require hasTimeseries to be configured" $
+    , check "alarms: open (tokenless) producer requires allowOpenProducer: true" . openProducerWithoutAllowOpenProducer =<< alarms
+    , check "alarms: limits.timeseriesQueryTimeoutSecs must be between 1 and 86400" . badQueryTimeout =<< alarms
+    , check "alarms: timeseriesRules require hasTimeseries to be configured" $
         maybe False (timeseriesRulesWithoutTimeseries hasTimeseries) alarms
     , check "alarms: a consumer's retry needs maxAttempts 1..100, initialBackoffSecs >= 1 and maxBackoffSecs >= initialBackoffSecs" . badRetry =<< alarms
     , check "alarms: a stdout consumer's failTransient must not be negative" . negativeFailTransient =<< alarms
+    , check "alarms: a consumer's queueCapacity must be at least 1" . badQueueCapacity =<< alarms
+    , check "alarms: retention needs maxAgeSecs or maxEvents, and neither may be 0" . badRetention =<< alarms
+    , check "alarms: the endpoint asks for TLS (epForceSSL) but there is no tlsCertificate; configure one, or set allowHttp: true" $
+        maybe False (tlsWithoutCertificate (isNothing tlsCertificate)) alarms
+    , check "alarms: a reader's filter must not contain scope or labels, a history request cannot select them" . readerFilterWithScopeOrLabels =<< alarms
+    , check "alarms: a producer's source must not be trace or timeseries, the sources of the built-in rules" . reservedProducerSource =<< alarms
+    , check "alarms: duplicate ruleId in traceRules" . duplicateTraceRuleIds =<< alarms
+    , check "alarms: duplicate ruleId in timeseriesRules" . duplicateTimeseriesRuleIds =<< alarms
+    , check "alarms: a trace rule's suppressForSecs must be at least 1" . zeroSuppressFor =<< alarms
+    , check "alarms: a timeseries rule's evaluateEverySecs must be between 1 and 86400" . badEvaluateEvery =<< alarms
     ]
 
   -- NB. every internal service's endpoint port is included here, including
@@ -625,7 +639,7 @@ wellFormed TracerConfig
   -- | An open (tokenless) producer relaxes the alarm ingress endpoint's
   --   default deny-by-default authentication, so it is only accepted once an
   --   operator has explicitly acknowledged that with
-  --   @alAllowOpenProducer: true@.
+  --   @allowOpenProducer: true@.
   openProducerWithoutAllowOpenProducer :: AlarmsConfig -> Bool
   openProducerWithoutAllowOpenProducer AlarmsConfig{alAuthentication = AlarmsAuthConfig{aacProducers}, alAllowOpenProducer} =
     any isOpenProducer aacProducers && alAllowOpenProducer /= Just True
@@ -672,6 +686,60 @@ wellFormed TracerConfig
   negativeFailTransient :: AlarmsConfig -> Bool
   negativeFailTransient AlarmsConfig{alConsumers} =
     or [ n < 0 | AlarmsConsumerStdout{acsFailTransient = Just n} <- alConsumers ]
+
+  badQueueCapacity :: AlarmsConfig -> Bool
+  badQueueCapacity AlarmsConfig{alConsumers} = any (maybe False (< 1) . consumerQueueCapacity) alConsumers
+
+  consumerQueueCapacity :: AlarmsConsumerConfig -> Maybe Int
+  consumerQueueCapacity AlarmsConsumerLog{}                       = Nothing
+  consumerQueueCapacity AlarmsConsumerWebhook{acwQueueCapacity}   = acwQueueCapacity
+  consumerQueueCapacity AlarmsConsumerPagerDuty{acpQueueCapacity} = acpQueueCapacity
+  consumerQueueCapacity AlarmsConsumerFile{acfQueueCapacity}      = acfQueueCapacity
+  consumerQueueCapacity AlarmsConsumerStdout{acsQueueCapacity}    = acsQueueCapacity
+
+  -- | Without any limit the history and its idempotency index grow for as
+  --   long as the tracer runs; a limit of 0 would empty them at every prune.
+  badRetention :: AlarmsConfig -> Bool
+  badRetention AlarmsConfig{alRetention = AlarmsRetentionConfig{arcMaxAgeSecs, arcMaxEvents}} =
+       (isNothing arcMaxAgeSecs && isNothing arcMaxEvents)
+    || arcMaxAgeSecs == Just 0
+    || arcMaxEvents  == Just 0
+
+  -- | The alarm requests carry bearer tokens, so the endpoint does not fall
+  --   back to plain HTTP by itself, as the other endpoints do.
+  tlsWithoutCertificate :: Bool -> AlarmsConfig -> Bool
+  tlsWithoutCertificate noCertificate AlarmsConfig{alEndpoint, alAllowHttp} =
+    epForceSSL alEndpoint == Just True && noCertificate && alAllowHttp /= Just True
+
+  -- | Such a reader would get @403@ for every request: a requested filter
+  --   may only narrow the reader's own, and cannot name a scope or a label.
+  readerFilterWithScopeOrLabels :: AlarmsConfig -> Bool
+  readerFilterWithScopeOrLabels AlarmsConfig{alAuthentication = AlarmsAuthConfig{aacReaders}} =
+    or [ not (null (fromMaybe mempty afcScope)) || not (null (fromMaybe mempty afcLabels))
+       | ReaderCredentialConfig{rcFilter = Just AlarmFilterConfig{afcScope, afcLabels}} <- aacReaders ]
+
+  -- | A producer with one of these sources could post alarms as a built-in
+  --   rule, and take the idempotency keys of the rule's own alarms.
+  reservedProducerSource :: AlarmsConfig -> Bool
+  reservedProducerSource AlarmsConfig{alAuthentication = AlarmsAuthConfig{aacProducers}} =
+    any ((`elem` ["trace", "timeseries"]) . pcSource) aacProducers
+
+  -- | The rule id is part of an alarm's idempotency key and the key of a
+  --   timeseries rule's saved state.
+  duplicateTraceRuleIds, duplicateTimeseriesRuleIds :: AlarmsConfig -> Bool
+  duplicateTraceRuleIds AlarmsConfig{alTraceRules} =
+    hasDuplicates (map atrRuleId (fromMaybe [] alTraceRules))
+  duplicateTimeseriesRuleIds AlarmsConfig{alTimeseriesRules} =
+    hasDuplicates (map atsRuleId (fromMaybe [] alTimeseriesRules))
+
+  zeroSuppressFor :: AlarmsConfig -> Bool
+  zeroSuppressFor AlarmsConfig{alTraceRules} =
+    any ((== Just 0) . atrSuppressForSecs) (fromMaybe [] alTraceRules)
+
+  -- | The upper bound keeps the interval in microseconds well inside 'Int'.
+  badEvaluateEvery :: AlarmsConfig -> Bool
+  badEvaluateEvery AlarmsConfig{alTimeseriesRules} =
+    any ((\secs -> secs < 1 || secs > 86400) . atsEvaluateEverySecs) (fromMaybe [] alTimeseriesRules)
 
   consumerName :: AlarmsConsumerConfig -> Text
   consumerName AlarmsConsumerLog{aclName}       = aclName

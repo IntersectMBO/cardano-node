@@ -42,18 +42,18 @@ import           Cardano.Tracer.Handlers.Alarms.PagerDuty (defaultPagerDutyUrl, 
 import           Cardano.Tracer.Handlers.Alarms.Types
 import           Cardano.Tracer.MetaTrace (TracerTrace (..), Trace, traceWith)
 
-import           Control.Exception (IOException, SomeException, try)
+import           Control.Exception (IOException, try)
 import           Data.Aeson (encode)
 import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy as LBS
 import           Data.IORef (IORef, atomicModifyIORef', newIORef)
 import           Data.Maybe (fromMaybe)
 import           Data.Text (Text)
 import qualified Data.Text as Text
+import           Data.Text.Encoding (encodeUtf8)
 import           Data.Word (Word64)
-import           Network.HTTP.Client (HttpException (..), Manager, RequestBody (..),
-                   defaultManagerSettings, httpLbs, method, newManager, parseRequest, requestBody,
+import           Network.HTTP.Client (HttpException (..), Manager, Request, RequestBody (..),
+                   httpNoBody, method, newManager, parseRequest, redirectCount, requestBody,
                    requestHeaders, responseStatus)
 import           Network.HTTP.Client.TLS (tlsManagerSettings)
 import           Network.HTTP.Types (Header, Status (..))
@@ -74,8 +74,9 @@ consumerPath = \case
 
 -- | Translate a config entry into a runtime consumer. Credential files (the
 --   webhook's bearer token, PagerDuty's routing key) are read here, once; a
---   missing or empty file stops startup, and so does a @file@ consumer's
---   file that cannot be opened for appending.
+--   missing or empty file stops startup, and so do a @file@ consumer's
+--   file that cannot be opened for appending and a @webhook@ or @pagerduty@
+--   URL that is not an http(s) URL.
 consumerFromConfig :: AlarmsConsumerConfig -> IO AlarmConsumer
 consumerFromConfig = \case
   AlarmsConsumerLog{aclName, aclEnabled, aclFilter} -> pure ConsumerLog
@@ -129,7 +130,7 @@ consumerFromConfig = \case
       }
  where
   jsonHeader = ("Content-Type", "application/json")
-  bearerHeader = maybe [] \t -> [("Authorization", "Bearer " <> BSC.pack (Text.unpack t))]
+  bearerHeader = maybe [] \t -> [("Authorization", "Bearer " <> encodeUtf8 t)]
 
 filterOf :: Maybe AlarmFilterConfig -> AlarmFilter
 filterOf = maybe emptyAlarmFilter filterFromConfig
@@ -179,10 +180,15 @@ stdoutRetry = fileRetry
 retryPolicy :: RetryDefaults -> Maybe AlarmsRetryConfig -> RetryPolicy
 retryPolicy (RetryDefaults attempts initial longest) cfg = RetryPolicy
   { rpMaxAttempts    = max 1 (pick arpMaxAttempts attempts)
-  , rpInitialBackoff = fromIntegral (pick arpInitialBackoffSecs initial)
-  , rpMaxBackoff     = fromIntegral (pick arpMaxBackoffSecs longest)
+  , rpInitialBackoff = fromIntegral first
+  -- A configured first wait above the type's longest wait raises the
+  -- longest wait, unless that is configured too ('wellFormed' then checks
+  -- their order): the first wait is the one that was asked for.
+  , rpMaxBackoff     = fromIntegral (fromMaybe (max first longest) (cfg >>= arpMaxBackoffSecs))
   }
  where
+  first = pick arpInitialBackoffSecs initial
+
   pick :: (AlarmsRetryConfig -> Maybe a) -> a -> a
   pick field dflt = fromMaybe dflt (cfg >>= field)
 
@@ -201,9 +207,12 @@ data HttpTarget = HttpTarget
 
 httpPath :: HttpTarget -> Bool -> Maybe AlarmFilterConfig -> Maybe Int -> RetryPolicy -> IO AlarmConsumer
 httpPath target enabled mFilter mCapacity policy = do
-  manager <- if "https://" `Text.isPrefixOf` htUrl target
-               then newManager tlsManagerSettings
-               else newManager defaultManagerSettings
+  -- The URL is not part of the message: it may hold a secret.
+  base <- either (const (ioError (userError (Text.unpack
+            ("alarms: the url of " <> htKind target <> " consumer " <> htName target
+               <> " is not a valid http(s) URL"))))) pure
+            =<< try @HttpException (parseRequest (Text.unpack (htUrl target)))
+  manager <- newManager tlsManagerSettings  -- serves http and https
   pure $ ConsumerPath DeliveryPath
     { dpKind     = htKind target
     , dpName     = htName target
@@ -211,24 +220,25 @@ httpPath target enabled mFilter mCapacity policy = do
     , dpFilter   = filterOf mFilter
     , dpCapacity = capacityOf mCapacity
     , dpRetry    = policy
-    , dpDeliver  = post target manager
+    , dpDeliver  = post target base manager
     }
 
-post :: HttpTarget -> Manager -> AlarmEvent -> IO DeliveryResult
-post HttpTarget{htUrl, htHeaders, htBody} manager ev = do
-  reqR <- try @SomeException (parseRequest (Text.unpack htUrl))
-  case reqR of
-    Left e -> pure (DeliveryFailed ("cannot parse URL: " <> tshow e) False)
-    Right base -> do
-      let req = base
-            { method         = "POST"
-            , requestBody    = RequestBodyLBS (htBody ev)
-            , requestHeaders = htHeaders
-            }
-      respR <- try @HttpException (httpLbs req manager)
-      pure case respR of
-        Left  e    -> DeliveryFailed ("network error: " <> describe e) True
-        Right resp -> classify (statusCode (responseStatus resp))
+-- | One POST. Redirects are not followed: the library would repeat a
+--   redirected POST as a GET without the alarm (@302@, @303@), or send the
+--   credentials on to the host it is redirected to (@307@, @308@). The
+--   answer's body is not read; only its status counts.
+post :: HttpTarget -> Request -> Manager -> AlarmEvent -> IO DeliveryResult
+post HttpTarget{htHeaders, htBody} base manager ev = do
+  let req = base
+        { method         = "POST"
+        , requestBody    = RequestBodyLBS (htBody ev)
+        , requestHeaders = htHeaders
+        , redirectCount  = 0
+        }
+  respR <- try @HttpException (httpNoBody req manager)
+  pure case respR of
+    Left  e    -> DeliveryFailed ("network error: " <> describe e) True
+    Right resp -> classify (statusCode (responseStatus resp))
  where
   -- Without the request: its body holds PagerDuty's routing key, and the
   --   reason is traced.
@@ -237,10 +247,12 @@ post HttpTarget{htUrl, htHeaders, htBody} manager ev = do
     InvalidUrlException url reason -> Text.pack (url <> ": " <> reason)
 
 -- | Any 2xx is success; PagerDuty, for one, answers @202 Accepted@. A rate
---   limit and server errors may pass; another client error will not.
+--   limit and server errors may pass; another client error will not, and
+--   neither will a redirect: the configured URL is not the endpoint.
 classify :: Int -> DeliveryResult
 classify code
   | code >= 200 && code < 300 = DeliverySucceeded
+  | code >= 300 && code < 400 = DeliveryFailed ("redirect " <> tshow code <> ", not followed") False
   | code == 429               = DeliveryFailed "429 rate-limited" True
   | code >= 500 && code < 600 = DeliveryFailed ("server " <> tshow code) True
   | code >= 400 && code < 500 = DeliveryFailed ("client " <> tshow code) False

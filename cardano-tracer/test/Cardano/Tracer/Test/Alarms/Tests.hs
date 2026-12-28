@@ -21,7 +21,8 @@ import           Cardano.Tracer.Handlers.Alarms.Auth (ProducerCredential (..), b
                    loadCredentials, lookupProducer, openProducer)
 import           Cardano.Tracer.Handlers.Alarms.Consumers (AlarmConsumer (..), classify,
                    consumerFromConfig)
-import           Cardano.Tracer.Handlers.Alarms.Escalation (DeliveryPath (..), DeliveryResult (..))
+import           Cardano.Tracer.Handlers.Alarms.Escalation (DeliveryPath (..), DeliveryResult (..),
+                   RetryPolicy (..))
 import           Cardano.Tracer.Handlers.Alarms.PagerDuty (dedupKey, pagerDutyEvent,
                    pagerDutySeverity)
 import           Cardano.Tracer.Handlers.Alarms.Registry
@@ -29,8 +30,10 @@ import           Cardano.Tracer.Handlers.Alarms.Store
 import           Cardano.Tracer.Handlers.Alarms.Types
 import           Cardano.Tracer.MetaTrace (TraceBundle (..), mkTraceBundle)
 
+import           Control.Concurrent (threadDelay)
 import           Control.Concurrent.Async (forConcurrently)
 import           Control.Exception (IOException, bracket, try)
+import           Control.Monad (void)
 import           Data.Aeson (decode, encode)
 import qualified Data.Aeson as Aeson
 
@@ -40,6 +43,8 @@ import           Data.ByteString (ByteString)
 import qualified Data.ByteString.Lazy as BSL
 import           Data.Either (isLeft)
 import           Data.Foldable (traverse_)
+import           Data.Traversable (for)
+import           Data.Word (Word64)
 import qualified Data.List as List
 import           Data.List.NonEmpty (NonEmpty (..))
 import           Data.Map.Strict (Map)
@@ -76,7 +81,8 @@ tests = testGroup "Test.Alarms"
       , testProperty "prune then resubmit issues a fresh eventId"    propPruneThenResubmit
       , testProperty "cursor is strictly monotonic across inserts"   propCursorMonotonic
       , testProperty "retention maxEvents keeps the newest maxN"     propRetentionMaxEvents
-      , testProperty "retention maxAgeSeconds drops only older events" propRetentionMaxAge
+      , testProperty "retention maxAgeSecs drops only older events" propRetentionMaxAge
+      , testProperty "the cursors of a later run are above an earlier run's" propCursorsGrowAcrossRuns
       , testProperty "readHistory after=cursor returns what follows" propHistoryAfterExclusive
       ]
   , testGroup "filter algebra"
@@ -96,9 +102,9 @@ tests = testGroup "Test.Alarms"
   , testGroup "producer auth"
       [ testProperty "open producer resolves for headerless requests"      propOpenProducerHonored
       , testProperty "unrecognised token is rejected despite open producer" propWrongTokenRejectedWithOpenProducer
-      , testProperty "wellFormed accepts a single open producer with alAllowOpenProducer" propOpenProducerAllowedWhenWellFormed
+      , testProperty "wellFormed accepts a single open producer with allowOpenProducer" propOpenProducerAllowedWhenWellFormed
       , testProperty "wellFormed rejects more than one open producer"      propRejectsMultipleOpenProducers
-      , testProperty "wellFormed rejects an open producer without alAllowOpenProducer" propRejectsOpenProducerWithoutAllowOpenProducer
+      , testProperty "wellFormed rejects an open producer without allowOpenProducer" propRejectsOpenProducerWithoutAllowOpenProducer
       , testProperty "empty producer or reader token file stops startup"   propEmptyTokenFileRejected
       , testProperty "an empty bearer value carries no token"              propEmptyBearerIsNoToken
       ]
@@ -108,6 +114,10 @@ tests = testGroup "Test.Alarms"
   , testGroup "file consumer"
       [ testProperty "writes one JSON line per alarm to the configured path" propFileConsumerWrites
       , testProperty "a write failure is a retryable failed delivery"        propFileConsumerWriteFailed
+      ]
+  , testGroup "http delivery"
+      [ testProperty "a redirect is a permanent failure"                     propClassifyRedirect
+      , testProperty "a first wait above the default longest raises it"      propRetryInitialAboveDefault
       ]
   , testGroup "pagerduty"
       [ testProperty "severity maps onto PagerDuty's four levels"    propPdSeverityTable
@@ -122,14 +132,22 @@ tests = testGroup "Test.Alarms"
       ]
   , testGroup "config strictness"
       [ testProperty "every alarm config object rejects an unknown key" propUnknownKeysRejected
-      , testProperty "an unknown key in alEndpoint is rejected"         propUnknownEndpointKeyRejected
+      , testProperty "an unknown key in endpoint is rejected"           propUnknownEndpointKeyRejected
       , testProperty "configuration/alarms-example.json is valid"      propExampleConfigValid
       , testProperty "wellFormed bounds a consumer's retry policy"       propRetryBounds
       , testProperty "wellFormed rejects a negative failTransient"       propNegativeFailTransient
       ]
   , testGroup "limits"
-      [ testProperty "alLimits without the query timeout still decodes"  propLimitsWithoutTimeout
+      [ testProperty "limits without the query timeout still decodes"    propLimitsWithoutTimeout
       , testProperty "wellFormed bounds the query timeout to 1..86400 s" propQueryTimeoutBounds
+      ]
+  , testGroup "startup checks"
+      [ testProperty "wellFormed rejects each alarm misconfiguration"    propStartupChecks
+      , testProperty "wellFormed accepts the valid neighbours"           propStartupChecksAccept
+      , testProperty "an omitted retention is the default"               propRetentionDefault
+      , testProperty "a token shared by two credentials stops startup"   propDuplicateTokensRejected
+      , testProperty "a query that does not parse stops startup"         propBadQueryStopsStartup
+      , testProperty "a url that is no http(s) URL stops startup"        propBadUrlStopsStartup
       ]
   ]
 
@@ -465,7 +483,7 @@ testAlarmsConfig = AlarmsConfig
   { alEndpoint          = Endpoint "127.0.0.1" 0 Nothing
   , alAllowOpenProducer = Just True
   , alAllowHttp         = Just True
-  , alRetention         = AlarmsRetentionConfig Nothing Nothing
+  , alRetention         = defaultRetention
   , alLimits            = Nothing
   , alEscalation        = Nothing
   , alAuthentication    = AlarmsAuthConfig [] []
@@ -720,12 +738,12 @@ propRejectsMultipleOpenProducers =
         }
 
 -- | A single open producer still requires an explicit
---   @alAllowOpenProducer: true@ acknowledgement; 'Nothing' and 'Just False'
+--   @allowOpenProducer: true@ acknowledgement; 'Nothing' and 'Just False'
 --   are both rejected.
 propRejectsOpenProducerWithoutAllowOpenProducer :: Property
 propRejectsOpenProducerWithoutAllowOpenProducer =
   forAll genShortText \name -> forAll (elements [Nothing, Just False]) \allowOpen ->
-    expectRejectedContaining "requires alAllowOpenProducer" $
+    expectRejectedContaining "requires allowOpenProducer" $
       tracerConfigWithAlarms testAlarmsConfig
         { alAllowOpenProducer = allowOpen
         , alAuthentication    = AlarmsAuthConfig [openProducerConfig name] []
@@ -902,18 +920,19 @@ propPdDuplicateName = once $
 -- File consumer
 --------------------------------------------------------------------------------
 
--- | A delivery on the file path appends one JSON-encoded 'AlarmEvent' to the
---   configured file. Decoding the file's contents yields the same event back.
+-- | Each delivery on the file path appends one line, the JSON-encoded
+--   'AlarmEvent': the file's lines decode to the delivered events, in order.
+--   Several events, so that a path that overwrote the file would fail.
 propFileConsumerWrites :: Property
-propFileConsumerWrites = forAll genEvent \ev -> ioProperty $ withTempPath \path -> do
+propFileConsumerWrites = forAll (listOf1 genEvent) \evs -> ioProperty $ withTempPath \path -> do
   consumer <- consumerFromConfig (fileConsumerAt path)
-  result   <- deliverOn consumer ev
+  results  <- traverse (deliverOn consumer) evs
   contents <- BSL.readFile path
+  let fileLines = BSL.split 10 contents
   pure $ conjoin
-    [ result === Just DeliverySucceeded
-    , case decode contents of
-        Just ev' -> ev === ev'
-        Nothing  -> counterexample ("decode failed; got: " <> show contents) (property False)
+    [ results === map (const (Just DeliverySucceeded)) evs
+    , counterexample "the file must end with a newline" (last fileLines === "")
+    , map decode (init fileLines) === map Just evs
     ]
 
 -- | A write that fails (here: the file's directory is gone) is a failed
@@ -1000,8 +1019,8 @@ propUnknownEndpointKeyRejected :: Property
 propUnknownEndpointKeyRejected = once $
   let json = case Aeson.toJSON sampleAlarmsConfig of
         Aeson.Object o
-          | Just endpoint <- KeyMap.lookup "alEndpoint" o ->
-              Aeson.Object (KeyMap.insert "alEndpoint" (insertKey "epFroceSSL" endpoint) o)
+          | Just endpoint <- KeyMap.lookup "endpoint" o ->
+              Aeson.Object (KeyMap.insert "endpoint" (insertKey "epFroceSSL" endpoint) o)
         other -> other
   in case parseEither (Aeson.parseJSON @AlarmsConfig) json of
        Left err -> counterexample err (property ("epFroceSSL" `List.isInfixOf` err))
@@ -1045,17 +1064,17 @@ propExampleConfigValid = once $ ioProperty do
 -- | Configurations written before the query timeout existed keep working.
 propLimitsWithoutTimeout :: Property
 propLimitsWithoutTimeout = once $
-  Aeson.eitherDecode "{\"alcMaxEventBytes\":4096}"
+  Aeson.eitherDecode "{\"maxEventBytes\":4096}"
     === Right (AlarmsLimitsConfig (Just 4096) Nothing)
 
 -- | 0 would time out every query, and the value must fit in 'Int' as
 --   microseconds.
 propQueryTimeoutBounds :: Property
 propQueryTimeoutBounds = once $ conjoin
-  [ counterexample ("alcTimeseriesQueryTimeoutSecs = " <> show secs) $
+  [ counterexample ("timeseriesQueryTimeoutSecs = " <> show secs) $
       case wellFormed (withTimeout secs) of
         Left msg -> counterexample msg $
-          not accepted && "alcTimeseriesQueryTimeoutSecs" `List.isInfixOf` msg
+          not accepted && "timeseriesQueryTimeoutSecs" `List.isInfixOf` msg
         Right () -> counterexample "accepted" accepted
   | (secs, accepted) <- [(0, False), (1, True), (10, True), (86_400, True), (86_401, False)]
   ]
@@ -1187,3 +1206,256 @@ sampleAlarmsConfig = AlarmsConfig
   , alTimeseriesRules     = Just [sampleTimeseriesRule]
   , alTimeseriesStatePath = Just "/var/lib/cardano-tracer/alarm-state.json"
   }
+
+--------------------------------------------------------------------------------
+-- Startup checks
+--------------------------------------------------------------------------------
+
+-- | An alarm section that passes 'wellFormed', to vary one thing at a time.
+validAlarms :: AlarmsConfig
+validAlarms = testAlarmsConfig
+  { alAuthentication = AlarmsAuthConfig [openProducerConfig "p"] [] }
+
+timeseriesEndpoint :: TracerConfig -> TracerConfig
+timeseriesEndpoint cfg = cfg { hasTimeseries = Just (Endpoint "127.0.0.1" 3300 Nothing) }
+
+aTimeseriesRule :: Text -> AlarmsTimeseriesRuleConfig
+aTimeseriesRule rid = AlarmsTimeseriesRuleConfig
+  { atsRuleId            = rid
+  , atsSummary           = Nothing
+  , atsSeverity          = AlarmSeverity Warning
+  , atsQuery             = "m now > 1"
+  , atsEvaluateEverySecs = 30
+  , atsForSecs           = Nothing
+  , atsRepeatEverySecs   = Nothing
+  , atsLabels            = Nothing
+  }
+
+aTraceRule :: Text -> Maybe Word64 -> AlarmsTraceRuleConfig
+aTraceRule rid suppress = AlarmsTraceRuleConfig rid Nothing (AlarmSeverity Error) suppress Nothing
+
+aReader :: AlarmFilterConfig -> ReaderCredentialConfig
+aReader f = ReaderCredentialConfig
+  { rcName = "r", rcTokenFile = "/run/r.token", rcAllowHistory = Just True, rcFilter = Just f }
+
+noFilterConfig :: AlarmFilterConfig
+noFilterConfig = AlarmFilterConfig Nothing Nothing Nothing Nothing Nothing
+
+tlsEndpoint :: Endpoint
+tlsEndpoint = Endpoint "127.0.0.1" 0 (Just True)
+
+-- | Each misconfiguration that would otherwise only show while the tracer
+--   runs, or not at all, is rejected by 'wellFormed' with its own message.
+propStartupChecks :: Property
+propStartupChecks = once $ conjoin
+  [ counterexample what (expectRejectedContaining message cfg)
+  | (what, message, cfg) <-
+      [ ( "a retention without any limit", "retention needs"
+        , with \c -> c { alRetention = AlarmsRetentionConfig Nothing Nothing } )
+      , ( "a retention with maxAgeSecs 0", "retention needs"
+        , with \c -> c { alRetention = AlarmsRetentionConfig (Just 0) (Just 10) } )
+      , ( "a retention with maxEvents 0", "retention needs"
+        , with \c -> c { alRetention = AlarmsRetentionConfig (Just 10) (Just 0) } )
+      , ( "TLS without a certificate", "asks for TLS"
+        , with \c -> c { alEndpoint = tlsEndpoint, alAllowHttp = Nothing } )
+      , ( "TLS without a certificate, allowHttp false", "asks for TLS"
+        , with \c -> c { alEndpoint = tlsEndpoint, alAllowHttp = Just False } )
+      , ( "a reader filter with a scope", "must not contain scope or labels"
+        , with \c -> c { alAuthentication = AlarmsAuthConfig []
+            [aReader noFilterConfig { afcScope = Just (Map.singleton "nodeId" "n") }] } )
+      , ( "a reader filter with labels", "must not contain scope or labels"
+        , with \c -> c { alAuthentication = AlarmsAuthConfig []
+            [aReader noFilterConfig { afcLabels = Just (Map.singleton "team" "ops") }] } )
+      , ( "a producer with the source trace", "must not be trace or timeseries"
+        , with \c -> c { alAuthentication = AlarmsAuthConfig
+            [ProducerCredentialConfig "p" (Just "/run/p.token") "trace"] [] } )
+      , ( "a producer with the source timeseries", "must not be trace or timeseries"
+        , with \c -> c { alAuthentication = AlarmsAuthConfig
+            [ProducerCredentialConfig "p" (Just "/run/p.token") "timeseries"] [] } )
+      , ( "two trace rules with one ruleId", "duplicate ruleId in traceRules"
+        , with \c -> c { alTraceRules = Just [aTraceRule "r" Nothing, aTraceRule "r" (Just 60)] } )
+      , ( "two timeseries rules with one ruleId", "duplicate ruleId in timeseriesRules"
+        , timeseriesEndpoint $ with \c -> c
+            { alTimeseriesRules = Just [aTimeseriesRule "r", (aTimeseriesRule "r") { atsQuery = "m now > 2" }] } )
+      , ( "a trace rule with suppressForSecs 0", "suppressForSecs must be at least 1"
+        , with \c -> c { alTraceRules = Just [aTraceRule "r" (Just 0)] } )
+      , ( "a timeseries rule with evaluateEverySecs 0", "evaluateEverySecs must be between"
+        , timeseriesEndpoint $ with \c -> c
+            { alTimeseriesRules = Just [(aTimeseriesRule "r") { atsEvaluateEverySecs = 0 }] } )
+      , ( "a timeseries rule with evaluateEverySecs 86401", "evaluateEverySecs must be between"
+        , timeseriesEndpoint $ with \c -> c
+            { alTimeseriesRules = Just [(aTimeseriesRule "r") { atsEvaluateEverySecs = 86401 }] } )
+      , ( "timeseries rules without hasTimeseries", "timeseriesRules require hasTimeseries"
+        , with \c -> c { alTimeseriesRules = Just [aTimeseriesRule "r"] } )
+      , ( "a queueCapacity of 0", "queueCapacity must be at least 1"
+        , with \c -> c { alConsumers =
+            [AlarmsConsumerStdout "out" Nothing Nothing (Just 0) Nothing Nothing Nothing] } )
+      ]
+  ]
+ where
+  with f = tracerConfigWithAlarms (f validAlarms)
+
+-- | The control for 'propStartupChecks': the same configurations, one step
+--   to the valid side, pass. Without it the rejections could all be due to
+--   something else in the fixture.
+propStartupChecksAccept :: Property
+propStartupChecksAccept = once $ conjoin
+  [ counterexample what (wellFormed cfg === Right ())
+  | (what, cfg) <-
+      [ ( "the fixture itself", with id )
+      , ( "a retention by age only"
+        , with \c -> c { alRetention = AlarmsRetentionConfig (Just 1) Nothing } )
+      , ( "a retention by count only"
+        , with \c -> c { alRetention = AlarmsRetentionConfig Nothing (Just 1) } )
+      , ( "TLS without a certificate, allowHttp true"
+        , with \c -> c { alEndpoint = tlsEndpoint, alAllowHttp = Just True } )
+      , ( "TLS with a certificate"
+        , (with \c -> c { alEndpoint = tlsEndpoint, alAllowHttp = Nothing })
+            { tlsCertificate = Just (Certificate "cert.pem" "key.pem" Nothing) } )
+      , ( "a reader filter with source, ruleId and minSeverity"
+        , with \c -> c { alAuthentication = AlarmsAuthConfig []
+            [aReader (AlarmFilterConfig (Just "trace") (Just "r") (Just (AlarmSeverity Warning))
+                        Nothing Nothing)] } )
+      , ( "two rules with different ruleIds, of either kind"
+        , timeseriesEndpoint $ with \c -> c
+            { alTraceRules      = Just [aTraceRule "r" (Just 1), aTraceRule "s" Nothing]
+            , alTimeseriesRules = Just [aTimeseriesRule "r", (aTimeseriesRule "s") { atsEvaluateEverySecs = 86400 }]
+            } )
+      , ( "a queueCapacity of 1"
+        , with \c -> c { alConsumers =
+            [AlarmsConsumerStdout "out" Nothing Nothing (Just 1) Nothing Nothing Nothing] } )
+      ]
+  ]
+ where
+  with f = tracerConfigWithAlarms (f validAlarms)
+
+-- | Without a @retention@ key the alarms are still pruned: by the default.
+propRetentionDefault :: Property
+propRetentionDefault = once $
+  case Aeson.eitherDecode minimalAlarms of
+    Left err  -> counterexample err False
+    Right cfg -> conjoin
+      [ alRetention cfg === defaultRetention
+      , defaultRetention === AlarmsRetentionConfig (Just 604800) (Just 100000)
+      ]
+ where
+  minimalAlarms = BSL.concat
+    [ "{\"endpoint\":{\"epHost\":\"127.0.0.1\",\"epPort\":3210},"
+    , "\"authentication\":{\"producers\":[],\"readers\":[]},\"consumers\":[]}"
+    ]
+
+-- | Two producers, or two readers, with one token: a request with that
+--   token could be either of them.
+propDuplicateTokensRejected :: Property
+propDuplicateTokensRejected = forAll genShortText \token -> ioProperty $
+  withTokenFile token \file1 -> withTokenFile (token <> "\n") \file2 -> do
+    let producer name file = ProducerCredentialConfig name (Just file) "test-src"
+        reader   name file = ReaderCredentialConfig name file (Just True) Nothing
+    producers <- try @IOException . void $
+      loadCredentials (AlarmsAuthConfig [producer "a" file1, producer "b" file2] [])
+    readers   <- try @IOException . void $
+      loadCredentials (AlarmsAuthConfig [] [reader "a" file1, reader "b" file2])
+    -- One token for a producer and for a reader is no clash: the tables
+    -- are separate.
+    mixed     <- try @IOException . void $
+      loadCredentials (AlarmsAuthConfig [producer "a" file1] [reader "b" file2])
+    pure $ conjoin
+      [ counterexample "two producers with one token must be rejected" (isLeft producers)
+      , counterexample "two readers with one token must be rejected"   (isLeft readers)
+      , counterexample "a producer and a reader may share a token"     (not (isLeft mixed))
+      ]
+
+-- | A rule whose query can never be evaluated is reported when the tracer
+--   starts, not at every evaluation.
+propBadQueryStopsStartup :: Property
+propBadQueryStopsStartup = once $ ioProperty do
+  bundle <- mkTraceBundle (SeverityF (Just Warning))
+  let registryWith q = try @IOException . void $ newAlarmRegistry (assorted bundle) validAlarms
+        { alTimeseriesRules = Just [(aTimeseriesRule "broken") { atsQuery = q }] }
+  bad  <- registryWith "m now >"
+  good <- registryWith "m now > 1"
+  pure $ conjoin
+    [ case bad of
+        Left e   -> counterexample (show e) $
+          ("rule broken does not parse" `List.isInfixOf` show e)
+        Right () -> counterexample "a query that does not parse was accepted" False
+    , counterexample ("a query that parses was rejected: " <> show good) (not (isLeft good))
+    ]
+
+-- | A webhook or PagerDuty URL that cannot be posted to is reported when
+--   the tracer starts. The message does not repeat the URL, which may hold
+--   a secret.
+propBadUrlStopsStartup :: Property
+propBadUrlStopsStartup = once $ ioProperty do
+  let webhook url = AlarmsConsumerWebhook "hook" Nothing Nothing url Nothing Nothing Nothing
+      build       = try @IOException . void . consumerFromConfig . webhook
+  noUrl     <- build "not a url/SECRET"
+  otherUrl  <- build "ftp://example.org/SECRET"
+  httpUrl   <- build "http://127.0.0.1:1/hook"
+  httpsUrl  <- build "https://example.org/hook"
+  pure $ conjoin
+    [ counterexample (show bad) $ case bad of
+        Left e   -> ("consumer hook is not a valid http(s) URL" `List.isInfixOf` show e)
+                      && not ("SECRET" `List.isInfixOf` show e)
+        Right () -> False
+    | bad <- [noUrl, otherUrl]
+    ] .&&. conjoin
+    [ counterexample (show ok) (not (isLeft ok)) | ok <- [httpUrl, httpsUrl] ]
+
+--------------------------------------------------------------------------------
+-- HTTP delivery
+--------------------------------------------------------------------------------
+
+-- | A redirect is not followed and cannot pass later: the URL is wrong.
+propClassifyRedirect :: Property
+propClassifyRedirect = once $ conjoin
+  [ counterexample (show code) $ case classify code of
+      DeliveryFailed _ retryable -> not retryable
+      DeliverySucceeded          -> False
+  | code <- [300, 301, 302, 303, 307, 308, 399]
+  ]
+
+-- | A configured first wait is not cut down to the type's default longest
+--   wait (60 s for a webhook).
+propRetryInitialAboveDefault :: Property
+propRetryInitialAboveDefault = once $ ioProperty do
+  let webhook retry = AlarmsConsumerWebhook "hook" Nothing Nothing "http://127.0.0.1:1/hook"
+                        Nothing Nothing (Just retry)
+      waits consumer = case consumer of
+        ConsumerPath path -> Just (rpInitialBackoff (dpRetry path), rpMaxBackoff (dpRetry path))
+        ConsumerLog{}     -> Nothing
+      policyOf = fmap waits . consumerFromConfig . webhook
+  onlyInitial <- policyOf (AlarmsRetryConfig Nothing (Just 120) Nothing)
+  both        <- policyOf (AlarmsRetryConfig Nothing (Just 120) (Just 600))
+  defaults    <- policyOf (AlarmsRetryConfig Nothing Nothing Nothing)
+  pure $ conjoin
+    [ onlyInitial === Just (120, 120)
+    , both        === Just (120, 600)
+    , defaults    === Just (1, 60)
+    ]
+
+--------------------------------------------------------------------------------
+-- Cursors across runs
+--------------------------------------------------------------------------------
+
+-- | The history is lost at a restart, but a cursor a reader kept from the
+--   earlier run must still be below every cursor of the new run, or the
+--   reader would miss alarms. Two stores, the second created later, stand
+--   for the two runs. The event ids still count from 0 in each run.
+propCursorsGrowAcrossRuns :: Property
+propCursorsGrowAcrossRuns = forAll (chooseInt (1, 50)) \n -> ioProperty do
+  now     <- getCurrentTime
+  earlier <- newAlarmStore (AlarmsRetentionConfig Nothing Nothing)
+  olds    <- for [1 .. n] \i -> do
+    req <- mkRequestFromParts (Text.pack (show i)) Error
+    insertOrGetExisting earlier testSource now req
+  threadDelay 2_000  -- the later run starts at a later millisecond
+  later   <- newAlarmStore (AlarmsRetentionConfig Nothing Nothing)
+  req     <- mkRequestFromParts "first-of-the-later-run" Error
+  (new, newEv, _) <- insertOrGetExisting later testSource now req
+  pure $ conjoin
+    [ counterexample "a cursor of the earlier run is not below the later run's first"
+        (property (all (\(old, _, _) -> old < new) olds))
+    , counterexample ("eventId " <> show (eventId newEv))
+        (property ("-0" `Text.isSuffixOf` eventId newEv))
+    ]

@@ -1,26 +1,37 @@
 # ChangeLog
 
+## NEXT
+
+* Alarm service, off unless the configuration has an `alarms` section.
+  Reference in `docs/cardano-tracer.md` (section Alarms), quick start in
+  `docs/alarm-system-howto.md`.
+  * Producers post alarms over HTTP with bearer tokens read from files;
+    submissions are idempotent, and readers page through a history API. The
+    history is kept in memory, for 7 days and 100000 alarms unless `retention`
+    says otherwise.
+  * Trace rules raise alarms for trace messages at or above a severity.
+    Timeseries rules evaluate queries on the timeseries store (needs
+    `hasTimeseries`), with `forSecs`, `repeatEverySecs`, persisted state and a
+    per-query timeout (`limits.timeseriesQueryTimeoutSecs`, default 10 s).
+  * Consumers: `log`, `webhook`, `pagerduty` (Events API v2), `file` and
+    `stdout` (for tests: it can be made to fail on purpose). Every one but
+    `log` is a delivery path, retried by an escalation manager up to a
+    per-consumer `retry` policy, with a trace for every state (escalating,
+    retrying, delivered, permanently failed, cancelled at shutdown). A delivery
+    does not follow redirects.
+  * The keys under `alarms` are plain camelCase names. Unknown keys stop the
+    tracer at startup, and so does a configuration that could not work: TLS
+    without a certificate, a query that does not parse, a URL that is not
+    http(s), a reader's filter that no request could satisfy.
+  * For local testing, `TIMESERIES_PRELOAD` loads a recorded snapshot file into
+    the timeseries store at startup, shifted so the latest sample lands at
+    "now".
+
 ## 0.5.1 (December 2026)
 
 * Updated to `ouroboros-network-3.0` and `cardano-diffusion-2.0`.
 * Standard handles now always use UTF-8 (on Windows also the console code page),
   independent of the system code page or locale.
-* Alarm service, off unless the configuration has an `alarms` section. Producers
-  post alarms over HTTP with bearer tokens read from files; submissions are
-  idempotent, and readers page through a history API. Trace rules raise alarms
-  for trace messages at or above a severity; timeseries rules evaluate queries
-  on the timeseries store (needs `hasTimeseries`), with `for`, `repeatEvery`,
-  persisted state and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`,
-  default 10 s). Consumers: `log`, `webhook`, `pagerduty` (Events API v2),
-  `file` and `stdout` (for tests: it can be made to fail on purpose); every one
-  but `log` is a delivery path, retried by an escalation
-  manager up to a per-consumer `retry` policy, with a trace for every state
-  (escalating, retrying, delivered, permanently failed, cancelled at shutdown).
-  Unknown keys under `alarms` stop the tracer at startup. For local testing,
-  `TIMESERIES_PRELOAD` loads a recorded snapshot file into the timeseries store
-  at startup, shifted so the latest sample lands at "now". Reference in
-  `docs/cardano-tracer.md` (section Alarms), quick start in
-  `docs/alarm-system-howto.md`.
 
 ## 0.5.0 (June 2026)
 * Timeseries query endpoint: `POST /timeseries/query` now expects an

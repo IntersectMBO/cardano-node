@@ -41,8 +41,8 @@ import           Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.IO as TIO
 import           Data.Time.Clock (getCurrentTime)
-import           Network.HTTP.Types (Header, Status, hAuthorization, hContentType, status202,
-                   status400, status429, status500)
+import           Network.HTTP.Types (Header, Status, hAuthorization, hContentType, hLocation,
+                   status202, status302, status307, status400, status429, status500, statusCode)
 import           Network.Wai (Application, rawPathInfo, requestHeaders, requestMethod, responseLBS,
                    strictRequestBody)
 import           Network.Wai.Handler.Warp (testWithApplication)
@@ -62,6 +62,8 @@ tests = testGroup "Test.Alarms.PagerDuty"
   , testProperty "400 fails at once, without a retry"          (once propPermanentOutcome)
   , testProperty "500s are retried until maxAttempts"          (once propExhaustedOutcome)
   , testProperty "retry policy: configured fields and defaults" (once propRetryPolicyConfig)
+  , testProperty "302: not followed, failed at once"            (once (propRedirectNotFollowed status302))
+  , testProperty "307: not followed, the token stays here"      (once (propRedirectNotFollowed status307))
   ]
 
 -- | A @202@ is a delivery: exactly one request, carrying the event shape
@@ -213,6 +215,38 @@ propWebhookBearer = ioProperty $
               , (eventId <$> (decode seenBody :: Maybe AlarmEvent)) === Just (eventId ev)
               ]
 
+-- | A redirect is not followed. The fake endpoint would answer the
+--   redirected request with @202@: a client that followed a @302@ would
+--   repeat the POST as a GET without the alarm and report a delivery; one
+--   that followed a @307@ would send the token on. Here the alarm fails at
+--   once, and the endpoint sees the one POST only.
+propRedirectNotFollowed :: Status -> Property
+propRedirectNotFollowed redirect = ioProperty $
+  withFakeEndpoint [redirect, status202] \seen baseUrl ->
+    withKeyFile "webhook-token\n" \tokenFile ->
+      withPath AlarmsConsumerWebhook
+        { acwName            = "hook"
+        , acwEnabled         = Nothing
+        , acwFilter          = Nothing
+        , acwUrl             = baseUrl <> "/hook"
+        , acwBearerTokenFile = Just tokenFile
+        , acwQueueCapacity   = Nothing
+        , acwRetry           = Nothing
+        }
+        \escalateIt traces -> do
+          sampleEvent >>= escalateIt
+          evs    <- waitForOutcome traces
+          first  <- timeout 5_000_000 (readChan seen)
+          second <- timeout 300_000 (readChan seen)
+          pure $ conjoin
+            [ counterexample (show evs) $ outcomes evs ===
+                [ "escalating"
+                , "failed 1: redirect " <> Text.pack (show (statusCode redirect)) <> ", not followed" ]
+            , counterexample "the POST" $
+                fmap (\Seen{..} -> (seenMethod, seenPath)) first === Just ("POST", "/hook")
+            , counterexample "a second request: the redirect was followed" (isNothing second)
+            ]
+
 --------------------------------------------------------------------------------
 -- Fake Events API
 --------------------------------------------------------------------------------
@@ -235,7 +269,10 @@ fakeEventsApi script seen req respond = do
     [s]        -> pure ([s], s)
     s : rest   -> pure (rest, s)
     []         -> pure ([], status202)
-  respond $ responseLBS status [(hContentType, "application/json")]
+  -- A redirect names another path of this endpoint, which would answer
+  -- with the next status of the script, were it followed.
+  let location = [ (hLocation, "/redirected") | statusCode status `div` 100 == 3 ]
+  respond $ responseLBS status ((hContentType, "application/json") : location)
     "{\"status\":\"success\",\"message\":\"Event processed\",\"dedup_key\":\"test\"}"
 
 -- | Escalates alarms to a @pagerduty@ consumer that points at a fresh fake

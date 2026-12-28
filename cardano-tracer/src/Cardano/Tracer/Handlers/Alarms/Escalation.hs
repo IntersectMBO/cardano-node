@@ -42,6 +42,7 @@ module Cardano.Tracer.Handlers.Alarms.Escalation
   , escalate
   , cancelEscalations
   , escalationStates
+  , attemptDeadlineSecs
   ) where
 
 import           Cardano.Tracer.Handlers.Alarms.Types
@@ -332,12 +333,26 @@ minimumMay [] = Nothing
 minimumMay xs = Just (minimum xs)
 
 -- | One attempt. A synchronous exception from the path is a retryable
---   failure, not a crash of the worker; cancellation is rethrown.
+--   failure, not a crash of the worker; cancellation is rethrown. So is an
+--   attempt that has no result after 'attemptDeadlineSecs': a path has one
+--   worker, and an attempt that never returned would hold up every later
+--   alarm of the path.
 attemptSafely :: (AlarmEvent -> IO DeliveryResult) -> AlarmEvent -> IO DeliveryResult
-attemptSafely deliver ev = deliver ev `catch` \(e :: SomeException) ->
-  case fromException e :: Maybe SomeAsyncException of
-    Just _  -> throwIO e
-    Nothing -> pure (DeliveryFailed ("exception: " <> Text.pack (displayException e)) True)
+attemptSafely deliver ev = do
+  result <- timeout (attemptDeadlineSecs * 1_000_000) $
+    deliver ev `catch` \(e :: SomeException) ->
+      case fromException e :: Maybe SomeAsyncException of
+        Just _  -> throwIO e
+        Nothing -> pure (DeliveryFailed ("exception: " <> Text.pack (displayException e)) True)
+  pure case result of
+    Just r  -> r
+    Nothing -> DeliveryFailed
+      ("no result within " <> Text.pack (show attemptDeadlineSecs) <> " s") True
+
+-- | How long one attempt may take, in seconds. Above the HTTP client's own
+--   30 s for connecting and the answer's status line and headers.
+attemptDeadlineSecs :: Int
+attemptDeadlineSecs = 60
 
 -- | Drop the finished escalations older than 'emKeepFinished', and the
 --   oldest finished ones beyond the path's capacity; return what is left.

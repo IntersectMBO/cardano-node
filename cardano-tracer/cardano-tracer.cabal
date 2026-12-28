@@ -297,6 +297,7 @@ test-suite cardano-tracer-test
   other-modules:        Cardano.Tracer.Test.Alarms.Tests
                         Cardano.Tracer.Test.Alarms.EscalationTests
                         Cardano.Tracer.Test.Alarms.PagerDutyTests
+                        Cardano.Tracer.Test.Alarms.ServerTests
                         Cardano.Tracer.Test.Alarms.TimeseriesTests
                         Cardano.Tracer.Test.Forwarder
                         Cardano.Tracer.Test.DataPoint.Tests
@@ -322,6 +323,7 @@ test-suite cardano-tracer-test
                       , extra
                       , filepath
                       , generic-data
+                      , http-client
                       , http-types
                       , network
                       , network-mux
@@ -424,6 +426,9 @@ test-suite cardano-tracer-alarms-smoke
                       , network
                       , process
                       , temporary
+
+  -- 'waitForProcess' must not stop the suite's own timeout from firing.
+  ghc-options:          -threaded
 
 benchmark cardano-tracer-bench
   import:               project-config
