@@ -15,18 +15,19 @@ module Cardano.Tracer.Test.Alarms.Tests
   ) where
 
 import           Cardano.Logging (DetailLevel (..), SeverityF (..), SeverityS (..),
-                   TraceObject (..), contramapM')
+                   TraceObject (..))
 import           Cardano.Tracer.Configuration
 import           Cardano.Tracer.Handlers.Alarms.Auth (ProducerCredential (..), bearerToken,
                    loadCredentials, lookupProducer, openProducer)
-import           Cardano.Tracer.Handlers.Alarms.Consumers (AlarmConsumer (..), Outcome (..),
-                   classify, consumerFromConfig, dispatch)
+import           Cardano.Tracer.Handlers.Alarms.Consumers (AlarmConsumer (..), classify,
+                   consumerFromConfig)
+import           Cardano.Tracer.Handlers.Alarms.Escalation (DeliveryPath (..), DeliveryResult (..))
 import           Cardano.Tracer.Handlers.Alarms.PagerDuty (dedupKey, pagerDutyEvent,
                    pagerDutySeverity)
 import           Cardano.Tracer.Handlers.Alarms.Registry
 import           Cardano.Tracer.Handlers.Alarms.Store
 import           Cardano.Tracer.Handlers.Alarms.Types
-import           Cardano.Tracer.MetaTrace (TraceBundle (..), TracerTrace (..), mkTraceBundle)
+import           Cardano.Tracer.MetaTrace (TraceBundle (..), mkTraceBundle)
 
 import           Control.Concurrent.Async (forConcurrently)
 import           Control.Exception (IOException, bracket, try)
@@ -38,7 +39,6 @@ import           Data.Aeson.Types (parseEither)
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString.Lazy as BSL
 import           Data.Either (isLeft)
-import           Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import           Data.Foldable (traverse_)
 import qualified Data.List as List
 import           Data.List.NonEmpty (NonEmpty (..))
@@ -52,7 +52,9 @@ import           Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSec
 import           Network.HTTP.Types (hAuthorization)
 import           Network.Wai (Request, defaultRequest, requestHeaders)
 import           Paths_cardano_tracer (getDataFileName)
-import           System.Directory (getTemporaryDirectory, removeFile)
+import           System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive,
+                   removeFile)
+import           System.FilePath ((</>))
 import           System.IO (hClose, openTempFile)
 
 import           Test.Tasty
@@ -105,7 +107,7 @@ tests = testGroup "Test.Alarms"
       ]
   , testGroup "file consumer"
       [ testProperty "writes one JSON line per alarm to the configured path" propFileConsumerWrites
-      , testProperty "write failure traces TracerAlarmDropped"               propFileConsumerWriteFailed
+      , testProperty "a write failure is a retryable failed delivery"        propFileConsumerWriteFailed
       ]
   , testGroup "pagerduty"
       [ testProperty "severity maps onto PagerDuty's four levels"    propPdSeverityTable
@@ -463,6 +465,7 @@ testAlarmsConfig = AlarmsConfig
   , alAllowHttp         = Just True
   , alRetention         = AlarmsRetentionConfig Nothing Nothing
   , alLimits            = Nothing
+  , alEscalation        = Nothing
   , alAuthentication    = AlarmsAuthConfig [] []
   , alConsumers         = []
   , alTraceRules      = Just
@@ -798,12 +801,13 @@ propPdEventShape = forAll genEvent \ev0 -> forAll (chooseInt (0, 2000)) \n ->
 
 propClassify :: Property
 propClassify = once $ conjoin
-  [ classify 200 === Delivered
-  , classify 202 === Delivered
-  , classify 204 === Delivered
-  , classify 400 === PermanentFailure "client 400"
-  , classify 429 === Transient "429 rate-limited"
-  , classify 503 === Transient "server 503"
+  [ classify 200 === DeliverySucceeded
+  , classify 202 === DeliverySucceeded
+  , classify 204 === DeliverySucceeded
+  , classify 400 === DeliveryFailed "client 400" False
+  , classify 404 === DeliveryFailed "client 404" False
+  , classify 429 === DeliveryFailed "429 rate-limited" True
+  , classify 503 === DeliveryFailed "server 503" True
   ]
 
 propPdConsumerConfig :: Property
@@ -825,7 +829,7 @@ propPdConsumerConfig = once $ conjoin
     , acpRoutingKeyFile = "/run/key"
     , acpUrl            = Nothing
     , acpQueueCapacity  = Nothing
-    , acpMaxBackoffSecs = Nothing
+    , acpRetry          = Nothing
     }
   -- Spelled out, not as an update of 'minimal': a record update on the sum
   -- type 'AlarmsConsumerConfig' fails -Wincomplete-record-updates on GHC 9.12.
@@ -836,20 +840,19 @@ propPdConsumerConfig = once $ conjoin
     , acpRoutingKeyFile = "/run/key"
     , acpUrl            = Just "http://127.0.0.1:9999/v2/enqueue"
     , acpQueueCapacity  = Just 10
-    , acpMaxBackoffSecs = Just 30
+    , acpRetry          = Just (AlarmsRetryConfig (Just 4) Nothing (Just 30))
     }
 
 propPdEmptyKeyRejected :: Property
 propPdEmptyKeyRejected = once $ ioProperty $ withTokenFile "  \n" \keyFile -> do
-  bundle <- mkTraceBundle (SeverityF (Just Warning))
-  r <- try @IOException $ consumerFromConfig (assorted bundle) AlarmsConsumerPagerDuty
+  r <- try @IOException $ consumerFromConfig AlarmsConsumerPagerDuty
          { acpName           = "oncall"
          , acpEnabled        = Nothing
          , acpFilter         = Nothing
          , acpRoutingKeyFile = keyFile
          , acpUrl            = Nothing
          , acpQueueCapacity  = Nothing
-         , acpMaxBackoffSecs = Nothing
+         , acpRetry          = Nothing
          }
   pure (counterexample "an empty routing key must be rejected" (isLeft r))
 
@@ -880,7 +883,7 @@ propWebhookTokenConfig = once $ conjoin
     , acwUrl             = "https://example.org/hook"
     , acwBearerTokenFile = Just "/run/token"
     , acwQueueCapacity   = Nothing
-    , acwMaxBackoffSecs  = Nothing
+    , acwRetry           = Nothing
     }
 
 propPdDuplicateName :: Property
@@ -897,49 +900,52 @@ propPdDuplicateName = once $
 -- File consumer
 --------------------------------------------------------------------------------
 
--- | A file consumer appends one JSON-encoded 'AlarmEvent' per dispatch to the
---   configured path. Decoding the file's contents yields the same event back.
+-- | A delivery on the file path appends one JSON-encoded 'AlarmEvent' to the
+--   configured file. Decoding the file's contents yields the same event back.
 propFileConsumerWrites :: Property
 propFileConsumerWrites = forAll genEvent \ev -> ioProperty $ withTempPath \path -> do
-  bundle   <- mkTraceBundle (SeverityF (Just Warning))
-  consumer <- consumerFromConfig (assorted bundle) (fileConsumerAt path)
-  dispatch (assorted bundle) consumer ev
-  -- Close the consumer's append handle before reading; GHC's I/O manager
-  -- refuses to open a file for read that it already has open for append.
-  case consumer of
-    ConsumerFile{cfHandle} -> hClose cfHandle
-    _                      -> pure ()
+  consumer <- consumerFromConfig (fileConsumerAt path)
+  result   <- deliverOn consumer ev
   contents <- BSL.readFile path
-  pure $ case decode contents of
-    Just ev' -> ev === ev'
-    Nothing  -> counterexample ("decode failed; got: " <> show contents) (property False)
+  pure $ conjoin
+    [ result === Just DeliverySucceeded
+    , case decode contents of
+        Just ev' -> ev === ev'
+        Nothing  -> counterexample ("decode failed; got: " <> show contents) (property False)
+    ]
 
--- | When the file consumer's write fails (handle closed under it), the
---   dispatch returns without throwing and traces 'TracerAlarmDropped' with a
---   "write failed" reason.
+-- | A write that fails (here: the file's directory is gone) is a failed
+--   delivery that may be retried, not an exception.
 propFileConsumerWriteFailed :: Property
-propFileConsumerWriteFailed = forAll genEvent \ev -> ioProperty $ withTempPath \path -> do
-  ref <- newIORef []
-  let tracer = contramapM' $
-        either (const (pure ())) (\t -> atomicModifyIORef' ref \ts -> (t : ts, ())) . snd
-  consumer <- consumerFromConfig tracer (fileConsumerAt path)
-  case consumer of
-    ConsumerFile{cfHandle} -> hClose cfHandle
-    _                      -> pure ()
-  dispatch tracer consumer ev
-  evs <- reverse <$> readIORef ref
-  pure $ counterexample ("expected a TracerAlarmDropped; got: " <> show evs)
-    (any isDropped evs)
- where
-  isDropped TracerAlarmDropped{} = True
-  isDropped _                    = False
+propFileConsumerWriteFailed = forAll genEvent \ev -> ioProperty do
+  tmpDir      <- getTemporaryDirectory
+  (dir, hdl)  <- openTempFile tmpDir "alarm-file-consumer"  -- a unique name for the directory
+  hClose hdl
+  removeFile dir
+  createDirectory dir
+  let path = dir </> "alarms.jsonl"
+  consumer <- consumerFromConfig (fileConsumerAt path)
+  removeDirectoryRecursive dir
+  result <- deliverOn consumer ev
+  pure $ counterexample ("expected a retryable failure; got: " <> show result) $
+    case result of
+      Just (DeliveryFailed reason True) -> "write failed" `Text.isPrefixOf` reason
+      _                                 -> False
+
+-- | One attempt on a consumer that is a delivery path.
+deliverOn :: AlarmConsumer -> AlarmEvent -> IO (Maybe DeliveryResult)
+deliverOn consumer ev = case consumer of
+  ConsumerPath DeliveryPath{dpDeliver} -> Just <$> dpDeliver ev
+  ConsumerLog{}                        -> pure Nothing
 
 fileConsumerAt :: FilePath -> AlarmsConsumerConfig
 fileConsumerAt path = AlarmsConsumerFile
-  { acfName    = "test-file"
-  , acfEnabled = Nothing
-  , acfFilter  = Nothing
-  , acfPath    = path
+  { acfName          = "test-file"
+  , acfEnabled       = Nothing
+  , acfFilter        = Nothing
+  , acfPath          = path
+  , acfQueueCapacity = Nothing
+  , acfRetry         = Nothing
   }
 
 -- | Fresh empty file path on disk; removed after use.
@@ -1079,7 +1085,7 @@ sampleWebhookConsumer = AlarmsConsumerWebhook
   , acwUrl             = "https://example.org/hook"
   , acwBearerTokenFile = Just "/run/hook.token"
   , acwQueueCapacity   = Just 10
-  , acwMaxBackoffSecs  = Just 30
+  , acwRetry           = Just (AlarmsRetryConfig (Just 5) (Just 2) (Just 30))
   }
 
 samplePagerDutyConsumer :: AlarmsConsumerConfig
@@ -1090,7 +1096,7 @@ samplePagerDutyConsumer = AlarmsConsumerPagerDuty
   , acpRoutingKeyFile = "/run/pd.key"
   , acpUrl            = Just "https://events.eu.pagerduty.com/v2/enqueue"
   , acpQueueCapacity  = Just 10
-  , acpMaxBackoffSecs = Just 300
+  , acpRetry          = Just (AlarmsRetryConfig Nothing Nothing (Just 300))
   }
 
 sampleTraceRule :: AlarmsTraceRuleConfig
@@ -1121,6 +1127,7 @@ sampleAlarmsConfig = AlarmsConfig
   , alAllowHttp           = Just True
   , alRetention           = AlarmsRetentionConfig (Just 600) (Just 1000)
   , alLimits              = Just (AlarmsLimitsConfig (Just 4096) (Just 10))
+  , alEscalation          = Just (AlarmsEscalationConfig (Just 600))
   , alAuthentication      = sampleAuth
   , alConsumers           = [sampleLogConsumer, sampleWebhookConsumer, samplePagerDutyConsumer]
   , alTraceRules          = Just [sampleTraceRule]

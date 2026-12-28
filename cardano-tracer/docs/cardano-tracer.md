@@ -681,17 +681,27 @@ The required field `alConsumers` lists the consumers; the list may be empty. Eve
 | `type` | Fields | What it does |
 | --- | --- | --- |
 | `log` | — | traces each matching alarm as `Tracer.AlarmDispatched` |
-| `webhook` | `url` (required), `bearerTokenFile`, `queueCapacity` (default 1000), `maxBackoffSecs` (default 60) | POSTs the alarm's JSON to `url`, with `Authorization: Bearer` and the token from `bearerTokenFile` if given |
-| `pagerduty` | `routingKeyFile` (required), `url` (default `https://events.pagerduty.com/v2/enqueue`), `queueCapacity` (default 1000), `maxBackoffSecs` (default 300) | sends a PagerDuty Events API v2 `trigger`, as described in [alarm-pagerduty-sync.md](alarm-pagerduty-sync.md) |
+| `webhook` | `url` (required), `bearerTokenFile`, `queueCapacity` (default 1000), `retry` | POSTs the alarm's JSON to `url`, with `Authorization: Bearer` and the token from `bearerTokenFile` if given |
+| `pagerduty` | `routingKeyFile` (required), `url` (default `https://events.pagerduty.com/v2/enqueue`), `queueCapacity` (default 1000), `retry` | sends a PagerDuty Events API v2 `trigger`, as described in [alarm-pagerduty-sync.md](alarm-pagerduty-sync.md) |
+| `file` | `path` (required), `queueCapacity` (default 1000), `retry` | appends the alarm's JSON to `path`, one line per alarm; the file is opened for each alarm, so it can be rotated |
 
-`webhook` and `pagerduty` deliver through a bounded queue per consumer, one alarm at a time and in order:
+Every type but `log` is a delivery path. An alarm is escalated to each path whose filter it matches, and each path handles it on its own:
 
-- any `2xx` response counts as delivered;
-- `429`, `5xx` and network errors are retried, waiting 1 second and then twice as long each time, up to `maxBackoffSecs`. There is no limit on the number of retries;
-- other `4xx` responses drop the alarm;
-- when the queue is full, new alarms are dropped.
+- The path makes one attempt. For `webhook` and `pagerduty`, any `2xx` response counts as delivered; `429`, `5xx` and network errors may pass later, other `4xx` responses will not. For `file`, a failed write may pass later.
+- A failure that may pass later is retried after a wait: the first wait is `initialBackoffSecs`, each further one twice as long, up to `maxBackoffSecs`, and there are at most `maxAttempts` attempts in all.
+- Any other failure, or the failure of the last attempt, is permanent for that path.
+- A path holds at most `queueCapacity` alarms that are not finished yet; one more fails at once, with the reason `queue full`.
+- When `cardano-tracer` stops, the alarms that are not finished are cancelled.
 
-Retries and drops are reported on standard error only. `Tracer.AlarmDispatched` means the alarm was queued, not that it was delivered.
+A path makes one attempt at a time, and an alarm that waits for a retry does not hold up newer ones. The optional object `retry` has the fields `maxAttempts` (1 to 100), `initialBackoffSecs` (at least 1) and `maxBackoffSecs` (at least `initialBackoffSecs`); each one left out has the default of the type:
+
+| `type` | `maxAttempts` | `initialBackoffSecs` | `maxBackoffSecs` |
+| --- | --- | --- | --- |
+| `webhook` | 8 | 1 | 60 |
+| `pagerduty` | 12 | 1 | 300 |
+| `file` | 3 | 1 | 10 |
+
+Every change of an alarm's state on a path is traced: `Tracer.AlarmEscalating` when the path takes it, `Tracer.AlarmRetrying` after each failed attempt that is retried, then one of `Tracer.AlarmDelivered`, `Tracer.AlarmPermanentlyFailed` and `Tracer.AlarmCancelled`. A finished state is kept for `alEscalation.keepFinishedSecs` seconds (default 3600), and a path keeps at most `queueCapacity` of them.
 
 A webhook's token goes into the file named by `bearerTokenFile`; a `bearerToken` field stops `cardano-tracer`, because the configuration is traced at startup. Token and routing-key files are read at startup, even for a consumer with `"enabled": false`.
 
@@ -776,7 +786,8 @@ The request must be at least as narrow as the reader's `rcFilter`: it has to rep
 - an `epHost` that is empty, or a port used by another service;
 - a token, `bearerTokenFile` or `routingKeyFile` that is missing or empty;
 - a webhook with a `bearerToken` field;
-- an `alcTimeseriesQueryTimeoutSecs` outside 1 to 86400.
+- an `alcTimeseriesQueryTimeoutSecs` outside 1 to 86400;
+- a consumer's `retry` with `maxAttempts` outside 1 to 100, an `initialBackoffSecs` of 0, or a `maxBackoffSecs` below `initialBackoffSecs`.
 
 ### Traces
 
@@ -786,7 +797,12 @@ The request must be at least as narrow as the reader's `rcFilter`: it has to rep
 | `Tracer.AlarmAccepted` | Info | a new alarm was stored |
 | `Tracer.AlarmDuplicate` | Debug | an alarm was posted again |
 | `Tracer.AlarmRejected` | Warning | a request was too large or invalid, or the endpoint did not start |
-| `Tracer.AlarmDispatched` | Info | an alarm was passed to a consumer |
+| `Tracer.AlarmDispatched` | Info | the `log` consumer traced an alarm |
+| `Tracer.AlarmEscalating` | Info | a delivery path took an alarm |
+| `Tracer.AlarmRetrying` | Warning | an attempt failed and will be retried; with the attempt, `maxAttempts`, the wait and the reason |
+| `Tracer.AlarmDelivered` | Info | a path delivered an alarm; with the number of attempts |
+| `Tracer.AlarmPermanentlyFailed` | Error | a path gave up on an alarm; with the number of attempts (0 for `queue full`) and the reason |
+| `Tracer.AlarmCancelled` | Warning | `cardano-tracer` stopped before a path finished an alarm |
 | `Tracer.AlarmHistoryRead` | Info | a reader read the history |
 | `Tracer.AlarmTimeseriesEvalFailed` | Warning | a timeseries rule could not be evaluated or timed out, or its state could not be saved |
 
@@ -795,7 +811,6 @@ Requests rejected with `401` are not traced.
 ### Current limitations
 
 - The history is in memory. A restart loses it and restarts the cursors at 0, so a reader that keeps an old cursor misses alarms until the new cursors pass it.
-- Delivery failures of `webhook` and `pagerduty` appear on standard error only, not as traces or metrics.
 - A reader whose `rcFilter` contains `scope` or `labels` always gets `403`, because a history request cannot ask for `scope` or `labels`.
 - There are no request rate limits.
 

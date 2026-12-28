@@ -107,8 +107,8 @@ alConsumers:
 | `filter` | match all | as for the other consumers |
 | `routingKeyFile` | — (required) | file holding the integration key |
 | `url` | `https://events.pagerduty.com/v2/enqueue` | Events API endpoint |
-| `queueCapacity` | `1000` | bounded queue, as for `webhook` |
-| `maxBackoffSecs` | `300` | retry backoff cap, following PagerDuty's advice for `429` |
+| `queueCapacity` | `1000` | unfinished alarms held at most, as for `webhook` |
+| `retry` | 12 attempts, waits from 1 s to 300 s | as for `webhook`; the long waits follow PagerDuty's advice for `429` |
 
 - **Routing key.** It is read once at startup and stripped of whitespace, the
   same way producer and reader tokens and the webhook's bearer token are read
@@ -231,30 +231,30 @@ What PagerDuty does with these keys:
 
 ## Delivery
 
-- **Reuse the webhook worker.** Per consumer: a bounded queue, one worker that
-  delivers events in order, and exponential backoff from 1 s up to
-  `maxBackoffSecs`. The worker is parameterised by URL, headers and a function
-  that renders the request body:
+- **Reuse the webhook's delivery.** One attempt is one POST, parameterised by
+  URL, headers and a function that renders the request body:
   - `webhook` renders the `AlarmEvent`, with an optional Bearer header;
   - `pagerduty` renders the PagerDuty event and sends no authentication
     header.
+
+  Retries are not the consumer's: the escalation manager
+  (`Cardano.Tracer.Handlers.Alarms.Escalation`) retries a failure that may
+  pass later, up to the consumer's `retry` policy, and traces every state.
 - **`classify` accepts any 2xx as delivered.** That covers PagerDuty's `202`
   and fixes the same problem for webhook receivers that answer `202` or `204`.
 - **Outcomes,** following PagerDuty's advice:
   - `202`: delivered;
-  - `400`: permanent; logged and dropped;
-  - `429`, `5xx`, network error: retried with backoff.
+  - `400`: permanent, traced as `Tracer.AlarmPermanentlyFailed`;
+  - `429`, `5xx`, network error: retried with backoff, at most 12 attempts
+    in about 18 minutes by default.
 - **Volume.** Timeseries rules are edge-triggered and trace rules are
   suppressed per window, so normal volume stays far below the rate limit of
   about 120 events per minute. A burst beyond the limit is slowed down by the
   `429` backoff.
 
-These limitations are shared with the webhook and are not addressed here:
-
-- Retries are unbounded. A long PagerDuty outage holds the queue, and once the
-  queue is full, new events are dropped.
-- Retries, drops and permanent failures are reported on stderr only, not as
-  structured traces or metrics.
+A PagerDuty outage longer than the retry policy loses the alarms of that
+time on this path; each one is traced as `Tracer.AlarmPermanentlyFailed`, and
+the alarm history keeps them.
 
 ## Security
 

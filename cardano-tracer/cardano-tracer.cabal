@@ -65,6 +65,7 @@ library
 
                         Cardano.Tracer.Handlers.Alarms.Auth
                         Cardano.Tracer.Handlers.Alarms.Consumers
+                        Cardano.Tracer.Handlers.Alarms.Escalation
                         Cardano.Tracer.Handlers.Alarms.PagerDuty
                         Cardano.Tracer.Handlers.Alarms.Registry
                         Cardano.Tracer.Handlers.Alarms.Server
@@ -294,6 +295,7 @@ test-suite cardano-tracer-test
   main-is:              cardano-tracer-test.hs
 
   other-modules:        Cardano.Tracer.Test.Alarms.Tests
+                        Cardano.Tracer.Test.Alarms.EscalationTests
                         Cardano.Tracer.Test.Alarms.PagerDutyTests
                         Cardano.Tracer.Test.Alarms.TimeseriesTests
                         Cardano.Tracer.Test.Forwarder

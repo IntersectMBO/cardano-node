@@ -106,30 +106,38 @@ data TracerTrace
     , ttAlarmDispatchedSeverity :: SeverityS
     , ttAlarmDispatchedSummary  :: Text
     }
+  -- The escalation of an alarm on one delivery path
+  -- ("Cardano.Tracer.Handlers.Alarms.Escalation"): one trace per change of
+  -- its state.
+  | TracerAlarmEscalating
+    { ttAlarmEscalatingConsumer :: Text
+    , ttAlarmEscalatingEventId  :: Text
+    , ttAlarmEscalatingRuleId   :: Text
+    , ttAlarmEscalatingSeverity :: SeverityS
+    }
   | TracerAlarmDelivered
     { ttAlarmDeliveredConsumer :: Text
     , ttAlarmDeliveredEventId  :: Text
+    , ttAlarmDeliveredAttempts :: Int
     }
   | TracerAlarmRetrying
-    { ttAlarmRetryingConsumer     :: Text
-    , ttAlarmRetryingEventId      :: Text
-    , ttAlarmRetryingReason       :: Text
-    , ttAlarmRetryingBackoffSecs  :: Int
-    , ttAlarmRetryingAttemptsLeft :: Int
+    { ttAlarmRetryingConsumer    :: Text
+    , ttAlarmRetryingEventId     :: Text
+    , ttAlarmRetryingAttempt     :: Int     -- ^ the attempt that failed
+    , ttAlarmRetryingMaxAttempts :: Int
+    , ttAlarmRetryingBackoffSecs :: Double  -- ^ the wait before the next attempt
+    , ttAlarmRetryingReason      :: Text
     }
   | TracerAlarmPermanentlyFailed
     { ttAlarmPermanentlyFailedConsumer :: Text
     , ttAlarmPermanentlyFailedEventId  :: Text
+    , ttAlarmPermanentlyFailedAttempts :: Int  -- ^ 0: refused before an attempt (queue full)
     , ttAlarmPermanentlyFailedReason   :: Text
-    }
-  | TracerAlarmDropped
-    { ttAlarmDroppedConsumer :: Text
-    , ttAlarmDroppedEventId  :: Text
-    , ttAlarmDroppedReason   :: Text
     }
   | TracerAlarmCancelled
     { ttAlarmCancelledConsumer :: Text
     , ttAlarmCancelledEventId  :: Text
+    , ttAlarmCancelledAttempts :: Int
     }
   | TracerAlarmHistoryRead
     { ttAlarmHistoryReader      :: Text
@@ -266,35 +274,40 @@ instance LogFormatting TracerTrace where
       , "severity" .= ttAlarmDispatchedSeverity
       , "summary"  .= ttAlarmDispatchedSummary
       ]
+    TracerAlarmEscalating{..} -> mconcat
+      [ "kind"     .= AE.String "TracerAlarmEscalating"
+      , "consumer" .= ttAlarmEscalatingConsumer
+      , "eventId"  .= ttAlarmEscalatingEventId
+      , "ruleId"   .= ttAlarmEscalatingRuleId
+      , "severity" .= ttAlarmEscalatingSeverity
+      ]
     TracerAlarmDelivered{..} -> mconcat
       [ "kind"     .= AE.String "TracerAlarmDelivered"
       , "consumer" .= ttAlarmDeliveredConsumer
       , "eventId"  .= ttAlarmDeliveredEventId
+      , "attempts" .= ttAlarmDeliveredAttempts
       ]
     TracerAlarmRetrying{..} -> mconcat
-      [ "kind"         .= AE.String "TracerAlarmRetrying"
-      , "consumer"     .= ttAlarmRetryingConsumer
-      , "eventId"      .= ttAlarmRetryingEventId
-      , "reason"       .= ttAlarmRetryingReason
-      , "backoffSecs"  .= ttAlarmRetryingBackoffSecs
-      , "attemptsLeft" .= ttAlarmRetryingAttemptsLeft
+      [ "kind"        .= AE.String "TracerAlarmRetrying"
+      , "consumer"    .= ttAlarmRetryingConsumer
+      , "eventId"     .= ttAlarmRetryingEventId
+      , "attempt"     .= ttAlarmRetryingAttempt
+      , "maxAttempts" .= ttAlarmRetryingMaxAttempts
+      , "backoffSecs" .= ttAlarmRetryingBackoffSecs
+      , "reason"      .= ttAlarmRetryingReason
       ]
     TracerAlarmPermanentlyFailed{..} -> mconcat
       [ "kind"     .= AE.String "TracerAlarmPermanentlyFailed"
       , "consumer" .= ttAlarmPermanentlyFailedConsumer
       , "eventId"  .= ttAlarmPermanentlyFailedEventId
+      , "attempts" .= ttAlarmPermanentlyFailedAttempts
       , "reason"   .= ttAlarmPermanentlyFailedReason
-      ]
-    TracerAlarmDropped{..} -> mconcat
-      [ "kind"     .= AE.String "TracerAlarmDropped"
-      , "consumer" .= ttAlarmDroppedConsumer
-      , "eventId"  .= ttAlarmDroppedEventId
-      , "reason"   .= ttAlarmDroppedReason
       ]
     TracerAlarmCancelled{..} -> mconcat
       [ "kind"     .= AE.String "TracerAlarmCancelled"
       , "consumer" .= ttAlarmCancelledConsumer
       , "eventId"  .= ttAlarmCancelledEventId
+      , "attempts" .= ttAlarmCancelledAttempts
       ]
     TracerAlarmHistoryRead{..} -> mconcat
       [ "kind"        .= AE.String "TracerAlarmHistoryRead"
@@ -335,10 +348,10 @@ instance MetaTrace TracerTrace where
     namespaceFor TracerAlarmDuplicate {} = Namespace [] ["AlarmDuplicate"]
     namespaceFor TracerAlarmRejected {} = Namespace [] ["AlarmRejected"]
     namespaceFor TracerAlarmDispatched {} = Namespace [] ["AlarmDispatched"]
+    namespaceFor TracerAlarmEscalating {} = Namespace [] ["AlarmEscalating"]
     namespaceFor TracerAlarmDelivered {} = Namespace [] ["AlarmDelivered"]
     namespaceFor TracerAlarmRetrying {} = Namespace [] ["AlarmRetrying"]
     namespaceFor TracerAlarmPermanentlyFailed {} = Namespace [] ["AlarmPermanentlyFailed"]
-    namespaceFor TracerAlarmDropped {} = Namespace [] ["AlarmDropped"]
     namespaceFor TracerAlarmCancelled {} = Namespace [] ["AlarmCancelled"]
     namespaceFor TracerAlarmHistoryRead {} = Namespace [] ["AlarmHistoryRead"]
     namespaceFor TracerAlarmTimeseriesEvalFailed {} = Namespace [] ["AlarmTimeseriesEvalFailed"]
@@ -370,10 +383,10 @@ instance MetaTrace TracerTrace where
     severityFor (Namespace _ ["AlarmDuplicate"]) _ = Just Debug
     severityFor (Namespace _ ["AlarmRejected"]) _ = Just Warning
     severityFor (Namespace _ ["AlarmDispatched"]) _ = Just Info
+    severityFor (Namespace _ ["AlarmEscalating"]) _ = Just Info
     severityFor (Namespace _ ["AlarmDelivered"]) _ = Just Info
     severityFor (Namespace _ ["AlarmRetrying"]) _ = Just Warning
     severityFor (Namespace _ ["AlarmPermanentlyFailed"]) _ = Just Error
-    severityFor (Namespace _ ["AlarmDropped"]) _ = Just Warning
     severityFor (Namespace _ ["AlarmCancelled"]) _ = Just Warning
     severityFor (Namespace _ ["AlarmHistoryRead"]) _ = Just Info
     severityFor (Namespace _ ["AlarmTimeseriesEvalFailed"]) _ = Just Warning
@@ -409,10 +422,10 @@ instance MetaTrace TracerTrace where
       , Namespace [] ["AlarmDuplicate"]
       , Namespace [] ["AlarmRejected"]
       , Namespace [] ["AlarmDispatched"]
+      , Namespace [] ["AlarmEscalating"]
       , Namespace [] ["AlarmDelivered"]
       , Namespace [] ["AlarmRetrying"]
       , Namespace [] ["AlarmPermanentlyFailed"]
-      , Namespace [] ["AlarmDropped"]
       , Namespace [] ["AlarmCancelled"]
       , Namespace [] ["AlarmHistoryRead"]
       , Namespace [] ["AlarmTimeseriesEvalFailed"]

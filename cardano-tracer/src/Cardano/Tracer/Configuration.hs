@@ -24,7 +24,9 @@ module Cardano.Tracer.Configuration
   , AlarmsAuthConfig (..)
   , AlarmsConfig (..)
   , AlarmsConsumerConfig (..)
+  , AlarmsEscalationConfig (..)
   , AlarmsLimitsConfig (..)
+  , AlarmsRetryConfig (..)
   , AlarmsRetentionConfig (..)
   , defaultRetention
   , AlarmsTimeseriesRuleConfig (..)
@@ -154,9 +156,12 @@ instance FromJSON AlarmFilterConfig where
 instance ToJSON AlarmFilterConfig where
   toJSON = genericToJSON (alarmOptions 3)
 
--- | A statically configured alarm dispatch target: @log@, @webhook@ or
---   @pagerduty@ (see @Cardano.Tracer.Handlers.Alarms.Consumers@ and
---   @cardano-tracer/docs/alarm-pagerduty-sync.md@).
+-- | A statically configured alarm dispatch target: @log@, @webhook@,
+--   @pagerduty@ or @file@ (see @Cardano.Tracer.Handlers.Alarms.Consumers@ and
+--   @cardano-tracer/docs/alarm-pagerduty-sync.md@). All but @log@ are
+--   delivery paths: an alarm is escalated to each of them by
+--   @Cardano.Tracer.Handlers.Alarms.Escalation@, which retries a failed
+--   delivery according to the path's @retry@ policy.
 data AlarmsConsumerConfig
   = AlarmsConsumerLog
       { aclName    :: !Text
@@ -169,8 +174,8 @@ data AlarmsConsumerConfig
       , acwFilter          :: !(Maybe AlarmFilterConfig)
       , acwUrl             :: !Text                  -- ^ POST target
       , acwBearerTokenFile :: !(Maybe FilePath)      -- ^ optional; its token is sent as "Authorization: Bearer …"
-      , acwQueueCapacity   :: !(Maybe Int)           -- ^ bounded buffer (default 1000)
-      , acwMaxBackoffSecs  :: !(Maybe Int)           -- ^ retry backoff cap, seconds (default 60)
+      , acwQueueCapacity   :: !(Maybe Int)           -- ^ unfinished alarms held at most (default 1000)
+      , acwRetry           :: !(Maybe AlarmsRetryConfig)
       }
   | AlarmsConsumerPagerDuty
       { acpName           :: !Text
@@ -178,14 +183,16 @@ data AlarmsConsumerConfig
       , acpFilter         :: !(Maybe AlarmFilterConfig)
       , acpRoutingKeyFile :: !FilePath               -- ^ file holding the Events API v2 integration key
       , acpUrl            :: !(Maybe Text)           -- ^ Events API endpoint (default: PagerDuty's)
-      , acpQueueCapacity  :: !(Maybe Int)            -- ^ bounded buffer (default 1000)
-      , acpMaxBackoffSecs :: !(Maybe Int)            -- ^ retry backoff cap, seconds (default 300)
+      , acpQueueCapacity  :: !(Maybe Int)            -- ^ unfinished alarms held at most (default 1000)
+      , acpRetry          :: !(Maybe AlarmsRetryConfig)
       }
   | AlarmsConsumerFile
-      { acfName    :: !Text
-      , acfEnabled :: !(Maybe Bool)
-      , acfFilter  :: !(Maybe AlarmFilterConfig)
-      , acfPath    :: !FilePath                      -- ^ file the consumer appends alarms to
+      { acfName          :: !Text
+      , acfEnabled       :: !(Maybe Bool)
+      , acfFilter        :: !(Maybe AlarmFilterConfig)
+      , acfPath          :: !FilePath                -- ^ file the consumer appends alarms to
+      , acfQueueCapacity :: !(Maybe Int)             -- ^ unfinished alarms held at most (default 1000)
+      , acfRetry         :: !(Maybe AlarmsRetryConfig)
       }
   deriving stock (Eq, Show, Generic)
 
@@ -201,6 +208,36 @@ instance FromJSON AlarmsConsumerConfig where
     genericParseJSON consumerOptions v
 instance ToJSON AlarmsConsumerConfig where
   toJSON = genericToJSON consumerOptions
+
+-- | How often, and how patiently, a delivery path retries an alarm whose
+--   delivery failed with a retryable error (@429@, @5xx@, a network error).
+--   Every field is optional; the defaults depend on the consumer type (see
+--   @Cardano.Tracer.Handlers.Alarms.Consumers@). The wait after the n-th
+--   failed attempt is @min maxBackoffSecs (initialBackoffSecs * 2^(n-1))@.
+data AlarmsRetryConfig = AlarmsRetryConfig
+  { arpMaxAttempts        :: !(Maybe Int)     -- ^ attempts in all, including the first
+  , arpInitialBackoffSecs :: !(Maybe Word64)  -- ^ the wait after the first failed attempt
+  , arpMaxBackoffSecs     :: !(Maybe Word64)  -- ^ the longest wait
+  }
+  deriving stock (Eq, Show, Generic)
+
+instance FromJSON AlarmsRetryConfig where
+  parseJSON = genericParseJSON (alarmOptions 3)
+instance ToJSON AlarmsRetryConfig where
+  toJSON = genericToJSON (alarmOptions 3)
+
+-- | The escalation state of an alarm on a path is kept for
+--   @keepFinishedSecs@ (default 3600) after it was delivered, failed
+--   permanently or was cancelled.
+newtype AlarmsEscalationConfig = AlarmsEscalationConfig
+  { aecKeepFinishedSecs :: Maybe Word64
+  }
+  deriving stock (Eq, Show, Generic)
+
+instance FromJSON AlarmsEscalationConfig where
+  parseJSON = genericParseJSON (alarmOptions 3)
+instance ToJSON AlarmsEscalationConfig where
+  toJSON = genericToJSON (alarmOptions 3)
 
 -- | A producer credential: a bearer token (read once from @pcTokenFile@) that
 --   authenticates alarm ingress requests as coming from @pcSource@. The
@@ -324,6 +361,7 @@ data AlarmsConfig = AlarmsConfig
   , alAllowHttp          :: !(Maybe Bool)        -- ^ allow plain HTTP without a cert
   , alRetention          :: !AlarmsRetentionConfig  -- ^ 'defaultRetention' if omitted
   , alLimits          :: !(Maybe AlarmsLimitsConfig)
+  , alEscalation      :: !(Maybe AlarmsEscalationConfig)
   , alAuthentication  :: !AlarmsAuthConfig
   , alConsumers       :: ![AlarmsConsumerConfig]
   , alTraceRules          :: !(Maybe [AlarmsTraceRuleConfig])
@@ -546,6 +584,7 @@ wellFormed TracerConfig
     , check "alarms: alcTimeseriesQueryTimeoutSecs must be between 1 and 86400" . badQueryTimeout =<< alarms
     , check "alarms: alTimeseriesRules require hasTimeseries to be configured" $
         maybe False (timeseriesRulesWithoutTimeseries hasTimeseries) alarms
+    , check "alarms: a consumer's retry needs maxAttempts 1..100, initialBackoffSecs >= 1 and maxBackoffSecs >= initialBackoffSecs" . badRetry =<< alarms
     ]
 
   -- NB. every internal service's endpoint port is included here, including
@@ -597,6 +636,24 @@ wellFormed TracerConfig
   timeseriesRulesWithoutTimeseries :: Maybe Endpoint -> AlarmsConfig -> Bool
   timeseriesRulesWithoutTimeseries hasTs AlarmsConfig{alTimeseriesRules} =
     not (null (fromMaybe [] alTimeseriesRules)) && isNothing hasTs
+
+  badRetry :: AlarmsConfig -> Bool
+  badRetry AlarmsConfig{alConsumers} = any (maybe False invalidRetry . consumerRetry) alConsumers
+
+  invalidRetry :: AlarmsRetryConfig -> Bool
+  invalidRetry AlarmsRetryConfig{arpMaxAttempts, arpInitialBackoffSecs, arpMaxBackoffSecs} =
+       maybe False (\n -> n < 1 || n > 100) arpMaxAttempts
+    || maybe False (< 1) arpInitialBackoffSecs
+    || case (arpInitialBackoffSecs, arpMaxBackoffSecs) of
+         (Just i, Just m) -> m < i
+         (Nothing, Just m) -> m < 1
+         _ -> False
+
+  consumerRetry :: AlarmsConsumerConfig -> Maybe AlarmsRetryConfig
+  consumerRetry AlarmsConsumerLog{}               = Nothing
+  consumerRetry AlarmsConsumerWebhook{acwRetry}   = acwRetry
+  consumerRetry AlarmsConsumerPagerDuty{acpRetry} = acpRetry
+  consumerRetry AlarmsConsumerFile{acfRetry}      = acfRetry
 
   consumerName :: AlarmsConsumerConfig -> Text
   consumerName AlarmsConsumerLog{aclName}       = aclName

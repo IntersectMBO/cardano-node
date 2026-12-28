@@ -147,6 +147,8 @@ doRunCardanoTracer config stateDir tr protocolsBrake dpRequestors = do
   beforeProgramStops $ do
     traceWith tr.assorted TracerShutdownInitiated
     applyBrake (teProtocolsBrake tracerEnv)
+    -- Unfinished alarm escalations are cancelled, each with a trace.
+    for_ alarmRegistry Alarms.shutdownAlarmRegistry
     traceWith tr.assorted TracerShutdownComplete
 
   traceWith tr.assorted TracerInitDone

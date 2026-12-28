@@ -10,6 +10,7 @@
 module Cardano.Tracer.Handlers.Alarms.Registry
   ( AlarmRegistry (arTimeseriesQueryTimeoutMicros)
   , newAlarmRegistry
+  , shutdownAlarmRegistry
   , acceptEvent
   , rejectEvent
   , checkTraceObjectsForAlarms
@@ -26,9 +27,12 @@ module Cardano.Tracer.Handlers.Alarms.Registry
 import           Cardano.Logging.Types (TraceObject)
 import           Cardano.Timeseries.AsText (asText)
 import           Cardano.Timeseries.Component (TimeseriesHandle, execute)
-import           Cardano.Tracer.Configuration (AlarmsConfig (..), AlarmsLimitsConfig (..))
+import           Cardano.Tracer.Configuration (AlarmsConfig (..), AlarmsEscalationConfig (..),
+                   AlarmsLimitsConfig (..))
 import           Cardano.Tracer.Handlers.Alarms.Auth
 import           Cardano.Tracer.Handlers.Alarms.Consumers
+import           Cardano.Tracer.Handlers.Alarms.Escalation (EscalationManager, cancelEscalations,
+                   escalate, newEscalationManager)
 import           Cardano.Tracer.Handlers.Alarms.Store
 import           Cardano.Tracer.Handlers.Alarms.TimeseriesRules
 import           Cardano.Tracer.Handlers.Alarms.TraceRules (TraceAlarmRule, traceAlarmSource,
@@ -55,6 +59,8 @@ import           System.Timeout (timeout)
 data AlarmRegistry = AlarmRegistry
   { arStore                        :: !AlarmStoreHandle
   , arConsumers                    :: ![AlarmConsumer]         -- ^ static, fixed at startup
+  , arEscalation                   :: !EscalationManager
+    -- ^ escalates every new alarm to the consumers that are delivery paths
   , arTraceRules                   :: ![TraceAlarmRule]
   , arTimeseriesRules              :: ![TimeseriesAlarmRule]
   , arTimeseriesStatePath          :: !(Maybe FilePath)
@@ -78,12 +84,16 @@ defaultTimeseriesQueryTimeoutSecs = 10
 
 newAlarmRegistry :: Trace IO TracerTrace -> AlarmsConfig -> IO AlarmRegistry
 newAlarmRegistry tracer AlarmsConfig
-  { alRetention, alConsumers, alAuthentication, alLimits
+  { alRetention, alConsumers, alAuthentication, alLimits, alEscalation
   , alTraceRules, alTimeseriesRules, alTimeseriesStatePath
   } = do
-  store     <- newAlarmStore alRetention
-  authT     <- loadCredentials alAuthentication
-  consumers <- traverse (consumerFromConfig tracer) alConsumers
+  store      <- newAlarmStore alRetention
+  authT      <- loadCredentials alAuthentication
+  consumers  <- traverse consumerFromConfig alConsumers
+  escalation <- newEscalationManager tracer
+                  (fromIntegral (fromMaybe defaultKeepFinishedSecs
+                                   (alEscalation >>= aecKeepFinishedSecs)))
+                  (mapMaybe consumerPath consumers)
   tsRules   <- traverse timeseriesRuleFromConfig (fromMaybe [] alTimeseriesRules)
   for_ alTimeseriesStatePath \path -> do
     persisted <- loadTimeseriesState path
@@ -95,6 +105,7 @@ newAlarmRegistry tracer AlarmsConfig
   pure AlarmRegistry
     { arStore                        = store
     , arConsumers                    = consumers
+    , arEscalation                   = escalation
     , arTraceRules                   = maybe [] (map traceRuleFromConfig) alTraceRules
     , arTimeseriesRules              = tsRules
     , arTimeseriesStatePath          = alTimeseriesStatePath
@@ -104,9 +115,19 @@ newAlarmRegistry tracer AlarmsConfig
     , arTracer                       = tracer
     }
 
+-- | How long a finished escalation is kept when @alEscalation@ does not say.
+defaultKeepFinishedSecs :: Word64
+defaultKeepFinishedSecs = 3600
+
+-- | Called when the tracer is about to stop: every unfinished escalation is
+--   cancelled and traced as 'TracerAlarmCancelled'.
+shutdownAlarmRegistry :: AlarmRegistry -> IO ()
+shutdownAlarmRegistry = cancelEscalations . arEscalation
+
 -- | Accept a (possibly duplicate) producer submission. On a genuinely new
---   event: insert into the store, then synchronously dispatch to every
---   static consumer. On a replay of an already-accepted
+--   event: insert into the store, trace it on the @log@ consumers, and
+--   escalate it to the delivery paths (which never blocks: see
+--   "Cardano.Tracer.Handlers.Alarms.Escalation"). On a replay of an already-accepted
 --   @(source, sourceEventId)@: skip dispatch -- "does not dispatch it
 --   twice", per the design doc.
 acceptEvent :: AlarmRegistry -> AlarmSource -> IngressRequest -> IO (AlarmEvent, Bool)
@@ -120,7 +141,8 @@ acceptEvent registry src req = do
         , ttAlarmAcceptedRuleId   = unRuleId (ruleId ev)
         , ttAlarmAcceptedSeverity = severity ev
         }
-      for_ (arConsumers registry) \consumer -> dispatch (arTracer registry) consumer ev
+      for_ (arConsumers registry) \consumer -> dispatchLog (arTracer registry) consumer ev
+      escalate (arEscalation registry) ev
     else
       traceWith (arTracer registry) TracerAlarmDuplicate
         { ttAlarmDuplicateSource        = unAlarmSource src

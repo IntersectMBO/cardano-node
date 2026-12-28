@@ -128,6 +128,7 @@ mkAlarmsConfig rule = AlarmsConfig
   , alAllowHttp         = Just True
   , alRetention         = AlarmsRetentionConfig Nothing Nothing
   , alLimits            = Nothing
+  , alEscalation        = Nothing
   , alAuthentication    = AlarmsAuthConfig [] []
   , alConsumers         = []
   , alTraceRules      = Nothing

@@ -52,9 +52,9 @@ covers most of it:
 | Alarm store | in memory: lost on restart; retention by age and count |
 | Trace severity rules | implemented |
 | Timeseries rules | implemented, including `forSecs`, `repeatEverySecs`, optional state persistence and a per-query timeout (`alcTimeseriesQueryTimeoutSecs`, default 10 s); no node scope, no limits on result size or concurrency, missing data not traced |
-| Consumers | `log`, `webhook` and `pagerduty` ([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)); retries are unbounded, queues are in memory, delivery failures go to standard error only |
+| Consumers | `log`, `webhook`, `pagerduty` ([alarm-pagerduty-sync.md](alarm-pagerduty-sync.md)) and `file`; every one but `log` is a delivery path, retried by the escalation manager up to a retry policy; queues and escalation states are in memory |
 | Security | token files, deny by default, source from the credential, body size limit; no rate limits, no limits on labels or JSON depth, no administrator role; plain HTTP unless `epForceSSL` is set |
-| Observability | traces for accepted, duplicate, rejected and dispatched alarms, history reads and evaluation failures; no metrics |
+| Observability | traces for accepted, duplicate, rejected and dispatched alarms, for every escalation state, for history reads and evaluation failures; no metrics |
 | Live subscription (SSE) | not implemented (a possible future feature) |
 
 Sections below that describe something not yet built say so.
@@ -277,8 +277,8 @@ Each configured consumer has:
 - queue capacity, retry policy, and timeout; and
 - an enabled flag.
 
-Today the HTTP consumers have `queueCapacity` and `maxBackoffSecs`; retries do
-not stop, and there is no per-request timeout setting.
+Today the delivery paths have `queueCapacity` and a `retry` policy; there is no
+per-request timeout setting.
 
 Filters can select `source`, `ruleId`, minimum severity, scope fields, and labels.
 The first implementation should support conjunction only. More complex boolean
@@ -296,11 +296,11 @@ consumers that enable retries; a destination should therefore deduplicate using
 `eventId`. Exhausted delivery attempts are retained as operational failures and
 traced by `cardano-tracer`. They do not create alarm events recursively.
 
-Today, the `webhook` and `pagerduty` workers retry transient failures without
-a limit, so a long outage holds a consumer's queue; once it is full, new alarms
-are dropped. Retries, drops and permanent failures are reported on standard
-error only, and `Tracer.AlarmDispatched` is traced when an alarm is queued, not
-when it is delivered.
+Today, a delivery path makes one attempt and reports whether it worked and,
+if not, whether a retry could help. The escalation manager above it keeps one
+state per alarm and path (escalating, retrying, delivered, permanently failed,
+cancelled), retries up to the path's policy, and traces every change. A failure
+is final for its path; an alarm is not passed on to another path.
 
 ## API
 
