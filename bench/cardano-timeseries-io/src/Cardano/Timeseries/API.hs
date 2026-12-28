@@ -5,12 +5,14 @@
 module Cardano.Timeseries.API
   ( ExecutionError(..)
   , execute
+  , checkSyntax
   , module Export
   ) where
 
 import           Cardano.Timeseries.AsText as Export (AsText (..), showT)
 import           Cardano.Timeseries.Domain.Types as Export (MetricIdentifier, Timestamp)
 import           Cardano.Timeseries.Elab as Export (elab, initialSt)
+import qualified Cardano.Timeseries.Elab.Expr as Surface
 import           Cardano.Timeseries.Elab.Expr.Parser as Export (Parser, expr)
 import           Cardano.Timeseries.Interp as Export (interp)
 import           Cardano.Timeseries.Interp.Config as Export (Config (..))
@@ -42,9 +44,17 @@ instance AsText ExecutionError where
 -- | A pure interface to the composite of parsing, elaboration and interpretation of timeseries queries.
 execute :: Store s Double => s -> Config -> Timestamp -> Text -> Either ExecutionError Value
 execute store interpCfg now stringQuery = do
- surfaceQuery <- first (ParsingErrorWhileExecuting . Text.pack . errorBundlePretty) $
-   parse (expr <* space <* eof) "input" stringQuery
+ surfaceQuery <- first ParsingErrorWhileExecuting $ parseQuery stringQuery
  query <- first ElabErrorWhileExecuting $
    evalState (runExceptT (elab surfaceQuery)) (initialSt (metrics store))
  first (InterpErrorWhileExecuting . (.message)) $
    evalState (runExceptT $ interp interpCfg store mempty query now) 0
+
+-- | Does the query parse? 'Left' is the parser's message. This needs no
+--   store, so a query can be checked before there is any data; whether its
+--   names are metrics of the store is only known to 'execute'.
+checkSyntax :: Text -> Either Text ()
+checkSyntax = fmap (const ()) . parseQuery
+
+parseQuery :: Text -> Either Text Surface.Expr
+parseQuery = first (Text.pack . errorBundlePretty) . parse (expr <* space <* eof) "input"

@@ -21,6 +21,7 @@
   - [Prometheus](#prometheus)
     - [Prometheus HTTP service discovery](#prometheus-http-service-discovery)
   - [EKG Monitoring](#ekg-monitoring)
+  - [Alarms](#alarms)
   - [Verbosity](#verbosity)
 
 # Introduction
@@ -548,6 +549,302 @@ $ curl --silent -H 'Accept: application/json' '127.0.0.1:3100/12700130004' | jq 
     },
 ```
 
+## Alarms
+
+The optional field `alarms` turns on the alarm service. An alarm is a one-shot event: a rule, a severity and a summary, with no acknowledged or resolved state. Alarms come from three sources:
+
+1. **Producers**, such as a Hermod ReCon bridge, post alarms to an HTTP endpoint.
+2. **Trace rules** raise an alarm for trace messages at or above a severity.
+3. **Timeseries rules** evaluate a query against the timeseries store.
+
+`cardano-tracer` stores every alarm in a history that readers can query, and passes it on to the configured consumers: the log, a file, a webhook, or PagerDuty. Operators who just want to turn it on will find a walkthrough in [alarm-system-howto.md](./alarm-system-howto.md); the design behind it is in [alarm-system-concept.md](./alarm-system-concept.md).
+
+The keys inside `alarms` are plain camelCase names. Only the endpoint keeps the keys it has everywhere else in this configuration (`epHost`, `epPort`, `epForceSSL`).
+
+`cardano-tracer` checks every key in `alarms` when it starts. An unknown key stops it with the location of the key, for example:
+
+```
+Invalid tracer's configuration: AesonException "Error in $.alarms.consumers[0].filter: parsing Cardano.Tracer.Configuration.AlarmFilterConfig(AlarmFilterConfig) failed, unknown fields: [\"minSeverty\"]"
+```
+
+### Example
+
+```
+"alarms": {
+  "endpoint": {
+    "epHost": "0.0.0.0",
+    "epPort": 3210,
+    "epForceSSL": true
+  },
+  "retention": {
+    "maxAgeSecs": 604800,
+    "maxEvents": 100000
+  },
+  "authentication": {
+    "producers": [
+      {
+        "name": "hermod-mainnet",
+        "tokenFile": "/run/secrets/hermod-alarm-token",
+        "source": "hermod-recon"
+      }
+    ],
+    "readers": [
+      {
+        "name": "dashboard",
+        "tokenFile": "/run/secrets/dashboard-alarm-token",
+        "allowHistory": true,
+        "filter": { "minSeverity": "warning" }
+      }
+    ]
+  },
+  "consumers": [
+    { "type": "log", "name": "audit-log" },
+    {
+      "type": "pagerduty",
+      "name": "oncall",
+      "filter": { "minSeverity": "error" },
+      "routingKeyFile": "/run/secrets/pagerduty-routing-key"
+    }
+  ],
+  "traceRules": [
+    { "ruleId": "error-traces", "threshold": "error" }
+  ]
+}
+```
+
+`epForceSSL` needs the top-level field `tlsCertificate`:
+
+```
+"tlsCertificate": {
+  "certificateFile": "/etc/cardano-tracer/cert.pem",
+  "certificateKeyFile": "/etc/cardano-tracer/key.pem"
+}
+```
+
+The file [`configuration/alarms-example.json`](../configuration/alarms-example.json) is a smaller, local demo configuration with an open producer. Its reader's token file, `/tmp/cardano-tracer-alarms-demo/reader.token`, must exist and hold a token before `cardano-tracer` starts.
+
+### Endpoint and TLS
+
+The required field `endpoint` gives the host and port of the alarm HTTP endpoint. Its port must differ from the ports of the other services.
+
+| `epForceSSL` | `tlsCertificate` | `allowHttp` | Result |
+| --- | --- | --- | --- |
+| absent or `false` | any | any | plain HTTP |
+| `true` | set | any | HTTPS |
+| `true` | not set | absent or `false` | `cardano-tracer` does not start |
+| `true` | not set | `true` | plain HTTP, with a `Tracer.MissingCertificate` warning |
+
+With plain HTTP, bearer tokens cross the network in clear text. Use it only on `127.0.0.1` or behind a reverse proxy that terminates TLS.
+
+### Credentials
+
+The required field `authentication` has two required lists: producers (`producers`) and readers (`readers`). Either list may be empty, but not both.
+
+A producer has:
+
+- `name`: a name for the operator; it appears in the traced configuration only;
+- `tokenFile`: a file holding its bearer token;
+- `source`: the source recorded on every alarm it posts. A request cannot choose its own source. `trace` and `timeseries` are not allowed: they are the sources of the built-in rules.
+
+A reader has:
+
+- `name`: a name for the logs; `Tracer.AlarmHistoryRead` carries it;
+- `tokenFile`: a file holding its bearer token;
+- `allowHistory`: whether it may read the history (default `false`);
+- `filter`: an optional [filter](#filters) that limits what it may read. It may hold `source`, `ruleId` and `minSeverity`, but not `scope` or `labels`: a history request cannot select those.
+
+Token files are read once at startup and stripped of surrounding whitespace. A missing or empty file stops `cardano-tracer`, and so does a token that two producers, or two readers, share. Clients send the token as `Authorization: Bearer <token>`.
+
+**Open producer.** A producer without `tokenFile` (absent or `null`) is the open producer: requests with no `Authorization` header are accepted as coming from it. Only one producer may be open, and only with `"allowOpenProducer": true`. A request that carries a wrong token is still rejected.
+
+### Retention and limits
+
+The history is kept in memory.
+
+- `retention` limits it by age (`maxAgeSecs`, counted from when `cardano-tracer` received the alarm) and by count (`maxEvents`). Without `retention`, alarms are kept for 7 days (`maxAgeSecs` 604800) and at most 100000 of them (`maxEvents`). A `retention` object needs at least one of the two, and neither may be 0; a limit that is left out does not apply. Pruning runs every 60 seconds, so the count can briefly exceed `maxEvents`. The limits count alarms, not bytes.
+- Retention is also how long a `sourceEventId` is remembered: once an alarm is pruned, posting the same `sourceEventId` again creates a new alarm.
+- `limits.maxEventBytes` limits the size of a posted alarm (default 262144 bytes). A larger request gets `400`.
+- `limits.timeseriesQueryTimeoutSecs` limits how long one [timeseries rule](#timeseries-rules)'s query may run, from 1 to 86400 seconds (default 10). A query that runs longer is abandoned and traced as `Tracer.AlarmTimeseriesEvalFailed`; the rule tries again at its next evaluation.
+
+### Filters
+
+A consumer's `filter` and a reader's `filter` have the same fields. Every field is optional, and an alarm must match all the fields that are given:
+
+- `source`: the alarm's source;
+- `ruleId`: the alarm's rule;
+- `minSeverity`: the lowest severity that matches;
+- `scope`, `labels`: maps that the alarm's `scope` or `labels` must contain (consumers only).
+
+A filter with no fields matches every alarm. Severities are `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert` and `emergency`, in lowercase.
+
+### Consumers
+
+The required field `consumers` lists the consumers; the list may be empty. Every consumer has a `type`, a unique `name`, an optional `filter`, and `enabled` (default `true`).
+
+| `type` | Fields | What it does |
+| --- | --- | --- |
+| `log` | — | traces each matching alarm as `Tracer.AlarmDispatched` |
+| `webhook` | `url` (required), `bearerTokenFile`, `queueCapacity` (default 1000), `retry` | POSTs the alarm's JSON to `url`, with `Authorization: Bearer` and the token from `bearerTokenFile` if given |
+| `pagerduty` | `routingKeyFile` (required), `url` (default `https://events.pagerduty.com/v2/enqueue`), `queueCapacity` (default 1000), `retry` | sends a PagerDuty Events API v2 `trigger`, as described in [alarm-pagerduty-sync.md](alarm-pagerduty-sync.md) |
+| `file` | `path` (required), `queueCapacity` (default 1000), `retry` | appends the alarm's JSON to `path`, one line per alarm; the file is opened for each alarm, so it can be rotated |
+| `stdout` | `queueCapacity` (default 1000), `retry`, `failTransient`, `failPermanent` | for tests and trials: prints the alarm's JSON on standard output, one line per alarm. With `failPermanent: true` every attempt fails and is not retried; with `failTransient: n` the consumer's first `n` attempts, counted over all alarms, fail and may be retried |
+
+Every type but `log` is a delivery path. An alarm is escalated to each path whose filter it matches, and each path handles it on its own:
+
+- The path makes one attempt. For `webhook` and `pagerduty`, any `2xx` response counts as delivered; `429`, `5xx` and network errors may pass later, other `4xx` responses will not. A redirect (`3xx`) is not followed and will not pass either: `url` has to be the endpoint itself. For `file`, a failed write may pass later.
+- An attempt that has no result after 60 seconds counts as a failure that may pass later.
+- A failure that may pass later is retried after a wait: the first wait is `initialBackoffSecs`, each further one twice as long, up to `maxBackoffSecs`, and there are at most `maxAttempts` attempts in all. An `initialBackoffSecs` above the type's default `maxBackoffSecs` raises the longest wait to it, unless `maxBackoffSecs` is given as well.
+- Any other failure, or the failure of the last attempt, is permanent for that path.
+- A path holds at most `queueCapacity` alarms that are not finished yet; one more fails at once, with the reason `queue full`.
+- When `cardano-tracer` stops, the alarms that are not finished are cancelled.
+
+A path makes one attempt at a time, and an alarm that waits for a retry does not hold up newer ones. The optional object `retry` has the fields `maxAttempts` (1 to 100), `initialBackoffSecs` (at least 1) and `maxBackoffSecs` (at least `initialBackoffSecs`); each one left out has the default of the type:
+
+| `type` | `maxAttempts` | `initialBackoffSecs` | `maxBackoffSecs` |
+| --- | --- | --- | --- |
+| `webhook` | 8 | 1 | 60 |
+| `pagerduty` | 12 | 1 | 300 |
+| `file` | 3 | 1 | 10 |
+| `stdout` | 3 | 1 | 10 |
+
+Every change of an alarm's state on a path is traced: `Tracer.AlarmEscalating` when the path takes it, `Tracer.AlarmRetrying` after each failed attempt that is retried, then one of `Tracer.AlarmDelivered`, `Tracer.AlarmPermanentlyFailed` and `Tracer.AlarmCancelled`. A finished state is kept for `escalation.keepFinishedSecs` seconds (default 3600), and a path keeps at most `queueCapacity` of them.
+
+A webhook's token goes into the file named by `bearerTokenFile`; a `bearerToken` field stops `cardano-tracer`, because the configuration is traced at startup. For the same reason a `url` should not carry a secret in its path or query. Token and routing-key files are read at startup, even for a consumer with `"enabled": false`.
+
+### Trace rules
+
+The optional field `traceRules` lists rules over the trace messages that nodes forward:
+
+- `ruleId` (required);
+- `threshold` (required): the lowest severity that raises an alarm;
+- `summary`: the alarm's summary;
+- `suppressForSecs`: the length of the suppression window, at least 1 (default 300);
+- `labels`: added to every alarm of the rule.
+
+The alarm has source `trace` and the message's own severity. Its `scope.nodeId` is the node's name, and `labels.namespace` the message's namespace. All matches from one node, namespace and severity within one window become a single alarm; a higher severity in the same window raises its own alarm.
+
+The windows are fixed and aligned to the clock, not started by an alarm: with `suppressForSecs: 300` they begin at every full five minutes of the message's own timestamp. Two matches a few seconds apart, one before such a boundary and one after it, therefore raise two alarms.
+
+### Timeseries rules
+
+The optional field `timeseriesRules` lists rules over the timeseries store. **They need `hasTimeseries`**: without it `cardano-tracer` does not start.
+
+- `ruleId` (required);
+- `severity` (required);
+- `query` (required): a `cardano-timeseries-io` query that returns booleans, or a comparison such as `m now > 200` that returns the series for which it holds. A query that does not parse stops `cardano-tracer`;
+- `evaluateEverySecs` (required): seconds between evaluations, from 1 to 86400;
+- `forSecs`: seconds the condition must hold before the first alarm (default 0);
+- `repeatEverySecs`: seconds between reminder alarms while the condition still holds (default: no reminders);
+- `summary`, `labels`.
+
+Each series alarms on its own, and its labels are added to the alarm's `labels`. The alarm has source `timeseries`. When the condition stops holding and later holds again, a new alarm is raised. All durations are whole seconds. [grafana-alerts-as-timeseries-rules.md](grafana-alerts-as-timeseries-rules.md) has example rules.
+
+As in a Prometheus alert expression, every series that the query returns counts as "condition holds". A query without a comparison, such as `m now`, therefore alarms for every series of `m`.
+
+A series without a recent sample counts as "condition does not hold". A metric name that the store has never received, however, makes the query fail with `Undefined name`, at every evaluation until a node forwards that metric; the query `metrics` lists the names the store holds.
+
+The optional field `timeseriesStatePath` names a JSON file in which the rules keep their state, so that a restart does not raise the same alarms again. A file that cannot be read is treated as no state. Errors while evaluating a rule or writing this file, and queries that run longer than `timeseriesQueryTimeoutSecs`, are traced as `Tracer.AlarmTimeseriesEvalFailed`.
+
+For local testing, the environment variable `TIMESERIES_PRELOAD` loads a recorded snapshot file into the timeseries store at startup; see [timeseries-alarm-testing.md](timeseries-alarm-testing.md#replaying-recorded-metrics).
+
+### HTTP API
+
+A producer posts an alarm:
+
+```
+$ curl -H "Authorization: Bearer $(cat producer.token)" \
+       -H 'Content-Type: application/json' \
+       -d '{"sourceEventId": "chain-growth-42:1765101600",
+            "raisedAt": "2025-12-07T10:00:00Z",
+            "ruleId": "chain-growth-42",
+            "severity": "critical",
+            "summary": "Chain did not grow within the expected interval",
+            "labels": {"team": "node-operations"}}' \
+       https://127.0.0.1:3210/alarms/v1/events
+{"created":true,"eventId":"1765101540123-17","receivedAt":"2025-12-07T10:00:00.412Z"}
+```
+
+`sourceEventId`, `raisedAt`, `ruleId`, `severity` and `summary` are required; `scope` and `labels` (string maps) and `details` (any JSON) are optional. Together with the producer's source, `sourceEventId` identifies the alarm, so a producer can safely retry.
+
+| Response | Meaning |
+| --- | --- |
+| `201` | a new alarm; it is passed to the consumers |
+| `200` | this `sourceEventId` was already accepted; it is not passed on again (`"created": false`) |
+| `400` | invalid JSON, a missing field, an unknown severity, or a request larger than `maxEventBytes` |
+| `401` | no token, or a token that is not a producer's |
+
+A reader reads the history:
+
+```
+$ curl -H "Authorization: Bearer $(cat reader.token)" \
+       'https://127.0.0.1:3210/alarms/v1/events?minSeverity=warning&limit=100'
+{"events":[...],"nextCursor":"1765101540123017"}
+```
+
+The query parameters are `after` (a cursor), `limit` (default 100, at most 1000; a larger value is cut to 1000), `source`, `ruleId` and `minSeverity`. To read the next page, pass `nextCursor` as `after`; it is `null` when the page is empty. Cursors grow across restarts of `cardano-tracer`: a reader that kept a cursor from before a restart gets every alarm stored since. Each event has `schemaVersion`, `eventId`, `sourceEventId`, `raisedAt`, `receivedAt`, `source`, `ruleId`, `severity`, `summary`, `scope`, `labels` and `details`.
+
+The request must be at least as narrow as the reader's `filter`: it has to repeat the filter's `source` and `ruleId`, and ask for a `minSeverity` at least as high.
+
+| Response | Meaning |
+| --- | --- |
+| `200` | a page of the history |
+| `400` | an unknown query parameter, or a `minSeverity`, `after` or `limit` that cannot be read |
+| `401` | no token, or a token that is not a reader's |
+| `403` | the reader has no `allowHistory`, or the request is wider than the reader's `filter` |
+
+Other paths get `404`.
+
+### Startup checks
+
+`cardano-tracer` does not start when the `alarms` configuration has:
+
+- an unknown key;
+- no producer and no reader;
+- more than one open producer, or an open producer without `"allowOpenProducer": true`;
+- a producer with the source `trace` or `timeseries`;
+- two producers, or two readers, with the same token;
+- a reader whose `filter` has `scope` or `labels`;
+- two consumers with the same name;
+- an `epHost` that is empty, or a port used by another service;
+- `epForceSSL` without a `tlsCertificate`, unless `allowHttp` is `true`;
+- a `retention` with neither `maxAgeSecs` nor `maxEvents`, or with one of them 0;
+- a `tokenFile`, `bearerTokenFile` or `routingKeyFile` that is missing or empty;
+- a webhook with a `bearerToken` field;
+- a `webhook` or `pagerduty` `url` that is not an http(s) URL;
+- a `file` consumer's `path` that cannot be opened for appending;
+- a `timeseriesQueryTimeoutSecs` outside 1 to 86400;
+- a consumer's `retry` with `maxAttempts` outside 1 to 100, an `initialBackoffSecs` of 0, or a `maxBackoffSecs` below `initialBackoffSecs`;
+- a `queueCapacity` below 1, or a negative `failTransient`;
+- two trace rules, or two timeseries rules, with the same `ruleId`;
+- a trace rule with a `suppressForSecs` of 0;
+- timeseries rules without `hasTimeseries`, with an `evaluateEverySecs` outside 1 to 86400, or with a `query` that does not parse.
+
+### Traces
+
+| Namespace | Severity | Meaning |
+| --- | --- | --- |
+| `Tracer.StartedAlarms` | Info | the alarm endpoint started |
+| `Tracer.AlarmAccepted` | Info | a new alarm was stored |
+| `Tracer.AlarmDuplicate` | Debug | an alarm was posted again |
+| `Tracer.AlarmRejected` | Warning | a request was too large or invalid |
+| `Tracer.AlarmDispatched` | Info | the `log` consumer traced an alarm |
+| `Tracer.AlarmEscalating` | Info | a delivery path took an alarm |
+| `Tracer.AlarmRetrying` | Warning | an attempt failed and will be retried; with the attempt, `maxAttempts`, the wait and the reason |
+| `Tracer.AlarmDelivered` | Info | a path delivered an alarm; with the number of attempts |
+| `Tracer.AlarmPermanentlyFailed` | Error | a path gave up on an alarm; with the number of attempts (0 for `queue full`) and the reason |
+| `Tracer.AlarmCancelled` | Warning | `cardano-tracer` stopped before a path finished an alarm |
+| `Tracer.AlarmHistoryRead` | Info | a reader read the history |
+| `Tracer.AlarmTimeseriesEvalFailed` | Warning | a timeseries rule could not be evaluated or timed out, or its state could not be saved |
+
+Requests rejected with `401` are not traced.
+
+### Current limitations
+
+- The history is in memory: a restart loses it.
+- A history request cannot select by `scope` or `labels`.
+- There are no request rate limits.
+- An alarm is never resolved: PagerDuty incidents, for one, are closed in PagerDuty.
+
 ## Verbosity
 
 The optional field `verbosity` specifies the verbosity level for the `cardano-tracer` itself. There are 3 levels:
@@ -557,5 +854,3 @@ The optional field `verbosity` specifies the verbosity level for the `cardano-tr
 3. `Maximum` - all the messages will be shown in standard output. **Caution**: the number of messages can be huge.
 
 Please note that if you skip this field, `ErrorsOnly` verbosity will be used by default.
-
-

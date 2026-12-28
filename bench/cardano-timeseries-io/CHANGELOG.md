@@ -1,5 +1,10 @@
 # Revision history for cardano-timeseries-io
 
+## NEXT
+
+* `Cardano.Timeseries.API.checkSyntax` checks that a query parses. It needs no
+  store, so a query can be checked before any metric has arrived.
+
 ## 1.1.0 -- May 2026
 
 ### Breaking changes

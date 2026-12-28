@@ -73,6 +73,7 @@ bench/trace-schemas/messages/
 
 # Test artifacts
 cardano-tracer/cardano-tracer-test
+/cardano-tracer-test/
 
 # IntellIJ project folder
 .idea/
