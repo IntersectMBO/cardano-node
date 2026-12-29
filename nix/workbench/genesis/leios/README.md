@@ -35,8 +35,10 @@ is not cryptographically secure, pools pledge nothing, and millions of UTxOs
 exist to pad a file. None of it protects anything, and none of it may be used
 anywhere that does.
 
-The pair is the one `ouroboros-consensus` builds for its own tests, from the
-seed `"queue-fixture-bls-key"` in `Cardano.Tools.DBSynthesizer.QueueFixture`.
-A chain built on it certifies endorser blocks there, which is what makes it
-worth reusing rather than minting one that has never been shown to work; and
-being derived from a fixed seed, it can be regenerated rather than only copied.
+The pair is made with the `cardano-cli` of the node being benchmarked:
+`dijkstra node key-gen-BLS` for the keys, and a throwaway stake-pool
+registration certificate built with `--bls-signing-key-file`, from which the
+proof of possession is read (the two byte strings of its `bls_key`). Its
+encoding is therefore the one that node decodes: from cardano-crypto-class 2.7
+(cardano-node 11.3.0 on) verification keys and proofs are uncompressed, 192 and
+96 bytes, and a compressed point is rejected at start.
