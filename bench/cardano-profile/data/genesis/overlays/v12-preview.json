@@ -1,8 +1,8 @@
 {
-  "description": "Preview overlay for protocol version 12: the Dijkstra era as the leios-prototype branch of cardano-node runs it (ouroboros-leios tag rc-2026w50). SELF-CONTAINED: the dijkstra block below is the complete Dijkstra genesis, what ouroboros-leios ships, so it stands on its own at any pparamsEpoch. Everything Dijkstra lives here and nowhere else -- the epoch timeline carries no dijkstra block, because no mainnet hard fork has set a Dijkstra parameter yet. In particular the four refScript* parameters are NOT a van Rossem change: cardano-node has shipped them unchanged in configuration/cardano/testnet-template-dijkstra.json since 11.0.1, i.e. before PV11, so they are era defaults and belong with the era, not with a protocol version. (v11-preview.json also carries them, left as-is: it is the historical preview of PV11 and predates this split.) plutusV4CostModel is NOT expressible through this file's `cost_model` block: that block is indexed by the canonical name lists in Profile/Genesis.hs, which cover V1/V2/V3 only, and `genesisCostModels` emits PlutusV1/V2/V3 keys only -- a `cost_model.plutusV4` key here would be dropped in silence by the generic FromJSON for CostModel. It goes in the Dijkstra genesis as a raw array instead: all 369 entries that rc-2026w50 ships, the number this cardano-node expects. Every value below is copied verbatim from the reference files; none were recomputed. For the record, the first 251 entries are derivable: they are the mainnet PlutusV3 251-entry array (data/genesis/mainnet/conway-genesis.json) with the seven van Rossem re-prices from v11-preview's cost_model.plutusV3 applied at plutusV3CostNames positions 54, 64, 65, 66, 119, 135 and 146.",
+  "description": "Preview overlay for protocol version 12: the Dijkstra era with the Leios parameters of the Preview testnet, which hard forks to Dijkstra on 2026-12-28 on cardano-node 12.0.1 (the pre-release configuration linked from the 12.0.0 release; Preprod ships the same file). Committee 600, endorser block 40,000 bytes of references and 260,000 bytes of transactions, 4,000,000 bytes of reference scripts per endorser block, Peras parameters as published, minPoolMargin 0 (the 12.0.1 fix). SELF-CONTAINED: the dijkstra block below is the complete Dijkstra genesis, so it stands on its own at any pparamsEpoch. Everything Dijkstra lives here and nowhere else -- the epoch timeline carries no dijkstra block, because no mainnet hard fork has set a Dijkstra parameter yet. The four refScript* parameters are era defaults, shipped unchanged in configuration/cardano/testnet-template-dijkstra.json since 11.0.1, and belong with the era, not with a protocol version. plutusV4CostModel is NOT expressible through this file's `cost_model` block: that block is indexed by the canonical name lists in Profile/Genesis.hs, which cover V1/V2/V3 only, and `genesisCostModels` emits PlutusV1/V2/V3 keys only -- a `cost_model.plutusV4` key here would be dropped in silence by the generic FromJSON for CostModel. It goes in the Dijkstra genesis as a raw array instead: the 369 entries Preview ships, identical to the 12.0.0 testnet template's. Every value below is copied verbatim from the Preview file; none were recomputed. Until 2026-12-29 this overlay carried the ouroboros-leios rc-2026w50 prototype values (committee 900, 100,000 / 1,000,000 bytes, Peras off, minPoolMargin 0.015); run 4 of the 12.0.0 matrix (11.2.4 value-voltv12, 2026-12-19) and the w42 to w48 endorser-block reports used those.",
   "sources": [
-    "https://github.com/input-output-hk/ouroboros-leios/blob/main/testnet/config/dijkstra-genesis.json",
-    "https://github.com/input-output-hk/ouroboros-leios/blob/main/demo/proto-devnet/config/genesis/dijkstra-genesis.json"
+    "https://book.play.dev.cardano.org/environments-pre/preview/dijkstra-genesis.json (fetched 2026-12-29)",
+    "https://book.play.dev.cardano.org/adv-preview.html"
   ],
   "epoch_params": {
     "shelley": {
@@ -16,10 +16,10 @@
       "leiosAnnouncementPeriodLength": 1000,
       "leiosVotePeriodLength": 4000,
       "leiosDiffusionPeriodLength": 7000,
-      "leiosCommitteeSize": 900,
+      "leiosCommitteeSize": 600,
       "leiosQuorumStakeThreshold": 0.75,
-      "maxEndorserBlockReferencesSize": 100000,
-      "maxEndorserBlockTxsSize": 1000000,
+      "maxEndorserBlockReferencesSize": 40000,
+      "maxEndorserBlockTxsSize": 260000,
       "maxEndorserBlockExecutionUnits": {
         "memory": 720000000,
         "steps": 200000000000
@@ -30,14 +30,14 @@
       "refScriptCostStride": 25600,
       "refScriptCostMultiplier": 1.2,
       "maxPledgeLeverage": null,
-      "minPoolMargin": 0.015,
-      "perasMinCandidateBlockAge": 0,
-      "perasHealingFactor": 1,
-      "perasCertBoost": 0,
-      "perasTargetCommitteeSize": 0,
+      "minPoolMargin": 0,
+      "perasMinCandidateBlockAge": 90,
+      "perasHealingFactor": 0.5,
+      "perasCertBoost": 15,
+      "perasTargetCommitteeSize": 800,
       "perasBootstrapRound": null,
-      "perasQuorumThresholdSafetyMargin": 0,
-      "refInputsCostPerMultiAssetPolicy": 0,
+      "perasQuorumThresholdSafetyMargin": 0.05,
+      "refInputsCostPerMultiAssetByte": 0,
       "refInputsCostPerDatumByte": 0,
       "plutusV4CostModel": [
         100788,
