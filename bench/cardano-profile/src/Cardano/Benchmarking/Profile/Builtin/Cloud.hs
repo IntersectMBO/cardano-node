@@ -178,10 +178,13 @@ profilesCloud =
                              & P.descAdd "+ Dijkstra, no endorser blocks, 4 sub-txs, padded" . valueDesc
       plutusVolt = P.empty & baseVoltaire . V.plutusBase . V.datasetOct2021 . V.fundsDouble . plutusDuration . nomadPerf
                  . plutusDesc
+      plutusVoltV12 = P.empty & baseV12 . V.plutusBase . V.datasetOct2021 . V.fundsDouble . plutusDuration . nomadPerf
+                 . P.descAdd "+ Dijkstra, Leios genesis" . plutusDesc
       -- memory-constrained
       loop       = plutus     & plutusLoopBase   . V.plutusTypeLoop     . P.analysisSizeSmall
       loop2024   = plutus     & plutusLoopBase   . V.plutusTypeLoop2024 . P.analysisSizeSmall
       loopVolt   = plutusVolt & plutusLoopBase   . V.plutusTypeLoop     . P.analysisSizeSmall
+      loopVoltV12 = plutusVoltV12 & plutusLoopBase . V.plutusTypeLoop   . P.analysisSizeSmall
       loopV3Volt = plutusVolt & plutusLoopBase   . V.plutusTypeLoopV3   . P.analysisSizeSmall
       -- A matched pair: LoopV3 as 200 variants of 15 KB, each input locked at
       -- one, its script in the witnesses or by reference, and nothing else
@@ -294,6 +297,7 @@ profilesCloud =
                 . stubPV 11 . P.preparedForgingOff
   , loopVolt    & P.name "plutus-v12stub-nomadperf"                        . P.dreps  10000
                 . stubPV 12
+  , loopVoltV12 & P.name "plutus-voltv12-nomadperf"                        . P.dreps  10000
   , loopV3Volt  & P.name "plutusv3-volt-nomadperf"                         . P.dreps  10000
   , loopV3Volt  & P.name "plutusv3-voltv11-nomadperf"                      . P.dreps  10000 . P.v11Preview
   , loopV3Script15k Types.ScriptInWitness   & P.name "plutusv3-volt-script15k-nomadperf"    . P.dreps 10000
